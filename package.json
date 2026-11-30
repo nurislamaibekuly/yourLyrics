@@ -1,6 +1,6 @@
 {
   "name": "yourlyrics",
-  "version": "0.4.7",
+  "version": "0.5.0",
   "description": "yourLyrics desktop app",
   "main": "src/main/index.js",
   "scripts": {
@@ -26,6 +26,10 @@
     "test:ui-style": "node --test tests/test-ui-style.cjs",
     "test:ios": "node --test tests/test-window-style.cjs tests/test-ios-metadata.cjs && node tests/test-ios-layout.cjs && node tests/test-ios-frost.cjs",
     "test:tvos-controls": "node --test tests/test-tvos-controls.cjs",
+    "test:share-lyrics": "node tests/test-share-lyrics.cjs",
+    "test:settings-sheet": "node tests/test-settings-sheet.cjs",
+    "test:lyrics-sheet": "node tests/test-lyrics-sheet.cjs",
+    "test:spicy-lyrics": "node --test tests/test-spicy-lyrics.cjs",
     "test:community-lyrics": "node --test tests/test-community-lyrics.cjs",
     "test:lyrics-matching": "node --test tests/test-lyrics-matching.cjs",
     "test:updates": "node tests/test-update-version.cjs",

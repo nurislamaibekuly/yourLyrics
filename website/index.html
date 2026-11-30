@@ -424,6 +424,9 @@
       border-color: var(--border);
     }
 
+    .bento-card p a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+    .bento-card p a:hover { color: var(--text); }
+
     .bento-card.wide { grid-column: span 7; }
     .bento-card.narrow { grid-column: span 5; }
 
@@ -607,7 +610,8 @@
         <article class="bento-card wide">
           <span class="bento-kicker">Providers &amp; Credits</span>
           <h3>Community-synced attribution</h3>
-          <p>Resolves lyrics across LyricsFlow, Unison (Better Lyrics), Better Lyrics, Paxsenix, LiriQo, AMLL TTML DB, and LRCLIB — with clickable Synced by curator profiles.</p>
+          <p>Resolves lyrics across LyricsFlow, Unison (Better Lyrics), <a href="https://spicylyrics.org" target="_blank" rel="noopener">Spicy Lyrics</a>, Better Lyrics, Paxsenix, LiriQo, AMLL TTML DB, and LRCLIB — with linked sync maker and uploader credits when provided.</p>
+          <p>Spicy Lyrics runs when LyricsFlow Community fails, before Unison, with native syllable timing and backing vocals from community submissions. <a href="https://developers.spicylyrics.org/docs" target="_blank" rel="noopener">API docs</a> · <a href="https://discord.gg/lyrc" target="_blank" rel="noopener">Spicy Lyrics Discord</a></p>
         </article>
       </div>
     </section>

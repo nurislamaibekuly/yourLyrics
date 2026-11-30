@@ -48,11 +48,13 @@ async function run() {
     const cases = [
       `<p class="artist frost-ready" style="${style}"></p>`,
       `<span class="time frost-ready" style="${style}"></span>`,
-      `<p class="artist is-marquee" style="${style}"><span class="metadata-marquee-viewport" style="width:96px;margin:0"><span class="metadata-marquee-text frost-ready" style="width:96px;height:48px;margin:0"></span></span></p>`
+      `<p class="artist is-marquee" style="${style}"><span class="metadata-marquee-viewport" style="width:96px;margin:0"><span class="metadata-marquee-text frost-ready" style="width:96px;height:48px;margin:0"></span></span></p>`,
+      `<p class="title frost-ready" style="${style}"></p>`,
+      `<p class="title is-marquee" style="${style}"><span class="metadata-marquee-viewport" style="width:96px;margin:0"><span class="metadata-marquee-text frost-ready" style="width:96px;height:48px;margin:0"></span></span></p>`
     ];
     for (const [index, html] of cases.entries()) {
       await js(`(async () => {
-        document.querySelector('.artist, .time').outerHTML = ${JSON.stringify(html)};
+        document.querySelector('.artist, .time, .title').outerHTML = ${JSON.stringify(html)};
         const label = document.querySelector('.frost-ready');
         const canvas = document.createElement('canvas');
         canvas.width = 96; canvas.height = 48;
@@ -88,6 +90,27 @@ async function run() {
         assert.ok(sample(34 + shift, 54).every((value, channel) => Math.abs(value - sample(194 + shift, 54)[channel]) <= 2), 'No rectangular pixels may escape the glyphs during motion or clock changes');
       }
     }
+    // Desktop titles already contain the sampled backdrop in their glyphs.
+    // Additive blending must not brighten that backdrop a second time.
+    await js(`(async () => {
+      document.body.dataset.uiStyle = 'macos';
+      document.querySelector('.artist, .time, .title').outerHTML = '<p class="title frost-ready" style="${style}"></p>';
+      const label = document.querySelector('.title');
+      const mask = document.createElement('canvas'); mask.width = 96; mask.height = 48;
+      const context = mask.getContext('2d'); context.fillStyle = '#fff'; context.fillRect(32,12,32,24);
+      frostedPixels.setMask(label, mask); frostedPixels.paint();
+      document.querySelector('#ref').style.background = getComputedStyle(label).getPropertyValue('--frost-tint');
+    })()`);
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const desktopPixels = (await win.webContents.capturePage()).resize({width:384,height:180}).toBitmap();
+    const desktopSample = (x,y) => Array.from(desktopPixels.slice((y*384+x)*4,(y*384+x)*4+4));
+    const actualTitle = desktopSample(80,76);
+    const expectedTitle = await js(`(() => {
+      const pixel=document.querySelector('.title .frosted-label-pixels').getContext('2d').getImageData(48,24,1,1).data;
+      return [pixel[2],pixel[1],pixel[0],pixel[3]];
+    })()`);
+    assert.ok(actualTitle.every((value,index)=>Math.abs(value-expectedTitle[index])<=2),
+      `Desktop title must preserve the 0.8 tint without additive washout: ${JSON.stringify({actualTitle,expectedTitle})}`);
     const colors = await js(`(async () => {
       const { ProgressiveBlur: VariableBlur } = await import(${JSON.stringify(pathToFileURL(path.join(root, 'src/renderer/vendor/progressive-blur/progressive-blur.js')).href)});
       const source = document.createElement('canvas'); source.width = 180; source.height = 720;
@@ -111,7 +134,7 @@ async function run() {
       assert.ok(actual.every((value, index) => Math.abs(value - expected[index]) <= 1),
         `Blur must not tint solid colors: ${JSON.stringify({ actual, expected })}`);
     }
-    console.log('iOS artist, clock and marquee frosting sample the backdrop without rectangle leaks. Blur color fidelity passed.');
+    console.log('iOS title, artist, clock and marquee frosting sample the backdrop without rectangle leaks. Blur color fidelity passed.');
   } finally {
     win.destroy();
   }

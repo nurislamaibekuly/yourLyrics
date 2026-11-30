@@ -488,6 +488,8 @@ body[data-ui-style="ios"]:is(.is-tall-animated-art, .is-wide-animated-art) .artw
 /* Frosted pixels already contain the glyph alpha. They cannot expose a
    rectangular backdrop-filter surface when the label moves or changes. */
 .frosted-label-pixels { display: none; }
+body[data-ui-style="ios"] .title.frost-ready,
+body[data-ui-style="ios"] .title .metadata-marquee-text.frost-ready,
 body[data-ui-style="ios"] .artist.frost-ready,
 body[data-ui-style="ios"] .artist .metadata-marquee-text.frost-ready,
 body[data-ui-style="ios"] .time.frost-ready {
@@ -495,6 +497,8 @@ body[data-ui-style="ios"] .time.frost-ready {
   mask-image: none;
   color: var(--frost-tint, #ffffff59);
 }
+body[data-ui-style="ios"] .title.frost-ready::after,
+body[data-ui-style="ios"] .title .metadata-marquee-text.frost-ready::after,
 body[data-ui-style="ios"] .artist.frost-ready::after,
 body[data-ui-style="ios"] .artist .metadata-marquee-text.frost-ready::after,
 body[data-ui-style="ios"] .time.frost-ready::after {

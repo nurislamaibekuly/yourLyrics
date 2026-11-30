@@ -10,6 +10,7 @@ const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select,t
 
 const DEFAULTS = {
   content: null,            // string (trusted HTML) | Element | (sheet) => Element
+  title: '',                // titled standard sheets use the shared modern layout
   page: null,               // element (or selector) that scales back; give it a full-height app root
   grabber: false,
   topInset: 90,             // gap between the viewport top and the sheet (px)
@@ -32,6 +33,10 @@ export class SheetView {
   constructor(options = {}) {
     this.opts = { ...DEFAULTS, ...options, spring: { ...DEFAULTS.spring, ...options.spring } };
     const o = this.opts;
+    // Solarium owns its glass header. Standard sheets use the same geometry
+    // with a solid close button, without allocating a glass renderer.
+    const standardHeader = new.target === SheetView && Boolean(o.title);
+    if (standardHeader && options.sheetRadius == null) o.sheetRadius = 38;
     this.page = typeof o.page === 'string' ? document.querySelector(o.page) : o.page;
     this.state = 'closed'; // 'closed' | 'open' | 'closing'
     this._y = 0; this._H = 1; this._raf = 0; this._res = null; this._g = null;
@@ -46,7 +51,23 @@ export class SheetView {
     this.el.style.setProperty('--sheetview-max', o.maxWidth ? o.maxWidth + 'px' : '100%');
     if (o.theme !== 'auto') this.el.dataset.theme = o.theme;
 
-    if (o.grabber) {
+    if (standardHeader) {
+      this.el.classList.add('sheetview--standard');
+      this.el.setAttribute('aria-label', o.title);
+      const header = document.createElement('div');
+      header.className = 'sheetview__header';
+      const title = document.createElement('div');
+      title.className = 'sheetview__title';
+      title.textContent = o.title;
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'sheetview__close';
+      close.setAttribute('aria-label', 'Close');
+      close.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5 17.5 17.5M17.5 6.5 6.5 17.5" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/></svg>';
+      close.addEventListener('click', () => this.dismiss());
+      header.append(title, close);
+      this.el.append(header);
+    } else if (o.grabber) {
       const g = document.createElement('div');
       g.className = 'sheetview__grabber'; g.setAttribute('aria-hidden', 'true');
       this.el.append(g);

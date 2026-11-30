@@ -508,9 +508,93 @@ function finishWordTiming(lines) {
   }
 }
 
+// Native Spicy Lyrics timing is already in seconds. Keep every syllable's
+// window and join only the syllables marked as parts of the same word.
+function spicyVocal(group) {
+  const syllables = Array.isArray(group?.Syllables)
+    ? group.Syllables.filter(syllable => typeof syllable?.Text === 'string' && syllable.Text.trim()) : [];
+  if (!syllables.length) return null;
+  const words = syllables.map((syllable, index) => ({
+    text: syllable.Text + (!syllable.IsPartOfWord && index < syllables.length - 1 &&
+      !/\s$/.test(syllable.Text) ? ' ' : ''),
+    time: syllable.StartTime, end: syllable.EndTime
+  }));
+  const timed = words.every(word => Number.isFinite(word.time) && word.time >= 0 &&
+    Number.isFinite(word.end) && word.end > word.time);
+  const time = Number.isFinite(group.StartTime) && group.StartTime >= 0
+    ? group.StartTime : timed ? Math.min(...words.map(word => word.time)) : null;
+  if (time === null) return null;
+  const line = { time, text: words.map(word => word.text).join('').trim() };
+  const end = Number.isFinite(group.EndTime) && group.EndTime > time
+    ? group.EndTime : timed ? Math.max(...words.map(word => word.end)) : null;
+  if (end !== null) line.end = end;
+  if (timed) line.words = words;
+  return line;
+}
+
+function lyricsCreditUrl(value) {
+  if (typeof value !== 'string') return '';
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' ? url.href : '';
+  } catch { return ''; }
+}
+
+export function parseSpicyLyrics(text) {
+  let body;
+  try { const parsed = JSON.parse(text); body = parsed.Body ?? parsed; } catch { return []; }
+  if (!body || !['Syllable', 'Line', 'Static'].includes(body.Type)) return [];
+  const rows = body.Type === 'Static' ? body.Lines : body.Content;
+  if (!Array.isArray(rows)) return [];
+  const lines = [];
+  for (const row of rows) {
+    let line;
+    if (body.Type === 'Syllable') {
+      if (row?.Type !== 'Vocal') continue;
+      line = spicyVocal(row.Lead);
+      if (!line) continue;
+      const backing = (Array.isArray(row.Background) ? row.Background : []).map(spicyVocal).filter(Boolean);
+      if (backing.length) {
+        line.leadEnd = line.end;
+        line.backgroundText = backing.map(phrase => phrase.text).join(' ');
+        line.backgroundWords = backing.flatMap(phrase => phrase.words ?? []).sort((a, b) => a.time - b.time);
+        line.backgroundBefore = Math.min(...backing.map(phrase => phrase.time)) < line.time;
+        line.time = Math.min(line.time, ...backing.map(phrase => phrase.time));
+        const ends = [line.end, ...backing.map(phrase => phrase.end)].filter(Number.isFinite);
+        if (ends.length) line.end = Math.max(...ends);
+      }
+    } else {
+      if (typeof row?.Text !== 'string' || !row.Text.trim()) continue;
+      if (body.Type === 'Line' && (row.Type !== 'Vocal' ||
+          !Number.isFinite(row.StartTime) || row.StartTime < 0)) continue;
+      line = { time: body.Type === 'Static' ? 0 : row.StartTime, text: row.Text.trim() };
+      if (body.Type === 'Line' && Number.isFinite(row.EndTime) && row.EndTime > line.time) line.end = row.EndTime;
+    }
+    line.oppositeAligned = row.OppositeAligned === true;
+    lines.push(line);
+  }
+  lines.sort((a, b) => a.time - b.time);
+  // Only community submissions reach the renderer; the upstream Apple Music
+  // and Spotify sources are dropped by the provider before caching.
+  if (body.source !== 'spicy_lyrics') return [];
+  const attribution = body.UploadAttribution;
+  const maker = attribution?.Maker;
+  const uploader = attribution?.Uploader;
+  const name = person => typeof person?.username === 'string' ? person.username.trim() : '';
+  lines.credits = {
+    writers: [...new Set((Array.isArray(body.SongWriters) ? body.SongWriters : [])
+      .filter(value => typeof value === 'string' && value.trim()).map(value => value.trim()))],
+    providers: ['Spicy Lyrics'], providerUrl: 'https://spicylyrics.org/',
+    syncers: name(maker) ? [name(maker)] : [], syncerUrl: lyricsCreditUrl(maker?.url),
+    uploaders: name(uploader) ? [name(uploader)] : [], uploaderUrl: lyricsCreditUrl(uploader?.url)
+  };
+  return lines;
+}
+
 function lyricsFormat(text, fileName) {
   const name = typeof fileName === 'string' ? fileName.toLowerCase() : '';
   const head = stripBom(text).trimStart();
+  if (head.startsWith('{')) return 'spicy';
   // Inspect QRC before the .xml extension, since both QRC and TTML use XML.
   if (name.endsWith('.qrc') || /<QrcInfos(?:\s|>)/i.test(head) ||
       /^\[\d+,\d+\]/m.test(head)) return 'qrc';
@@ -518,17 +602,26 @@ function lyricsFormat(text, fileName) {
   return 'lrc';
 }
 
-export function parseLyrics(text, fileName = '', communityAuthor = '', communityAuthorUrl = '') {
+export function parseLyrics(text, fileName = '', communityAuthor = '', communityAuthorUrl = '', provider = null) {
   const source = stripBom(text);
   const format = lyricsFormat(source, fileName);
-  const lines = format === 'ttml' ? parseTtml(source)
+  const lines = format === 'spicy' ? parseSpicyLyrics(source) : format === 'ttml' ? parseTtml(source)
     : format === 'qrc' ? parseQrc(source) : parseLrc(source);
   if (typeof communityAuthor === 'string' && communityAuthor.trim() &&
-      !lines.credits?.syncers.length) {
+      !lines.credits?.syncers?.length) {
     lines.credits = {
       writers: lines.credits?.writers ?? [],
+      ...lines.credits,
       syncers: [communityAuthor.trim()],
       syncerUrl: typeof communityAuthorUrl === 'string' ? communityAuthorUrl.trim() : ''
+    };
+  }
+  // Native provider metadata (such as Spicy's upstream source) takes
+  // precedence. API source labels cover every other provider and cache hit.
+  if (typeof provider?.name === 'string' && provider.name.trim() && !lines.credits?.providers?.length) {
+    lines.credits = {
+      writers: [], syncers: [], ...lines.credits,
+      providers: [provider.name.trim()], providerUrl: lyricsCreditUrl(provider.url)
     };
   }
   return lines;

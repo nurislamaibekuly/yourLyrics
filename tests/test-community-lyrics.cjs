@@ -89,7 +89,7 @@ for (const stream of ['/api/community/stream/entry', 'https://assets.example/ent
     assert.equal(result.communityAuthor, 'creator');
     assert.equal(h.writes[0].value.communityAuthor, 'creator');
     assert.equal(h.calls.length, 2);
-    assert.equal(h.writes[0].version, 15);
+    assert.equal(h.writes[0].version, 16);
   });
 }
 
@@ -104,7 +104,7 @@ for (const [name, response] of [
     const h = harness(url => url.includes('/api/community/') ? response() : json({ syncedLyrics: apple }));
     assert.equal((await h.get()).text, apple);
     assert.match(h.calls[0], /\/api\/community\/lyrics\/123$/);
-    assert.match(h.calls[1], /\/lyrics\?song=123&storefront=us$/);
+    assert.ok(h.calls.some(url => /\/lyrics\?song=123&storefront=us$/.test(url)));
   });
 }
 

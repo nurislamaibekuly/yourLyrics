@@ -1797,7 +1797,9 @@ export class LyricsView {
       )) + 0.001;
       for (const [label, names, creditUrl] of [
         ['Written by:', lines.credits.writers, ''],
-        ['Synced by:', lines.credits.syncers, lines.credits.syncerUrl || '']
+        ['Lyrics from:', lines.credits.providers, lines.credits.providerUrl || ''],
+        ['Synced by:', lines.credits.syncers, lines.credits.syncerUrl || ''],
+        ['Uploaded by:', lines.credits.uploaders, lines.credits.uploaderUrl || '']
       ]) {
         if (names?.length) this.lines.push({
           time, text: names.join(', '), creditLabel: label, isCredit: true, creditUrl
@@ -1887,7 +1889,17 @@ export class LyricsView {
       });
       if (line.isCredit) {
         element.classList.add('is-credit');
-        if (line.creditUrl) element.style.cursor = 'pointer';
+        if (line.creditUrl) {
+          element.style.cursor = 'pointer';
+          element.tabIndex = 0;
+          element.setAttribute('role', 'link');
+          element.addEventListener('keydown', event => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              this.onCreditClick?.(line.creditUrl);
+            }
+          });
+        }
         const label = document.createElement('strong');
         label.textContent = line.creditLabel;
         main.append(label, document.createTextNode(` ${line.text}`));
@@ -3000,7 +3012,9 @@ export class LyricsView {
 
     for (let index = 0; index < this.lineElements.length; index += 1) {
       const voice = this.lines[index]?.voice;
-      const side = voice && sides.has(voice)
+      const side = typeof this.lines[index].oppositeAligned === 'boolean'
+        ? Number(this.lines[index].oppositeAligned)
+        : voice && sides.has(voice)
         ? sides.get(voice)
         : sides.size === 0 &&
             index > 0 &&

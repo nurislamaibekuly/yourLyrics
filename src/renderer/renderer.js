@@ -19,6 +19,7 @@ import { SheetView } from './ui/sheetview.js';
 import { alert as baseAlert, confirm as baseConfirm, prompt as basePrompt } from './ui/alertview.js';
 import { buildUpdateCard as baseBuildUpdateCard, presentUpdate as basePresentUpdate } from './ui/updateview.js';
 import { createHelloScreen } from './ui/hello-screen.js';
+import { createLyricsSheetContent } from './ui/lyrics-sheet.js';
 import { revealPlayerFromSetup } from './ui/setup-transition.js';
 
 // The title bar is hidden on every platform so the stylesheet can round the
@@ -320,6 +321,8 @@ let lyricsSearchGeneration = 0;
 let syncedLyricsSource = '';
 let syncedLyricsSyncer = '';
 let syncedLyricsSyncerUrl = '';
+let syncedLyricsUploader = '';
+let syncedLyricsUploaderUrl = '';
 let showPronunciation = false;
 let showTranslation = false;
 let currentAnnotationsKey = '';
@@ -728,8 +731,7 @@ function updateFrostedText(now = performance.now()) {
       sourceLabel.style.removeProperty('--frost-mask');
       frostedText.delete(sourceLabel);
     }
-    const text = sourceLabel === titleLabel && document.body.dataset.uiStyle !== 'tvos'
-      ? '' : label.textContent || '';
+    const text = label.textContent || '';
     if (!text) {
       frostedPixels.remove(label);
       if (label.classList.contains('frost-ready') || frostedText.has(label)) {
@@ -752,8 +754,9 @@ function updateFrostedText(now = performance.now()) {
     frostedSequence.set(label, sequence);
     const isClock = sourceLabel === elapsed || sourceLabel === remaining;
     const isArtist = sourceLabel === artistLabel;
+    const isTitle = sourceLabel === titleLabel;
     const uiStyle = document.body.dataset.uiStyle;
-    const useCanvasFrost = uiStyle === 'ios' || ((isClock || (uiStyle === 'tvos' && isArtist)) && backdropCanvas.isConnected);
+    const useCanvasFrost = uiStyle === 'ios' || ((isTitle || isClock || (uiStyle === 'tvos' && isArtist)) && backdropCanvas.isConnected);
     if (useCanvasFrost) {
       label.style.removeProperty('--frost-mask');
       label.classList.add('frost-ready');
@@ -1433,8 +1436,8 @@ const fontFamilies = [
   { id: 'mono', label: 'Mono', stack: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace' },
 ];
 
-// The four faces the bundled SF Pro Display family ships, so a weight never
-// has to be synthesised by the renderer.
+// Each selectable lyric weight has a bundled SF Pro Display face, so it
+// never has to be synthesised by the renderer.
 const lyricWeights = [
   { value: 400, label: 'Regular' },
   { value: 500, label: 'Medium' },
@@ -2015,12 +2018,34 @@ function lyricsSourceLabel(source) {
     'betterlyrics-qq': 'Better Lyrics QQ',
     unison: 'Unison (Better Lyrics)',
     lrclib: 'LRCLib',
+    paxsenix: 'Paxsenix',
+    spicylyrics: 'Spicy Lyrics',
     'amll-ttml-db': 'AMLL TTML DB'
   };
   if (typeof source === 'string' && /^liriqo\s*(?:·|\()\s*unison\b/i.test(source.trim())) {
     return 'Unison (Better Lyrics)';
   }
   return labels[source] || source || 'Unavailable';
+}
+
+function lyricsProviderCredit(source) {
+  if (typeof source !== 'string' || !source.trim()) return null;
+  const name = lyricsSourceLabel(source);
+  const urls = {
+    lyricsflow: 'https://trylyricsflow.com',
+    'lyricsflow-community': 'https://trylyricsflow.com',
+    betterlyrics: 'https://unison.betterlyrics.org',
+    unison: 'https://unison.betterlyrics.org',
+    'betterlyrics-qq': 'https://betterlyrics.org',
+    paxsenix: 'https://lyrics.paxsenix.org',
+    lrclib: 'https://lrclib.net',
+    'amll-ttml-db': 'https://github.com/amll-dev/amll-ttml-db',
+    spicylyrics: 'https://spicylyrics.org'
+  };
+  const url = name === 'Unison (Better Lyrics)' ? urls.unison
+    : /^liriqo(?:\s|$)/i.test(source) ? 'https://api.liriqo-alfarrizi.my.id'
+    : urls[source] || '';
+  return { name, url };
 }
 
 function refreshLyricsSheetSource() {
@@ -2039,6 +2064,8 @@ function setLocalLyrics(lines, name) {
   syncedLyricsSource = '';
   syncedLyricsSyncer = '';
   syncedLyricsSyncerUrl = '';
+  syncedLyricsUploader = '';
+  syncedLyricsUploaderUrl = '';
   lyricsRequestKey = lyricsIdentityFor(state);
   lyricsRequestDuration = state.durationSeconds;
   lyricsGeneration += 1;
@@ -2057,8 +2084,10 @@ function updateLyrics() {
   if (localLyrics && localLyrics.identity !== key) {
     localLyrics = null;
     syncedLyricsSource = '';
-  syncedLyricsSyncer = '';
-  syncedLyricsSyncerUrl = '';
+    syncedLyricsSyncer = '';
+    syncedLyricsSyncerUrl = '';
+    syncedLyricsUploader = '';
+    syncedLyricsUploaderUrl = '';
     lyricsElement.setAttribute('aria-label', 'Lyrics');
   }
 
@@ -2092,6 +2121,9 @@ function updateLyrics() {
     syncedLyricsSource = '';
     syncedLyricsSyncer = '';
     syncedLyricsSyncerUrl = '';
+    syncedLyricsUploader = '';
+    syncedLyricsUploaderUrl = '';
+    refreshLyricsSheetSource();
   }
   syncBackdropPlayback();
   setLyricsLoading(false);
@@ -2115,11 +2147,14 @@ function updateLyrics() {
       return;
     }
     syncedLyricsSource = lyricsSourceLabel(payload.source);
-    const parsed = parseLyrics(payload.text, '', payload.communityAuthor, payload.communityAuthorUrl);
+    const parsed = parseLyrics(payload.text, '', payload.communityAuthor, payload.communityAuthorUrl,
+      lyricsProviderCredit(payload.source));
     syncedLyricsSyncer = parsed.credits?.syncers?.join(', ') || payload.communityAuthor || '';
     syncedLyricsSyncerUrl = parsed.credits?.syncerUrl || payload.communityAuthorUrl || '';
+    syncedLyricsUploader = parsed.credits?.uploaders?.join(', ') || '';
+    syncedLyricsUploaderUrl = parsed.credits?.uploaderUrl || '';
     refreshLyricsSheetSource();
-    const content = JSON.stringify([payload.text, payload.communityAuthor, payload.communityAuthorUrl]);
+    const content = JSON.stringify([payload.text, payload.communityAuthor, payload.communityAuthorUrl, payload.source]);
     if (key === lyricsRenderedIdentity && content === lyricsRenderedContent) return;
     lyricsRenderedIdentity = key;
     lyricsRenderedContent = content;
@@ -2135,8 +2170,11 @@ function updateLyrics() {
   }).catch(() => {
     if (generation === lyricsGeneration) {
       syncedLyricsSource = '';
-  syncedLyricsSyncer = '';
-  syncedLyricsSyncerUrl = '';
+      syncedLyricsSyncer = '';
+      syncedLyricsSyncerUrl = '';
+      syncedLyricsUploader = '';
+      syncedLyricsUploaderUrl = '';
+      refreshLyricsSheetSource();
       setLyricsLoading(false);
     }
   });
@@ -2237,7 +2275,7 @@ async function runLyricsSearch(input, status, results, button) {
           status.textContent = 'Track changed. Search again for this song.';
           return;
         }
-        const lines = parseLyrics(candidate.text, '');
+        const lines = parseLyrics(candidate.text, '', '', '', lyricsProviderCredit(candidate.source || 'lrclib'));
         if (!lines.length) {
           showNotice('That result has no readable timed lyrics.');
           return;
@@ -3511,6 +3549,7 @@ async function checkForUpdates(manual = false) {
 
 function buildSettingsContent() {
   const root = document.createElement('div');
+  root.className = 'settings-sheet';
   const developerSection = document.createElement('div');
   developerSection.className = 'developer-settings';
   const updateDeveloperSection = (animate = false) => {
@@ -3600,13 +3639,22 @@ function buildSettingsContent() {
           lyricWeights.find(option => option.value === selectedWeight()).label;
       }),
       sheetMenuRow('UI scale', uiScaleOptions, uiScale, value => setUiScale(Number(value))),
+      sheetMenuRow('Theme', themeOptions, theme, setTheme),
+      sheetSwitchRow('Liquid Glass', !disableSolarium, enabled => setDisableSolarium(!enabled)),
+    ),
+    sheetHeading('Typography'),
+    sheetGroup(
       sheetMenuRow('Font',
         fontFamilies.map(({ id, label }) => ({ value: id, label })),
         fontFamily,
         setFontFamily),
       weightRow,
-      sheetMenuRow('Theme', themeOptions, theme, setTheme),
-      sheetSwitchRow('Disable Solarium', disableSolarium, setDisableSolarium),
+      sheetMenuRow('Lyric case', lyricsTextCaseOptions, lyricsTextCase, setLyricsTextCase),
+      sheetSliderRow('Text size', lyricsFontVh, 3.5, 8, 0.01, setLyricsTextSize),
+      sheetSliderRow('Line spacing', lyricsSpacing, .5, 1.8, .01, setLyricsSpacing, value => `${Math.round(value * 100)}%`),
+    ),
+    sheetHeading('Window'),
+    sheetGroup(
       ...(uiStyle === 'ios'
         ? (() => {
             const customLabelRow = sheetTextRow(
@@ -3676,9 +3724,6 @@ function buildSettingsContent() {
       sheetSwitchRow('Line scale', lineScale, setLineScale),
       sheetSwitchRow('Fade completed lines', fadeCompletedLines, setFadeCompletedLines),
       sheetSwitchRow('Accelerate fill', accelerateFill, setAccelerateFill),
-      sheetMenuRow('Lyric case', lyricsTextCaseOptions, lyricsTextCase, setLyricsTextCase),
-      sheetSliderRow('Text size', lyricsFontVh, 3.5, 8, 0.01, setLyricsTextSize),
-      sheetSliderRow('Line spacing', lyricsSpacing, .5, 1.8, .01, setLyricsSpacing, value => `${Math.round(value * 100)}%`),
       // Positive shows the lines earlier (they run ahead of the audio).
       sheetSliderRow('Lyrics offset', lyricsOffsetMs, -2000, 2000, 50, setLyricsOffset,
         ms => `${ms > 0 ? '+' : ''}${(ms / 1000).toFixed(2)}s`),
@@ -3693,6 +3738,9 @@ function buildSettingsContent() {
         enabled => setDiscordSettings({ enabled })),
       sheetTextRow('Application ID', discordSettings.clientId,
         value => setDiscordSettings({ clientId: value }).clientId, 'Not set'),
+    ),
+    sheetHeading('Discord activity'),
+    sheetGroup(
       ...(() => {
         const nameRow = sheetMenuRow('Status name', discordStatusNameOptions,
           discordSettings.displayNameMode, value => {
@@ -3755,15 +3803,27 @@ function buildSettingsContent() {
       }),
     ),
     developerSection,
+    sheetHeading('Reset'),
     sheetGroup(
       sheetButtonRow('Reset settings', resetSettings, true),
     ),
   );
+  const title = document.createElement('h2');
+  title.className = 'settings-sheet__title';
+  title.textContent = 'Settings';
+  root.prepend(title);
+  for (const heading of root.querySelectorAll('.sheet-heading')) {
+    heading.setAttribute('role', 'heading');
+    heading.setAttribute('aria-level', '3');
+  }
   return root;
 }
 
 function lyricsProviderDiscord() {
   if (localLyrics) return null;
+  if (syncedLyricsSource.includes('Spicy Lyrics')) {
+    return { name: 'Spicy Lyrics', url: 'https://discord.gg/lyrc' };
+  }
   if (syncedLyricsSource === 'LyricsFlow' || syncedLyricsSource === 'LyricsFlow Community') {
     return { name: 'LyricsFlow', url: 'https://discord.gg/zXb7sTJrrq' };
   }
@@ -3774,43 +3834,18 @@ function lyricsProviderDiscord() {
 }
 
 function buildLyricsContent(sheet) {
-  const root = document.createElement('div');
-  const discord = lyricsProviderDiscord();
-  const rows = [
-    sheetButtonRow('Open file…', () => {
-      sheet.dismiss();
-      openLocalLyrics();
-    }),
-    sheetValueRow(
-      'Source',
-      localLyrics ? localLyrics.name : syncedLyricsSource || 'Unavailable'
-    ),
-  ];
-  if (!localLyrics && syncedLyricsSyncer) {
-    if (syncedLyricsSyncerUrl) {
-      rows.push(
-        sheetButtonRow(`Synced by ${syncedLyricsSyncer}`, () => {
-          sheet.dismiss();
-          window.app?.openExternal?.(syncedLyricsSyncerUrl);
-        })
-      );
-    } else {
-      rows.push(sheetValueRow('Synced by', syncedLyricsSyncer));
-    }
-  }
-  if (discord) {
-    rows.push(
-      sheetButtonRow(`Join ${discord.name} on Discord`, () => {
-        sheet.dismiss();
-        window.app?.openExternal?.(discord.url);
-      })
-    );
-  }
-  root.append(
-    sheetHeading(`Lyrics · ${uiStyleOptions.find(option => option.value === uiStyle).label}`),
-    sheetGroup(...rows),
-  );
-  return root;
+  return createLyricsSheetContent({
+    sheet,
+    source: localLyrics ? localLyrics.name : syncedLyricsSource,
+    local: Boolean(localLyrics),
+    syncer: syncedLyricsSyncer,
+    syncerUrl: syncedLyricsSyncerUrl,
+    uploader: syncedLyricsUploader,
+    uploaderUrl: syncedLyricsUploaderUrl,
+    discord: lyricsProviderDiscord(),
+    onOpenFile: openLocalLyrics,
+    onOpenExternal: url => window.app?.openExternal?.(url),
+  });
 }
 
 const sheetBaseOptions = {
@@ -3823,9 +3858,9 @@ const sheetBaseOptions = {
   backdropColor: 'transparent',
 };
 
-let settingsSheet = new SheetView(sheetBaseOptions);
-let lyricsSheet = new SheetView({ ...sheetBaseOptions, fitContent: true });
-// Share Lyrics sheet (UI + motion only; actions are placeholders).
+let settingsSheet = new SheetView({ ...sheetBaseOptions, title: 'Settings' });
+let lyricsSheet = new SheetView({ ...sheetBaseOptions, fitContent: true, title: 'Lyrics' });
+// Share Lyrics sheet with live selection, motion and PNG export.
 //
 // Matches LyricsBlossom's ShareOverlay decompilation (ShareOverlay::render):
 // - openSpring: 0 -> 1, critically damped, response = 0.42 s (dismiss = 0.40 s).
@@ -3949,25 +3984,49 @@ function buildShareLyricsContent(sheet, initialIndex, sourceEl) {
   const root = document.createElement('div');
   root.className = 'share-lyrics-root';
 
-  // ---- track + selection count group (matches Settings sheet .sheet-group) ----
+  // Track details stay separate from the changing selection status.
   const summaryGroup = document.createElement('div');
   summaryGroup.className = 'sheet-group share-lyrics-summary';
   const summaryRow = document.createElement('div');
   summaryRow.className = 'sheet-row share-lyrics-summary-row';
   const cover = document.createElement('div');
   cover.className = 'share-lyrics-cover';
-  if (state.artworkUrl) {
-    cover.style.backgroundImage = `url("${String(state.artworkUrl).replace(/"/g, '%22')}")`;
+  const shareCoverUrl = state.artworkUrl || currentArtworkUrl || fallbackArtwork;
+  if (shareCoverUrl) {
+    cover.style.backgroundImage = `url("${String(shareCoverUrl).replace(/"/g, '%22')}")`;
   }
+  cover.setAttribute('aria-hidden', 'true');
   const meta = document.createElement('div');
   meta.className = 'share-lyrics-meta';
-  const countEl = document.createElement('div');
-  countEl.className = 'share-lyrics-title';
-  const charsEl = document.createElement('div');
-  charsEl.className = 'share-lyrics-subtitle';
-  meta.append(countEl, charsEl);
+  const titleEl = document.createElement('div');
+  titleEl.className = 'share-lyrics-title';
+  titleEl.textContent = state.title || 'Your lyrics';
+  const artistEl = document.createElement('div');
+  artistEl.className = 'share-lyrics-subtitle';
+  artistEl.textContent = state.artist || '';
+  artistEl.hidden = !state.artist;
+  meta.append(titleEl, artistEl);
   summaryRow.append(cover, meta);
   summaryGroup.append(summaryRow);
+
+  const heading = document.createElement('h2');
+  heading.className = 'share-lyrics-heading';
+  heading.textContent = 'Share Lyrics';
+  const selection = document.createElement('div');
+  selection.className = 'share-lyrics-selection';
+  selection.setAttribute('aria-live', 'polite');
+  selection.setAttribute('aria-atomic', 'true');
+  const selectionStatus = document.createElement('div');
+  selectionStatus.className = 'share-lyrics-selection-status';
+  const countEl = document.createElement('span');
+  countEl.className = 'share-lyrics-count';
+  const charsEl = document.createElement('span');
+  charsEl.className = 'share-lyrics-characters';
+  selectionStatus.append(countEl, charsEl);
+  const selectionHint = document.createElement('p');
+  selectionHint.className = 'share-lyrics-hint';
+  selectionHint.textContent = 'Tap lines to select a verse.';
+  selection.append(selectionStatus, selectionHint);
 
   // ---- rows ----
   const stageWrap = document.createElement('div');
@@ -3976,6 +4035,8 @@ function buildShareLyricsContent(sheet, initialIndex, sourceEl) {
 
   const stage = document.createElement('div');
   stage.className = 'share-lyrics-stage';
+  stage.setAttribute('role', 'group');
+  stage.setAttribute('aria-label', 'Choose lyrics to share');
   stage.dataset.sheetviewNodrag = '';
 
   const stageCanvas = document.createElement('canvas');
@@ -3998,7 +4059,6 @@ function buildShareLyricsContent(sheet, initialIndex, sourceEl) {
       duet: Boolean(el?.classList.contains('is-duet')),
     });
   }
-  const totalChars = selectable.reduce((sum, item) => sum + item.text.length, 0);
 
   let start = Math.max(0, selectable.findIndex(item => item.index === initialIndex));
   let end = start;
@@ -4037,16 +4097,17 @@ function buildShareLyricsContent(sheet, initialIndex, sourceEl) {
 
   const limitToast = document.createElement('div');
   limitToast.className = 'share-lyrics-limit-toast';
-  limitToast.textContent = `Up to ${SHARE_MAX_CHARS} characters`;
+  limitToast.setAttribute('role', 'status');
   let limitTimer = 0;
 
-  function showLimitToast() {
+  function showLimitToast(message = `Up to ${SHARE_MAX_CHARS} characters`) {
+    limitToast.textContent = message;
     clearTimeout(limitTimer);
     limitToast.classList.add('is-visible');
     limitTimer = window.setTimeout(() => limitToast.classList.remove('is-visible'), 1600);
   }
 
-  // ---- actions (placeholders) ----
+  // Export actions remain outside the scrolling lyric picker.
   const actions = document.createElement('div');
   actions.className = 'share-lyrics-actions';
   actions.dataset.sheetviewNodrag = '';
@@ -4055,7 +4116,9 @@ function buildShareLyricsContent(sheet, initialIndex, sourceEl) {
     ? sheet._isDark()
     : Boolean(window.matchMedia?.('(prefers-color-scheme: dark)')?.matches));
   const getUnselectedPillFill = () => {
-    const varFill = getComputedStyle(stage).getPropertyValue('--solarium-sheet-group-bg').trim();
+    const stageStyle = getComputedStyle(stage);
+    const varFill = stageStyle.getPropertyValue('--solarium-sheet-group-bg').trim() ||
+      stageStyle.getPropertyValue('--standard-sheet-group').trim();
     if (varFill) return varFill;
     return isSheetDark() ? 'rgba(120, 120, 128, 0.24)' : 'rgba(120, 120, 128, 0.16)';
   };
@@ -4094,11 +4157,16 @@ function buildShareLyricsContent(sheet, initialIndex, sourceEl) {
   const solarium = !solariumDisabledForSession ? solariumModule : null;
   let actionBusy = false;
   const actionTimers = new Set();
+  const actionButtons = [];
 
   async function runShareExport(action, button, labelEl, idleLabel) {
     if (actionBusy || !selectable.length) return;
     actionBusy = true;
     button.setAttribute('aria-busy', 'true');
+    const busyLabel = action === 'copy' ? 'Copying…' : 'Saving…';
+    labelEl.textContent = busyLabel;
+    actionButtons.forEach(actionButton => { actionButton.disabled = true; });
+    stage.inert = true;
     try {
       await document.fonts?.ready;
       const card = await generateShareLyricsCard({
@@ -4151,9 +4219,14 @@ function buildShareLyricsContent(sheet, initialIndex, sourceEl) {
         link.download = card.filename;
         link.click();
       }
+    } catch {
+      showLimitToast('Could not create the image. Try again.');
     } finally {
       actionBusy = false;
       button.removeAttribute('aria-busy');
+      actionButtons.forEach(actionButton => { actionButton.disabled = false; });
+      stage.inert = false;
+      if (labelEl.textContent === busyLabel) labelEl.textContent = idleLabel;
     }
   }
 
@@ -4167,37 +4240,31 @@ function buildShareLyricsContent(sheet, initialIndex, sourceEl) {
     const labelEl = document.createElement('span');
     labelEl.className = 'share-lyrics-btn__label';
     labelEl.textContent = label;
-    button.append(labelEl);
+    const symbol = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    symbol.setAttribute('viewBox', '0 0 24 24');
+    symbol.setAttribute('fill', 'none');
+    symbol.setAttribute('stroke', 'currentColor');
+    symbol.setAttribute('stroke-width', '1.7');
+    symbol.setAttribute('stroke-linecap', 'round');
+    symbol.setAttribute('stroke-linejoin', 'round');
+    symbol.setAttribute('aria-hidden', 'true');
+    symbol.innerHTML = action === 'copy'
+      ? '<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/>'
+      : '<path d="M12 3v12m-4-4 4 4 4-4M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>';
+    button.append(symbol, labelEl);
+    actionButtons.push(button);
     button.dataset.sheetviewNodrag = '';
     button.addEventListener('click', () => {
       void runShareExport(action, button, labelEl, label);
     });
 
     if (solarium?.LiquidGlass && solarium?.LiquidGlassView) {
-      const { LiquidGlass, LiquidGlassView } = solarium;
-      const base = LiquidGlass.regular();
-      const material = new LiquidGlass({
-        uniforms: {
-          ...base.uniforms,
-          glassThickness: 12,
-          refractiveIndex: 1.54,
-          dispersionStrength: 6,
-          glareDistanceRange: 22,
-          glareAngleConvergence: 0.28,
-          glareOppositeSideBias: 0.85,
-          glareIntensity: primary ? 0.22 : 0.16,
-          glareEdgeSharpness: -0.06,
-        },
-        backgroundTextureSizeCoefficient: 1,
-        backgroundTextureScaleCoefficient: 0.3,
-        backgroundTextureBlurRadius: 3.0,
-        backdropTone: () => (primary
-          ? (isSheetDark() ? [1.06, 1.04] : [1.0, 1.02])
-          : (isSheetDark() ? [1.24, 1.04] : [1.0, 1.0])),
-        tintColor: () => (primary
-          ? (isSheetDark() ? [0.02, 0.48, 1.0, 0.82] : [0.0, 0.478, 1.0, 0.86])
-          : (isSheetDark() ? [0.18, 0.18, 0.20, 0.56] : [0.96, 0.98, 1.0, 0.58])),
-      });
+      const { LiquidGlassView } = solarium;
+      const material = solarium.createMenuMaterial('regular');
+      const resolveOptics = material.resolveOptics.bind(material);
+      material.resolveOptics = (_dark, geometry) => resolveOptics(isSheetDark(), geometry);
+      if (primary) material.tintColor = () => isSheetDark()
+        ? [0.02, 0.48, 1.0, 0.82] : [0.0, 0.478, 1.0, 0.86];
       const glass = new LiquidGlassView(material, {
         onCapture: captureShareActionBackdrop,
         cornerRadius: 23,
@@ -4223,19 +4290,21 @@ function buildShareLyricsContent(sheet, initialIndex, sourceEl) {
     actions.append(button);
   }
 
-  root.append(summaryGroup, stageWrap, limitToast, actions);
+  root.append(heading, summaryGroup, selection, stageWrap, limitToast, actions);
 
   function applySelection(staggerOrigin = null) {
     const count = selectable.length ? end - start + 1 : 0;
     let chars = 0;
     for (let k = start; k <= end; k += 1) chars += selectable[k]?.text.length ?? 0;
-    countEl.textContent = count === 1 ? '1 Line Selected' : `${count} Lines Selected`;
-    charsEl.textContent = `${chars}/${totalChars} characters`;
+    countEl.textContent = count === 1 ? '1 line selected' : `${count} lines selected`;
+    charsEl.textContent = `${chars} / ${SHARE_MAX_CHARS} characters`;
+    charsEl.classList.toggle('is-over-limit', chars > SHARE_MAX_CHARS);
     rowEls.forEach((row, pos) => {
       const selected = pos >= start && pos <= end;
       const joinedTop = selected && pos > start;
       const joinedBottom = selected && pos < end;
       row.classList.toggle('is-selected', selected);
+      row.setAttribute('aria-pressed', String(selected));
       row.classList.toggle('is-joined-top', joinedTop);
       row.classList.toggle('is-joined-bottom', joinedBottom);
 

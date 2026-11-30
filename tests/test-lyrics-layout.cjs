@@ -588,6 +588,47 @@ async function checkRenderer(moduleURL, wrappedFixture, pointerFixture) {
       creditRows.every(row => creditBlur(row) === '0px'));
     view.setLyrics(parseLyrics('[00:00]Another track'), 0, 10, false);
     check('track changes clear the previous credits', !view.track.querySelector('.is-credit'));
+    const unison = parseLyrics('[00:01]A final line', '', 'Test Syncer', '', {
+      name: 'Unison (Better Lyrics)', url: 'https://unison.betterlyrics.org'
+    });
+    view.setLyrics(unison, 2, 10, false);
+    check('other providers render Lyrics from beside the existing syncer credit',
+      [...view.track.querySelectorAll('.is-credit')].map(row => row.textContent).join('|') ===
+        'Lyrics from: Unison (Better Lyrics)|Synced by: Test Syncer');
+    const spicy = parseLyrics(JSON.stringify({
+      Type: 'Syllable', source: 'spicy_lyrics', SongWriters: ['Test Writer'],
+      UploadAttribution: {
+        Maker: { username: 'Test Syncer', url: 'https://spicylyrics.org/uid/123' },
+        Uploader: { username: 'Test Uploader', url: 'https://spicylyrics.org/uid/456' }
+      },
+      Content: [{ Type: 'Vocal', OppositeAligned: true, Lead: {
+        StartTime: 1.25, EndTime: 3.5, Syllables: [
+          { Text: 'Hel', StartTime: 1.25, EndTime: 2, IsPartOfWord: true },
+          { Text: 'lo', StartTime: 2, EndTime: 3.5, IsPartOfWord: false }
+        ]
+      } }]
+    }));
+    view.setLyrics(spicy, 1.5, 10, false);
+    check('Spicy native syllables build karaoke spans without splitting the word',
+      view.lines[0].text === 'Hello' && view.lineElements[0].classList.contains('has-words'));
+    check('Spicy explicit opposite alignment works even on the first line',
+      view.lineElements[0].classList.contains('is-duet'));
+    const spicyCredits = [...view.track.querySelectorAll('.is-credit')];
+    check('Spicy provider, maker and uploader credits appear with the lyrics',
+      spicyCredits.length === 4 &&
+      spicyCredits.some(row => row.textContent === 'Lyrics from: Spicy Lyrics') &&
+      spicyCredits.some(row => row.textContent === 'Synced by: Test Syncer') &&
+      spicyCredits.some(row => row.textContent === 'Uploaded by: Test Uploader'));
+    const creditLinks = [];
+    view.onCreditClick = url => creditLinks.push(url);
+    const makerCredit = spicyCredits.find(row => row.textContent === 'Synced by: Test Syncer');
+    const uploaderCredit = spicyCredits.find(row => row.textContent === 'Uploaded by: Test Uploader');
+    makerCredit.click();
+    uploaderCredit.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    check('Spicy maker and uploader profile links work with pointer and keyboard',
+      creditLinks.join(',') === 'https://spicylyrics.org/uid/123,https://spicylyrics.org/uid/456' &&
+      makerCredit.getAttribute('role') === 'link' && uploaderCredit.tabIndex === 0);
+    view.onCreditClick = null;
     const syllables = parseLyrics(`<tt xmlns="http://www.w3.org/ns/ttml"><body><div>
       <p begin="0s" end="4s"><span begin="0s" end="1s">Аааааа </span><span begin="1s" end="2s">ла</span><span begin="2s" end="3s">йық</span><span begin="3s" end="4s">ты</span></p>
       </div></body></tt>`);

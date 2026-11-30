@@ -95,7 +95,7 @@ async function run() {
     assert.equal(copied.playback, undefined);
     assert.equal(copied.current.playback.rendererSeconds, 3);
     assert.equal(copied.frozen, true);
-    assert.equal(copied.current.lyrics.lineCount, 2);
+    assert.equal(copied.current.lyrics.lineCount, 3); // Two lyrics plus the provider credit.
     assert.ok(copied.current.lyrics.lines[0].masks.length > 0);
     await js(`__devToggle('Freeze overlay')`);
     await until(`document.querySelector('.developer-overlay').textContent.includes('Renderer 3.000 s')`);

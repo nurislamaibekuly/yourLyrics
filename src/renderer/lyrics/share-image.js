@@ -368,7 +368,7 @@ export async function generateShareLyricsCard({
   }
   cardCtx.restore();
 
-  // Track title & frosted artist text
+  // Track title and artist both sample the card backdrop through glyph masks.
   const metaX = PAD_X + ARTWORK_SIZE + META_GAP;
   const metaMaxW = Math.max(120, CARD_WIDTH - PAD_X - metaX);
   const midY = footerY + ARTWORK_SIZE / 2;
@@ -377,16 +377,17 @@ export async function generateShareLyricsCard({
   const artistY = midY + 21;
 
   if (String(title ?? '').trim()) {
-    cardCtx.save();
-    cardCtx.font = `700 ${TITLE_FONT_SIZE}px ${BASE_FONT_STACK}`;
-    cardCtx.fillStyle = '#ffffff';
-    cardCtx.textAlign = 'left';
-    cardCtx.textBaseline = 'middle';
-    cardCtx.shadowColor = 'rgba(0, 0, 0, 0.28)';
-    cardCtx.shadowBlur = 12;
-    cardCtx.shadowOffsetY = 2;
-    cardCtx.fillText(truncateText(cardCtx, title, metaMaxW), metaX, titleY);
-    cardCtx.restore();
+    drawFrostedText(cardCtx, cardCanvas, {
+      text: title,
+      x: metaX,
+      y: titleY,
+      font: `700 ${TITLE_FONT_SIZE}px ${BASE_FONT_STACK}`,
+      align: 'left',
+      baseline: 'middle',
+      tint: 'rgba(255, 255, 255, 0.8)',
+      glowAlpha: 0,
+      maxWidth: metaMaxW,
+    });
   }
 
   if (hasArtist) {
