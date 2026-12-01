@@ -1,4 +1,7 @@
 import { groupBackgroundLines } from './parsers.js';
+
+const CJK_SCRIPT_RE = /[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF\u4E00-\u9FFF\u3400-\u4DBF]/;
+const AUTO_PRON_STAR_ICON = '<svg class="lyrics-auto-pron-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0.5L9.75 5.75L15 7.5L9.75 9.25L8 14.5L6.25 9.25L1 7.5L6.25 5.75L8 0.5Z"/></svg>';
 export { parseTtml, parseQrc, parseLyrics, parseLrc } from './parsers.js';
 
 // Row timing constants use seconds, independently of the karaoke fill clock.
@@ -2130,7 +2133,7 @@ export class LyricsView {
     this.updateInterludeDots(position);
   }
 
-  setAnnotations(annotations = null, { showPronunciation = false, showTranslation = false } = {}) {
+  setAnnotations(annotations = null, { showPronunciation = false, showTranslation = false, swapPronunciation = false } = {}) {
     if (this.pronunciationShowTimer) {
       clearTimeout(this.pronunciationShowTimer);
       this.pronunciationShowTimer = 0;
@@ -2141,6 +2144,27 @@ export class LyricsView {
     }
     this.element.classList.toggle('has-pronunciation', Boolean(showPronunciation));
     this.element.classList.toggle('has-translation', Boolean(showTranslation));
+    this.element.classList.toggle('swap-pronunciation', Boolean(swapPronunciation && showPronunciation));
+    const showAutoPronCredit = Boolean(
+      showPronunciation &&
+      annotations?.fromTtmlPronunciation &&
+      annotations?.ttmlMeta?.transliterationAuto
+    );
+    let autoPronEl = this.element.querySelector('.lyrics-auto-pronunciation');
+    if (showAutoPronCredit) {
+      const creditEl = this.element.querySelector('.lyrics-credit');
+      if (creditEl) {
+        if (!autoPronEl) {
+          autoPronEl = document.createElement('div');
+          autoPronEl.className = 'lyrics-auto-pronunciation';
+          autoPronEl.innerHTML = `${AUTO_PRON_STAR_ICON}<span><em>Automatically</em> created Pronunciation</span>`;
+          creditEl.insertAdjacentElement('afterend', autoPronEl);
+        }
+        autoPronEl.hidden = false;
+      }
+    } else if (autoPronEl) {
+      autoPronEl.hidden = true;
+    }
     let rawIndex = 0;
     const showingElements = [];
     const hidingElements = [];
@@ -2159,7 +2183,26 @@ export class LyricsView {
         const transText = typeof annotations.translations?.[rawIndex] === 'string'
           ? annotations.translations[rawIndex].trim()
           : '';
-        if (pronEl) pronEl.textContent = pronText;
+        if (pronEl) {
+          const pronWords = !CJK_SCRIPT_RE.test(line.text || '') && Array.isArray(line.ttmlPronunciationWords) && line.ttmlPronunciationWords.length
+            ? line.ttmlPronunciationWords
+            : null;
+          if (pronWords) {
+            pronEl.textContent = '';
+            pronWords.forEach((w, idx) => {
+              if (idx > 0) pronEl.appendChild(document.createTextNode(' '));
+              const span = document.createElement('span');
+              span.className = 'lyrics-pron-word';
+              span.textContent = w.text;
+              if (Number.isFinite(w.time)) span.dataset.begin = String(w.time);
+              if (Number.isFinite(w.end)) span.dataset.end = String(w.end);
+              pronEl.appendChild(span);
+            });
+            this.groupWrappedPronunciationRows(element, wordChunks, pronEl);
+          } else {
+            pronEl.textContent = pronText;
+          }
+        }
         if (transEl) transEl.textContent = transText;
         if (Array.isArray(wordProns) && wordChunks.length) {
           for (let w = 0; w < wordChunks.length; w += 1) {
@@ -2169,7 +2212,8 @@ export class LyricsView {
         }
       }
       let hasWordPron = false;
-      if (showPronunciation && wordChunks.length) {
+      const isCjkLine = CJK_SCRIPT_RE.test(line.text || '');
+      if (showPronunciation && isCjkLine && wordChunks.length) {
         for (const chunk of wordChunks) {
           const wp = chunk.querySelector('.lyrics-word-pronunciation');
           if (wp && wp.textContent) {
@@ -2372,7 +2416,81 @@ export class LyricsView {
     this.paintLineFill(active, position, words, info.elements, [], info.geo);
   }
 
+  groupWrappedPronunciationRows(element, wordChunks, pronEl) {
+    if (!element || !wordChunks.length || !pronEl) return;
+    const mainEl = element.querySelector('.lyrics-main-text');
+    if (!mainEl) return;
+    const pronSpans = Array.from(pronEl.querySelectorAll('.lyrics-pron-word'));
+    if (!pronSpans.length) return;
+
+    const rows = [];
+    let currentTop = null;
+    for (let i = 0; i < wordChunks.length; i += 1) {
+      const top = wordChunks[i].offsetTop;
+      if (currentTop === null || Math.abs(top - currentTop) > 4) {
+        rows.push([i]);
+        currentTop = top;
+      } else {
+        rows[rows.length - 1].push(i);
+      }
+    }
+    if (rows.length <= 1) return;
+
+    const existing = element.querySelector('.lyrics-wrapped-rows');
+    if (existing) existing.remove();
+
+    const container = document.createElement('div');
+    container.className = 'lyrics-wrapped-rows';
+    for (let r = 0; r < rows.length; r += 1) {
+      const indices = rows[r];
+      const rowWrap = document.createElement('div');
+      rowWrap.className = 'lyrics-wrapped-row';
+
+      const rowMain = document.createElement('div');
+      rowMain.className = 'lyrics-wrapped-main';
+      for (const idx of indices) {
+        rowMain.appendChild(wordChunks[idx]);
+      }
+
+      const rowPron = document.createElement('div');
+      rowPron.className = 'lyrics-wrapped-pron';
+      const start = indices[0];
+      const end = r === rows.length - 1 ? pronSpans.length - 1 : Math.min(indices[indices.length - 1], pronSpans.length - 1);
+      for (let p = start; p <= end; p += 1) {
+        if (p > start) rowPron.appendChild(document.createTextNode(' '));
+        rowPron.appendChild(pronSpans[p]);
+      }
+
+      rowWrap.appendChild(rowMain);
+      rowWrap.appendChild(rowPron);
+      container.appendChild(rowWrap);
+    }
+
+    mainEl.textContent = '';
+    mainEl.appendChild(container);
+    pronEl.style.display = 'none';
+  }
+
+  updatePronunciationWords(position) {
+    if (!this.element.classList.contains('has-pronunciation')) return;
+    const spans = this.element.querySelectorAll('.lyrics-pron-word');
+    for (let i = 0; i < spans.length; i += 1) {
+      const span = spans[i];
+      const begin = Number(span.dataset.begin);
+      const end = Number(span.dataset.end);
+      if (!Number.isFinite(begin)) continue;
+      let progress = 0;
+      if (Number.isFinite(end) && end > begin) {
+        progress = Math.max(0, Math.min(1, (position - begin) / (end - begin)));
+      } else if (position >= begin) {
+        progress = 1;
+      }
+      span.style.setProperty('--pron-progress', `${(progress * 100).toFixed(1)}%`);
+    }
+  }
+
   update(position, duration = this.duration, playing = this.playing) {
+    this.updatePronunciationWords(position);
     if (this.lines.length === 0) {
       return;
     }

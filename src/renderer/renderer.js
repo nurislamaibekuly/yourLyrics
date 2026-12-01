@@ -325,6 +325,9 @@ let syncedLyricsUploader = '';
 let syncedLyricsUploaderUrl = '';
 let showPronunciation = false;
 let showTranslation = false;
+let pronunciationSource = localStorage.getItem('yourlyrics.pronunciationSource') === 'api' ? 'api' : 'ttml';
+let translationSource = localStorage.getItem('yourlyrics.translationSource') === 'api' ? 'api' : 'ttml';
+let swapPronunciation = localStorage.getItem('yourlyrics.swapPronunciation') === 'true';
 let currentAnnotationsKey = '';
 let currentAnnotations = null;
 let annotationsGeneration = 0;
@@ -363,16 +366,41 @@ async function syncLyricsAnnotations() {
     return;
   }
   if (!showPronunciation && !showTranslation) {
-    lyricsView.setAnnotations(null, { showPronunciation: false, showTranslation: false });
+    lyricsView.setAnnotations(null, { showPronunciation: false, showTranslation: false, swapPronunciation });
     return;
   }
+
+  // Check if TTML already provides pronunciation and/or translation.
+  const lyricLines = lyricsView.lines.filter(line => line && !line.isCredit);
+  const ttmlHasPron = pronunciationSource === 'ttml' && lyricLines.some(
+    line => Boolean(line.ttmlPronunciation || (Array.isArray(line.ttmlPronunciationWords) && line.ttmlPronunciationWords.length))
+  );
+  const ttmlHasTrans = translationSource === 'ttml' && lyricLines.some(line => Boolean(line.ttmlTranslation));
+
+  if ((ttmlHasPron || ttmlHasTrans) && !currentAnnotations) {
+    currentAnnotations = {
+      pronunciations: ttmlHasPron ? lyricLines.map(line => line.ttmlPronunciation || '') : [],
+      wordPronunciations: ttmlHasPron
+        ? lyricLines.map(line => Array.isArray(line.ttmlPronunciationWords) ? line.ttmlPronunciationWords.map(w => w.text) : [])
+        : [],
+      translations: ttmlHasTrans ? lyricLines.map(line => line.ttmlTranslation || '') : [],
+      hasPronunciation: ttmlHasPron,
+      hasTranslation: ttmlHasTrans,
+      fromTtmlPronunciation: ttmlHasPron,
+      ttmlMeta: lyricsView.lines?.ttmlMeta || null,
+    };
+  }
+
   const hasNeededPron = !showPronunciation || Boolean(currentAnnotations?.hasPronunciation);
   const hasNeededTrans = !showTranslation || Boolean(currentAnnotations?.hasTranslation);
   if (currentAnnotations && hasNeededPron && hasNeededTrans) {
-    lyricsView.setAnnotations(currentAnnotations, { showPronunciation, showTranslation });
+    lyricsView.setAnnotations(currentAnnotations, { showPronunciation, showTranslation, swapPronunciation });
     return;
   }
   if (typeof window.app?.lyrics?.getAnnotations !== 'function') {
+    if (currentAnnotations) {
+      lyricsView.setAnnotations(currentAnnotations, { showPronunciation, showTranslation, swapPronunciation });
+    }
     return;
   }
   const rawLines = [];
@@ -390,8 +418,9 @@ async function syncLyricsAnnotations() {
   const keyAtStart = currentAnnotationsKey;
   try {
     const result = await window.app.lyrics.getAnnotations(rawLines, rawWordLines, {
-      needPronunciation: showPronunciation,
-      needTranslation: showTranslation,
+      needPronunciation: showPronunciation && !hasNeededPron,
+      needTranslation: showTranslation && !hasNeededTrans,
+      lang: lyricsView.lines?.ttmlMeta?.lang || '',
     });
     if (gen !== annotationsGeneration || keyAtStart !== currentAnnotationsKey) return;
     const hasPronData = Boolean(
@@ -411,11 +440,13 @@ async function syncLyricsAnnotations() {
         : (currentAnnotations?.translations || result?.translations || []),
       hasPronunciation: Boolean(currentAnnotations?.hasPronunciation || (showPronunciation && hasPronData)),
       hasTranslation: Boolean(currentAnnotations?.hasTranslation || (showTranslation && hasTransData)),
+      fromTtmlPronunciation: Boolean(currentAnnotations?.fromTtmlPronunciation && !hasPronData),
+      ttmlMeta: lyricsView.lines?.ttmlMeta || currentAnnotations?.ttmlMeta || null,
     };
     if (merged.hasPronunciation || merged.hasTranslation) {
       currentAnnotations = merged;
     }
-    lyricsView.setAnnotations(merged, { showPronunciation, showTranslation });
+    lyricsView.setAnnotations(merged, { showPronunciation, showTranslation, swapPronunciation });
   } catch {}
 }
 // Duration corrections arrive after the first now-playing event often enough
@@ -3706,6 +3737,44 @@ function buildSettingsContent() {
         loudnessGain = v;
         persistSettings();
       }),
+    ),
+    sheetHeading('Pronunciation'),
+    sheetGroup(
+      sheetMenuRow(
+        'Pronunciation source',
+        [
+          { value: 'ttml', label: 'TTML (Default)' },
+          { value: 'api', label: 'External API' },
+        ],
+        pronunciationSource,
+        value => {
+          pronunciationSource = value === 'api' ? 'api' : 'ttml';
+          localStorage.setItem('yourlyrics.pronunciationSource', pronunciationSource);
+          currentAnnotations = null;
+          annotationsGeneration += 1;
+          void syncLyricsAnnotations();
+        }
+      ),
+      sheetMenuRow(
+        'Translation source',
+        [
+          { value: 'ttml', label: 'TTML (Default)' },
+          { value: 'api', label: 'External API' },
+        ],
+        translationSource,
+        value => {
+          translationSource = value === 'api' ? 'api' : 'ttml';
+          localStorage.setItem('yourlyrics.translationSource', translationSource);
+          currentAnnotations = null;
+          annotationsGeneration += 1;
+          void syncLyricsAnnotations();
+        }
+      ),
+      sheetSwitchRow('Swap pronunciation & lyrics', swapPronunciation, enabled => {
+        swapPronunciation = enabled;
+        localStorage.setItem('yourlyrics.swapPronunciation', String(swapPronunciation));
+        void syncLyricsAnnotations();
+      })
     ),
     sheetHeading('Artwork'),
     sheetGroup(
