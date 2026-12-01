@@ -189,7 +189,6 @@ async function fillCatalogArtwork(key, track) {
   }
   if (!dataUrl ||
       !catalogArtworkFallbackEnabled ||
-      isBrowserSource(current.source) ||
       catalogTrackKey(catalogTrack(current)) !== key) {
     return;
   }
@@ -257,7 +256,7 @@ function broadcastNowPlaying() {
 function publishNowPlaying(update = {}) {
   current = normalizeState(update);
   lastPublishAt = Date.now();
-  if (catalogArtworkFallbackEnabled && !current.artworkUrl && !current.artworkPending && !isBrowserSource(current.source) &&
+  if (catalogArtworkFallbackEnabled && !current.artworkUrl && !current.artworkPending &&
       current.title && current.title !== idleState.title) {
     const track = catalogTrack(current);
     const key = catalogTrackKey(track);
