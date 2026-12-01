@@ -1535,11 +1535,12 @@ body:not([data-ui-style="ios"]):not([data-ui-style="tvos"]) .lyrics-pill > .ios-
 }
 
 .lyrics-line-pronunciation,
+.lyrics-wrapped-pron,
 .lyrics-line-translation {
   font-family: inherit;
-  font-size: 0.52em;
+  font-size: 0.48em;
   font-weight: inherit;
-  line-height: 1.28;
+  line-height: 1.22;
   letter-spacing: 0.005em;
   max-height: 0;
   margin-top: 0;
@@ -1555,20 +1556,29 @@ body:not([data-ui-style="ios"]):not([data-ui-style="tvos"]) .lyrics-pill > .ios-
     transform 700ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.lyrics-line-pronunciation.is-visible {
-  max-height: var(--pron-line-h, 3em);
-  margin-top: 0.14em;
-  opacity: 0.85;
-  transform: translateY(0);
-  direction: ltr;
+.lyrics-line-pronunciation,
+.lyrics-wrapped-pron {
   unicode-bidi: isolate;
   text-align: inherit;
+}
+
+.lyrics-line-pronunciation.is-visible,
+.lyrics-wrapped-pron.is-visible {
+  max-height: var(--pron-line-h, 3em);
+  margin-top: 0.14em;
+  opacity: 0.72;
+  transform: translateY(0);
+}
+
+.lyrics-line.has-timed-pronunciation .lyrics-line-pronunciation.is-visible,
+.lyrics-line.has-timed-pronunciation .lyrics-wrapped-pron.is-visible {
+  opacity: 1;
 }
 
 .lyrics-wrapped-rows {
   display: flex;
   flex-direction: column;
-  gap: 0.12em;
+  gap: 0.24em;
 }
 
 .lyrics-wrapped-row {
@@ -1576,44 +1586,54 @@ body:not([data-ui-style="ios"]):not([data-ui-style="tvos"]) .lyrics-pill > .ios-
   flex-direction: column;
 }
 
-.lyrics-wrapped-pron {
-  font-family: inherit;
-  font-size: 0.52em;
-  font-weight: inherit;
-  line-height: 1.28;
-  letter-spacing: 0.005em;
-  margin-top: 0.1em;
-  opacity: 0.85;
-  direction: ltr;
-  unicode-bidi: isolate;
-  text-align: inherit;
+.lyrics-pron-word {
+  display: inline-block;
+  vertical-align: baseline;
+}
+
+.lyrics-line:is(.has-words, .has-timed-pronunciation, .is-active) .lyrics-pron-word {
+  background: var(--lyrics-fill-bright);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+  -webkit-mask-image: linear-gradient(to right,
+      rgb(0 0 0 / var(--bright-mask-alpha)) var(--fill, 0px),
+      rgb(0 0 0 / calc(var(--bright-mask-alpha) * 0.44 + var(--word-dark-alpha) * 0.56)) calc(var(--fill, 0px) + var(--fade-width, 0px) * 0.5),
+      rgb(0 0 0 / var(--word-dark-alpha)) calc(var(--fill, 0px) + var(--fade-width, 0px)));
+  mask-image: linear-gradient(to right,
+      rgb(0 0 0 / var(--bright-mask-alpha)) var(--fill, 0px),
+      rgb(0 0 0 / calc(var(--bright-mask-alpha) * 0.44 + var(--word-dark-alpha) * 0.56)) calc(var(--fill, 0px) + var(--fade-width, 0px) * 0.5),
+      rgb(0 0 0 / var(--word-dark-alpha)) calc(var(--fill, 0px) + var(--fade-width, 0px)));
+}
+
+.lyrics-line:not(.has-words).is-active .lyrics-pron-word {
+  --word-dark-alpha: var(--dark-mask-alpha);
+}
+
+.lyrics-line:is(.has-words, .has-timed-pronunciation, .is-active) .lyrics-pron-word.is-rtl {
+  -webkit-mask-image: linear-gradient(to left,
+      rgb(0 0 0 / var(--bright-mask-alpha)) var(--fill, 0px),
+      rgb(0 0 0 / calc(var(--bright-mask-alpha) * 0.44 + var(--word-dark-alpha) * 0.56)) calc(var(--fill, 0px) + var(--fade-width, 0px) * 0.5),
+      rgb(0 0 0 / var(--word-dark-alpha)) calc(var(--fill, 0px) + var(--fade-width, 0px)));
+  mask-image: linear-gradient(to left,
+      rgb(0 0 0 / var(--bright-mask-alpha)) var(--fill, 0px),
+      rgb(0 0 0 / calc(var(--bright-mask-alpha) * 0.44 + var(--word-dark-alpha) * 0.56)) calc(var(--fill, 0px) + var(--fade-width, 0px) * 0.5),
+      rgb(0 0 0 / var(--word-dark-alpha)) calc(var(--fill, 0px) + var(--fade-width, 0px)));
 }
 
 .swap-pronunciation .lyrics-wrapped-main {
   font-size: 0.52em;
   opacity: 0.72;
   order: 2;
-  margin-top: 0.1em;
+  margin-top: 0.14em;
 }
 
-.swap-pronunciation .lyrics-wrapped-pron {
+.swap-pronunciation .lyrics-wrapped-pron.is-visible {
   font-size: 1em;
   opacity: 1;
   order: 1;
   margin-top: 0;
-}
-
-.lyrics-pron-word {
-  background: linear-gradient(
-    to right,
-    rgba(255, 255, 255, 0.96) 0%,
-    rgba(255, 255, 255, 0.96) calc(var(--pron-progress, 0%) - 12%),
-    rgba(255, 255, 255, 0.42) calc(var(--pron-progress, 0%) + 4%),
-    rgba(255, 255, 255, 0.42) 100%
-  );
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
 }
 
 .swap-pronunciation .lyrics-line:not(.has-word-pronunciation) {
@@ -1621,14 +1641,14 @@ body:not([data-ui-style="ios"]):not([data-ui-style="tvos"]) .lyrics-pill > .ios-
   flex-direction: column;
 }
 
-.swap-pronunciation .lyrics-line:not(.has-word-pronunciation):not(:has(.lyrics-wrapped-rows)) .lyrics-main-text {
+.swap-pronunciation .lyrics-line:not(.has-word-pronunciation):not(.has-wrapped-pronunciation) .lyrics-main-text {
   font-size: 0.52em;
   opacity: 0.72;
   order: 2;
-  margin-top: 0.28em;
+  margin-top: 0.14em;
 }
 
-.swap-pronunciation .lyrics-line:not(.has-word-pronunciation):not(:has(.lyrics-wrapped-rows)) .lyrics-line-pronunciation.is-visible {
+.swap-pronunciation .lyrics-line:not(.has-word-pronunciation):not(.has-wrapped-pronunciation) .lyrics-line-pronunciation.is-visible {
   font-size: 1em;
   opacity: 1;
   order: 1;
@@ -1657,18 +1677,25 @@ body:not([data-ui-style="ios"]):not([data-ui-style="tvos"]) .lyrics-pill > .ios-
 }
 
 .lyrics-auto-pronunciation {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 0.35em;
-  margin-top: 0.35em;
+  margin-top: 1.1em;
   font-size: 0.78rem;
-  opacity: 0.65;
+  font-style: normal;
+  font-weight: inherit;
+  line-height: inherit;
+  opacity: 1;
   color: inherit;
 }
 
+.lyrics-auto-pronunciation[hidden] {
+  display: none;
+}
+
 .lyrics-auto-pron-icon {
-  width: 0.85em;
-  height: 0.85em;
+  height: 1em;
+  width: auto;
   flex-shrink: 0;
 }
 
@@ -1738,6 +1765,16 @@ body:not([data-ui-style="ios"]):not([data-ui-style="tvos"]) .lyrics-pill > .ios-
    take the swap. */
 .lyrics-line.is-arabic {
   font-family: "SF Arabic", var(--app-font-family,
+    "SF Pro Display", -apple-system, BlinkMacSystemFont, "Helvetica Neue",
+    sans-serif);
+}
+
+/* Keep Latin romanization metrics consistent with non-Arabic lines instead of
+   inheriting SF Arabic's taller vertical line-box metrics. */
+.lyrics-line.is-arabic .lyrics-line-pronunciation,
+.lyrics-line.is-arabic .lyrics-wrapped-pron,
+.lyrics-line.is-arabic .lyrics-word-pronunciation {
+  font-family: var(--app-font-family,
     "SF Pro Display", -apple-system, BlinkMacSystemFont, "Helvetica Neue",
     sans-serif);
 }
@@ -1937,23 +1974,12 @@ body:not([data-ui-style="ios"]):not([data-ui-style="tvos"]) .lyrics-pill > .ios-
   transform: translateY(0);
 }
 
-.lyrics-line.is-active .lyrics-word-pronunciation.is-visible {
+.lyrics-line:is(.has-words, .is-active) .lyrics-word-pronunciation.is-visible {
   -webkit-mask-image: linear-gradient(to right,
       rgb(0 0 0 / var(--bright-mask-alpha)) var(--fill, 0px),
       rgb(0 0 0 / calc(var(--bright-mask-alpha) * 0.44 + var(--word-dark-alpha) * 0.56)) calc(var(--fill, 0px) + var(--fade-width, 0px) * 0.5),
       rgb(0 0 0 / var(--word-dark-alpha)) calc(var(--fill, 0px) + var(--fade-width, 0px)));
   mask-image: linear-gradient(to right,
-      rgb(0 0 0 / var(--bright-mask-alpha)) var(--fill, 0px),
-      rgb(0 0 0 / calc(var(--bright-mask-alpha) * 0.44 + var(--word-dark-alpha) * 0.56)) calc(var(--fill, 0px) + var(--fade-width, 0px) * 0.5),
-      rgb(0 0 0 / var(--word-dark-alpha)) calc(var(--fill, 0px) + var(--fade-width, 0px)));
-}
-
-.lyrics-line[dir="rtl"].is-active .lyrics-word-pronunciation.is-visible {
-  -webkit-mask-image: linear-gradient(to left,
-      rgb(0 0 0 / var(--bright-mask-alpha)) var(--fill, 0px),
-      rgb(0 0 0 / calc(var(--bright-mask-alpha) * 0.44 + var(--word-dark-alpha) * 0.56)) calc(var(--fill, 0px) + var(--fade-width, 0px) * 0.5),
-      rgb(0 0 0 / var(--word-dark-alpha)) calc(var(--fill, 0px) + var(--fade-width, 0px)));
-  mask-image: linear-gradient(to left,
       rgb(0 0 0 / var(--bright-mask-alpha)) var(--fill, 0px),
       rgb(0 0 0 / calc(var(--bright-mask-alpha) * 0.44 + var(--word-dark-alpha) * 0.56)) calc(var(--fill, 0px) + var(--fade-width, 0px) * 0.5),
       rgb(0 0 0 / var(--word-dark-alpha)) calc(var(--fill, 0px) + var(--fade-width, 0px)));

@@ -319,32 +319,39 @@ function parseTtmlMetadata(doc) {
       const textEl = textEls[i];
       const key = (textEl.getAttribute('for') || '').trim();
       if (!key) continue;
-      const spans = textEl.getElementsByTagNameNS('*', 'span');
-      const words = [];
-      const bgWords = [];
-      for (let j = 0; j < spans.length; j += 1) {
-        const span = spans[j];
-        const wordText = (span.textContent || '').replace(/\s+/g, ' ').trim();
-        if (!wordText) continue;
-        const begin = parseTtmlTimestamp(span.getAttribute('begin'));
-        const end = parseTtmlTimestamp(span.getAttribute('end'));
-        const item = {
-          text: wordText,
-          time: begin === null ? null : Math.max(0, begin),
-          end: end === null ? null : Math.max(0, end),
-        };
-        if (ttmlRole(span) === 'x-bg' || ttmlRole(span.parentElement) === 'x-bg') {
-          bgWords.push(item);
-        } else {
-          words.push(item);
-        }
+      const segments = ttmlSegments(textEl, null, null, false, false);
+      const words = ttmlWords(
+        segments.filter((segment) => !segment.background),
+        null
+      ) ?? [];
+      const bgWords = ttmlWords(
+        segments.filter((segment) => segment.background),
+        null
+      ) ?? [];
+      if (bgWords.length) {
+        bgWords[0].text = bgWords[0].text.replace(/^[\(（]+/, '').trimStart();
+        const lastBg = bgWords[bgWords.length - 1];
+        lastBg.text = lastBg.text.replace(/[\)）]+$/, '').trimEnd();
       }
-      const fullText = words.length
-        ? words.map((w) => w.text).join(' ')
-        : (textEl.textContent || '').replace(/\s+/g, ' ').trim();
-      const bgText = bgWords.length ? bgWords.map((w) => w.text).join(' ') : '';
+      const cleanBgWords = bgWords.filter((w) => w.text.trim().length > 0);
+      const fullText = (words.length
+        ? words.map((w) => w.text).join('')
+        : ttmlNodeText(textEl, false)
+      ).replace(/\s+/g, ' ').trim();
+      const bgText = (cleanBgWords.length
+        ? cleanBgWords.map((w) => w.text).join('')
+        : ttmlBackgroundNodes(textEl).map((node) => ttmlNodeText(node, true)).join(' ')
+      ).replace(/\s+/g, ' ').trim()
+        .replace(/^[\(（]+/, '')
+        .replace(/[\)）]+$/, '')
+        .trim();
       if (fullText || words.length || bgText) {
-        transliterationByKey.set(key, { text: fullText, words, bgText, bgWords });
+        transliterationByKey.set(key, {
+          text: fullText,
+          words,
+          bgText,
+          bgWords: cleanBgWords,
+        });
       }
     }
   }
@@ -362,7 +369,10 @@ function parseTtmlMetadata(doc) {
       const textEl = textEls[i];
       const key = (textEl.getAttribute('for') || '').trim();
       if (!key) continue;
-      const fullText = (textEl.textContent || '').replace(/\s+/g, ' ').trim();
+      const fullText = (
+        ttmlNodeText(textEl, false).replace(/\s+/g, ' ').trim() ||
+        ttmlNodeText(textEl, true).replace(/\s+/g, ' ').trim()
+      );
       if (fullText) {
         translationByKey.set(key, fullText);
       }

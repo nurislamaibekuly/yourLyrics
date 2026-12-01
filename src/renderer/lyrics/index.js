@@ -1,8 +1,229 @@
 import { groupBackgroundLines } from './parsers.js';
 
 const CJK_SCRIPT_RE = /[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF\u4E00-\u9FFF\u3400-\u4DBF]/;
-const AUTO_PRON_STAR_ICON = '<svg class="lyrics-auto-pron-icon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0.5L9.75 5.75L15 7.5L9.75 9.25L8 14.5L6.25 9.25L1 7.5L6.25 5.75L8 0.5Z"/></svg>';
+const AUTO_PRON_STAR_ICON = '<svg class="lyrics-auto-pron-icon" viewBox="0 0 57.822 71.260" fill="currentColor" aria-hidden="true"><path d="M27.126 15.214C27.535 15.214 27.760 14.957 27.832 14.605C28.757 9.541 28.691 9.301 34.107 8.337C34.491 8.265 34.749 8.026 34.749 7.623C34.749 7.221 34.491 6.989 34.107 6.916C28.691 5.945 28.757 5.713 27.832 0.642C27.760 0.265 27.535 0.000 27.126 0.000C26.749 0.000 26.531 0.265 26.451 0.642C25.502 5.713 25.600 5.945 20.176 6.916C19.792 6.989 19.542 7.221 19.542 7.623C19.542 8.026 19.792 8.265 20.176 8.337C25.600 9.301 25.502 9.541 26.451 14.605C26.531 14.957 26.749 15.214 27.126 15.214ZM12.049 36.706C12.614 36.706 13.002 36.326 13.082 35.760C14.209 27.412 14.481 27.437 23.112 25.755C23.645 25.683 24.065 25.295 24.065 24.722C24.065 24.124 23.645 23.744 23.112 23.671C14.481 22.446 14.177 22.178 13.082 13.699C13.002 13.094 12.614 12.706 12.049 12.706C11.451 12.706 11.063 13.094 10.991 13.732C9.961 22.073 9.508 22.022 0.953 23.671C0.428 23.777 0.000 24.124 0.000 24.722C0.000 25.328 0.428 25.683 1.091 25.755C9.573 27.137 9.961 27.354 10.991 35.695C11.063 36.326 11.451 36.706 12.049 36.706ZM33.230 71.260C34.024 71.260 34.636 70.698 34.774 69.861C36.992 52.754 39.414 50.126 56.332 48.245C57.209 48.172 57.822 47.520 57.822 46.708C57.822 45.864 57.209 45.258 56.332 45.153C39.414 43.265 36.992 40.670 34.774 23.555C34.636 22.693 34.024 22.138 33.230 22.138C32.411 22.138 31.791 22.693 31.686 23.555C29.442 40.670 27.014 43.265 10.095 45.153C9.218 45.258 8.638 45.864 8.638 46.708C8.638 47.520 9.218 48.172 10.095 48.245C26.966 50.471 29.326 52.761 31.686 69.861C31.791 70.698 32.411 71.260 33.230 71.260Z"/></svg>';
 export { parseTtml, parseQrc, parseLyrics, parseLrc } from './parsers.js';
+
+function firstNonEmptyClientRect(element) {
+  const rects = element.getClientRects();
+  for (let i = 0; i < rects.length; i += 1) {
+    if (rects[i].width > 0.01 && rects[i].height > 0.5) {
+      return rects[i];
+    }
+  }
+  const box = element.getBoundingClientRect();
+  return box.height > 0.5 ? box : null;
+}
+
+function measureElementVisualRows(elements) {
+  const rows = [];
+  for (let i = 0; i < elements.length; i += 1) {
+    const rect = firstNonEmptyClientRect(elements[i]);
+    if (!rect) {
+      if (rows.length > 0) {
+        rows[rows.length - 1].indices.push(i);
+      } else {
+        rows.push({ center: 0, height: 0, indices: [i] });
+      }
+      continue;
+    }
+    const center = (rect.top + rect.bottom) / 2;
+    const last = rows[rows.length - 1];
+    if (!last || last.height === 0) {
+      if (last && last.height === 0) {
+        last.center = center;
+        last.height = rect.height;
+        last.indices.push(i);
+      } else {
+        rows.push({ center, height: rect.height, indices: [i] });
+      }
+      continue;
+    }
+    if (Math.abs(last.center - center) >= Math.min(last.height, rect.height) * 0.45) {
+      rows.push({ center, height: rect.height, indices: [i] });
+    } else {
+      last.indices.push(i);
+    }
+  }
+  return rows.map((row) => row.indices);
+}
+
+function tokenizeTextOffsets(text) {
+  const tokens = [];
+  const regex = /\S+/g;
+  let match;
+  while ((match = regex.exec(text)) !== null) {
+    const token = match[0];
+    const base = match.index;
+    if (CJK_SCRIPT_RE.test(token)) {
+      let offset = 0;
+      for (const char of Array.from(token)) {
+        const len = char.length;
+        tokens.push({ start: base + offset, end: base + offset + len });
+        offset += len;
+      }
+    } else {
+      tokens.push({ start: base, end: base + token.length });
+    }
+  }
+  return tokens;
+}
+
+function measureTextNodeVisualRows(container, text) {
+  const node = container?.firstChild;
+  if (!node || node.nodeType !== 3 || !text) {
+    return text ? [{ text: text.trim(), weight: text.replace(/\s+/g, '').length }] : [];
+  }
+  const tokens = tokenizeTextOffsets(text);
+  if (!tokens.length) return [];
+  const range = document.createRange();
+  const rows = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i];
+    range.setStart(node, token.start);
+    range.setEnd(node, token.end);
+    const rects = range.getClientRects();
+    let rect = null;
+    for (let r = 0; r < rects.length; r += 1) {
+      if (rects[r].width > 0.01 && rects[r].height > 0.5) {
+        rect = rects[r];
+        break;
+      }
+    }
+    if (!rect) continue;
+    const center = (rect.top + rect.bottom) / 2;
+    const last = rows[rows.length - 1];
+    if (!last || Math.abs(last.center - center) >= Math.min(last.height, rect.height) * 0.45) {
+      rows.push({ center, height: rect.height, start: token.start, end: token.end });
+    } else {
+      last.end = token.end;
+    }
+  }
+  range.detach?.();
+  return rows.map((row) => {
+    const slice = text.slice(row.start, row.end).trim();
+    return { text: slice, weight: slice.replace(/\s+/g, '').length };
+  }).filter((row) => row.text.length > 0);
+}
+
+function partitionItemsForRows(primaryRows, secondaryItems) {
+  const rowCount = primaryRows.length;
+  const buckets = Array.from({ length: rowCount }, () => []);
+  if (!rowCount || !secondaryItems.length) {
+    return buckets;
+  }
+  if (rowCount === 1) {
+    buckets[0] = secondaryItems.slice();
+    return buckets;
+  }
+
+  // 1) Exact chunk index alignment (e.g., per-chunk local/API romanization).
+  const hasChunkMap = primaryRows.every((row) => Array.isArray(row.chunkIndices)) &&
+    secondaryItems.every((item) => Number.isInteger(item.chunkIndex));
+  if (hasChunkMap) {
+    const rowByChunk = new Map();
+    for (let r = 0; r < rowCount; r += 1) {
+      for (const idx of primaryRows[r].chunkIndices) {
+        rowByChunk.set(idx, r);
+      }
+    }
+    for (const item of secondaryItems) {
+      const r = rowByChunk.get(item.chunkIndex);
+      buckets[r !== undefined ? r : rowCount - 1].push(item);
+    }
+    return buckets;
+  }
+
+  // 2) Timestamp overlap alignment (e.g., TTML transliteration with word timings).
+  const primaryTimed = primaryRows.every(
+    (row) => Number.isFinite(row.startTime) && Number.isFinite(row.endTime)
+  );
+  const distinctRowTimes = primaryTimed &&
+    primaryRows.some((row, idx) =>
+      idx > 0 && (row.startTime !== primaryRows[0].startTime || row.endTime !== primaryRows[0].endTime)
+    );
+  const secondaryTimed = secondaryItems.some((item) => Number.isFinite(item.time));
+  if (distinctRowTimes && secondaryTimed) {
+    let minRow = 0;
+    for (const item of secondaryItems) {
+      if (!Number.isFinite(item.time)) {
+        buckets[minRow].push(item);
+        continue;
+      }
+      const start = item.time;
+      const end = Number.isFinite(item.end) && item.end > start ? item.end : start;
+      const mid = (start + end) / 2;
+      let bestRow = minRow;
+      let bestOverlap = -1;
+      let bestDist = Infinity;
+      for (let r = minRow; r < rowCount; r += 1) {
+        const row = primaryRows[r];
+        const overlap = Math.min(end, row.endTime) - Math.max(start, row.startTime);
+        const dist = mid < row.startTime
+          ? row.startTime - mid
+          : mid > row.endTime
+            ? mid - row.endTime
+            : 0;
+        if (overlap > bestOverlap + 1e-6 || (Math.abs(overlap - bestOverlap) <= 1e-6 && dist < bestDist)) {
+          bestOverlap = overlap;
+          bestDist = dist;
+          bestRow = r;
+        }
+      }
+      minRow = bestRow;
+      buckets[bestRow].push(item);
+    }
+    return buckets;
+  }
+
+  // 3) Proportional cumulative length alignment (untimed strings / LRC fallback).
+  const primaryWeights = primaryRows.map((row) => Math.max(1, row.weight || 1));
+  const totalPrimary = primaryWeights.reduce((sum, w) => sum + w, 0);
+  const itemWeights = secondaryItems.map((item) => Math.max(1, (item.text || '').replace(/\s+/g, '').length));
+  const totalSecondary = itemWeights.reduce((sum, w) => sum + w, 0);
+
+  const cumSecondary = [];
+  let runningSec = 0;
+  for (let i = 0; i < itemWeights.length; i += 1) {
+    runningSec += itemWeights[i];
+    cumSecondary.push(runningSec / totalSecondary);
+  }
+
+  let cursor = 0;
+  let runningPrimary = 0;
+  for (let r = 0; r < rowCount; r += 1) {
+    if (r === rowCount - 1) {
+      while (cursor < secondaryItems.length) {
+        buckets[r].push(secondaryItems[cursor]);
+        cursor += 1;
+      }
+      break;
+    }
+    runningPrimary += primaryWeights[r];
+    const targetFrac = runningPrimary / totalPrimary;
+    const remainingRows = rowCount - 1 - r;
+    const maxEnd = secondaryItems.length >= rowCount
+      ? secondaryItems.length - remainingRows
+      : secondaryItems.length;
+    const minEnd = secondaryItems.length >= rowCount ? Math.min(cursor + 1, maxEnd) : cursor;
+
+    let bestEnd = minEnd;
+    let bestErr = Infinity;
+    for (let end = minEnd; end <= maxEnd; end += 1) {
+      const frac = end > 0 ? cumSecondary[end - 1] : 0;
+      const err = Math.abs(frac - targetFrac);
+      if (err < bestErr) {
+        bestErr = err;
+        bestEnd = end;
+      }
+    }
+    for (let i = cursor; i < bestEnd; i += 1) {
+      buckets[r].push(secondaryItems[i]);
+    }
+    cursor = bestEnd;
+  }
+  return buckets;
+}
 
 // Row timing constants use seconds, independently of the karaoke fill clock.
 const lineDelay = 0.05;         // +144  50 ms per visible line, constant
@@ -918,6 +1139,13 @@ export class LyricsView {
     this.fillGeos = new Map();
     this.backgroundFillGeos = new Map();
     this.pronunciationFillGeos = new Map();
+    this.lineWordChunks = [];
+    this.linePronunciationWords = [];
+    this.pronunciationLineData = [];
+    this.currentShowPronunciation = false;
+    this.currentSwapPronunciation = false;
+    this.lastPronLayoutWidth = 0;
+    this.pronunciationResizePending = false;
     this.metricsGen = 0;
     this.reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
     this.interactionEnabled = true;
@@ -967,16 +1195,22 @@ export class LyricsView {
       if (this.positionRaf) return;
       this.positionRaf = requestAnimationFrame(() => {
         this.positionRaf = 0;
+        if (this.pronunciationResizePending) {
+          this.pronunciationResizePending = false;
+          this.maybeRelayoutWrappedPronunciation();
+        }
         this.positionTrack();
       });
     };
     this.resizeObserver = new ResizeObserver(() => {
       this.metricsGen += 1;
+      this.pronunciationResizePending = true;
       this.schedulePositionTrack();
     });
     this.resizeObserver.observe(this.track);
     window.addEventListener('resize', () => {
       this.metricsGen += 1;
+      this.pronunciationResizePending = true;
       this.schedulePositionTrack();
     });
     this.clear();
@@ -1143,7 +1377,11 @@ export class LyricsView {
     cancelAnimationFrame(this.interactionRaf);
     this.interactionRaf = 0;
     this.cancelledClickIndex = -1;
-    this.element.classList.remove('has-pronunciation', 'has-translation');
+    this.element.classList.remove('has-pronunciation', 'has-translation', 'swap-pronunciation');
+    if (this.pronunciationShowTimer) {
+      clearTimeout(this.pronunciationShowTimer);
+      this.pronunciationShowTimer = 0;
+    }
     if (this.pronunciationHideTimer) {
       clearTimeout(this.pronunciationHideTimer);
       this.pronunciationHideTimer = 0;
@@ -1153,6 +1391,13 @@ export class LyricsView {
       this.pronunciationTrackRaf = 0;
     }
     this.pronunciationChunks = [];
+    this.lineWordChunks = [];
+    this.linePronunciationWords = [];
+    this.pronunciationLineData = [];
+    this.currentShowPronunciation = false;
+    this.currentSwapPronunciation = false;
+    this.lastPronLayoutWidth = 0;
+    this.pronunciationResizePending = false;
     this.pronunciationFillGeos?.clear();
     this.completedIndices.clear();
     this.completedFades.clear();
@@ -1392,16 +1637,23 @@ export class LyricsView {
     this.metricsGen += 1;
     this.fillGeos.clear();
     this.backgroundFillGeos.clear();
+    this.pronunciationFillGeos?.clear();
     for (const row of this.wordElements) {
       for (const element of row) element.__fill = undefined;
     }
     for (const row of this.backgroundWordElements) {
       for (const element of row) element.__fill = undefined;
     }
+    for (const row of this.linePronunciationWords ?? []) {
+      for (const item of row) item.element.__fill = undefined;
+    }
     for (const row of [...this.wordMotions, ...this.backgroundWordMotions]) {
       for (const plan of row) {
         for (const char of plan?.chars ?? []) char.lastFill = Number.NaN;
       }
+    }
+    if (this.currentShowPronunciation) {
+      this.relayoutWrappedPronunciation({ animate: false });
     }
     this.positionTrack();
   }
@@ -1723,6 +1975,8 @@ export class LyricsView {
 
     const wrapper = document.createElement('span');
     wrapper.className = 'lyrics-emphasis';
+    wrapper.dataset.start = String(merged.time);
+    wrapper.dataset.end = String(merged.end);
     if (!wordAllowsBreak(merged.text)) {
       wrapper.classList.add('is-unbreakable');
     }
@@ -1793,6 +2047,7 @@ export class LyricsView {
     }) : [];
     if (lines?.credits) normalizedInput.credits = lines.credits;
     this.lines = groupBackgroundLines(normalizedInput);
+    if (lines?.ttmlMeta) this.lines.ttmlMeta = lines.ttmlMeta;
     this.hasWordTiming = this.lines.some(line => !line.isCredit && line.words?.length > 0);
     if (this.lines.length && lines.credits) {
       const time = Math.max(...this.lines.map(line =>
@@ -1992,6 +2247,11 @@ export class LyricsView {
         end: Number(node.dataset.end) || 0
       }))
     );
+    this.lineWordChunks = this.lineElements.map((element) =>
+      Array.from(element.querySelectorAll('.lyrics-main-text > .lyrics-emphasis'))
+    );
+    this.linePronunciationWords = this.lineElements.map(() => []);
+    this.pronunciationLineData = this.lineElements.map(() => null);
     this.wordElements = this.lineElements.map((element) =>
       Array.from(element.querySelectorAll('.lyrics-main-text .lyrics-word'))
     );
@@ -2133,6 +2393,453 @@ export class LyricsView {
     this.updateInterludeDots(position);
   }
 
+  measurePronunciationLayoutWidth() {
+    for (let i = 0; i < this.lineElements.length; i += 1) {
+      if (!this.lines[i]?.isCredit) {
+        const w = this.lineElements[i]?.clientWidth || 0;
+        if (w > 0) return w;
+      }
+    }
+    return this.track?.clientWidth || 0;
+  }
+
+  appendPronunciationItems(container, items, createdSpans = null) {
+    container.textContent = '';
+    for (let idx = 0; idx < items.length; idx += 1) {
+      const item = items[idx];
+      if (idx > 0 && items[idx - 1].trailingSpace) {
+        container.append(document.createTextNode(' '));
+      }
+      if (createdSpans && item.element) {
+        container.append(item.element);
+      } else if (Number.isFinite(item.time)) {
+        const span = document.createElement('span');
+        span.className = 'lyrics-pron-word';
+        if (rtlScriptPattern.test(item.text)) {
+          span.classList.add('is-rtl');
+        }
+        span.textContent = item.text;
+        container.append(span);
+        if (createdSpans) {
+          createdSpans.push({
+            element: span,
+            time: item.time,
+            end: item.end,
+            text: item.text,
+            chunkIndex: item.chunkIndex,
+            trailingSpace: item.trailingSpace,
+          });
+        }
+      } else {
+        container.append(document.createTextNode(item.text));
+      }
+    }
+  }
+
+  unwrapLinePronunciationRows(index) {
+    const line = this.lines[index];
+    const element = this.lineElements[index];
+    if (!line || !element || line.isCredit) return;
+    const mainEl = element.querySelector('.lyrics-main-text');
+    const pronEl = element.querySelector('.lyrics-line-pronunciation');
+    const wrapped = mainEl?.querySelector('.lyrics-wrapped-rows');
+    if (wrapped && mainEl) {
+      const chunks = this.lineWordChunks[index] || [];
+      if (chunks.length) {
+        mainEl.replaceChildren(...chunks);
+      } else {
+        mainEl.textContent = line.text || '';
+      }
+    }
+    element.classList.remove('has-wrapped-pronunciation');
+    if (pronEl) {
+      pronEl.style.display = '';
+    }
+  }
+
+  layoutLinePronunciationRows(index, { animate = false } = {}) {
+    const line = this.lines[index];
+    const element = this.lineElements[index];
+    const data = this.pronunciationLineData[index];
+    if (!line || !element || line.isCredit || !data || data.mode !== 'line') {
+      return;
+    }
+    const mainEl = element.querySelector('.lyrics-main-text');
+    const pronEl = element.querySelector('.lyrics-line-pronunciation');
+    if (!mainEl || !pronEl) return;
+
+    this.unwrapLinePronunciationRows(index);
+
+    const show = this.currentShowPronunciation;
+    const swap = Boolean(this.currentSwapPronunciation && show);
+    const wordChunks = this.lineWordChunks[index] || [];
+
+    const hasTimedItems = Array.isArray(data.items) && data.items.length > 0;
+    const pronText = typeof data.text === 'string' ? data.text.trim() : '';
+    if (!hasTimedItems && !pronText) {
+      pronEl.textContent = '';
+      pronEl.hidden = true;
+      pronEl.classList.remove('is-visible');
+      this.linePronunciationWords[index] = [];
+      element.classList.remove('has-timed-pronunciation');
+      return;
+    }
+
+    const createdSpans = [];
+    if (hasTimedItems) {
+      this.appendPronunciationItems(pronEl, data.items, createdSpans);
+    } else {
+      pronEl.textContent = pronText;
+    }
+
+    if (!show) {
+      pronEl.classList.remove('is-visible');
+      this.linePronunciationWords[index] = [];
+      element.classList.remove('has-timed-pronunciation');
+      return;
+    }
+
+    const pronDirection = lyricDirection(pronText || data.items?.map((w) => w.text).join(' ') || '');
+    const setPronDirection = (node) => {
+      node.dir = pronDirection;
+    };
+    setPronDirection(pronEl);
+
+    const secondaryPronItems = hasTimedItems
+      ? createdSpans
+      : pronText.split(/\s+/).filter(Boolean).map((token) => ({
+          text: token,
+          trailingSpace: true,
+        }));
+
+    let wrapped = false;
+
+    if (!swap) {
+      if (wordChunks.length > 0) {
+        const chunkRows = measureElementVisualRows(wordChunks);
+        if (chunkRows.length >= 2) {
+          const primaryRows = chunkRows.map((indices) => {
+            let startTime = Infinity;
+            let endTime = -Infinity;
+            let weight = 0;
+            for (const idx of indices) {
+              const chunk = wordChunks[idx];
+              const s = Number(chunk.dataset.start);
+              const e = Number(chunk.dataset.end);
+              if (Number.isFinite(s)) startTime = Math.min(startTime, s);
+              if (Number.isFinite(e)) endTime = Math.max(endTime, e);
+              weight += (chunk.dataset.wordText || chunk.textContent || '').replace(/\s+/g, '').length;
+            }
+            return {
+              chunkIndices: indices,
+              startTime: Number.isFinite(startTime) ? startTime : null,
+              endTime: Number.isFinite(endTime) ? endTime : null,
+              weight: Math.max(1, weight),
+            };
+          });
+          const buckets = partitionItemsForRows(primaryRows, secondaryPronItems);
+          const container = document.createElement('div');
+          container.className = 'lyrics-wrapped-rows';
+          for (let r = 0; r < primaryRows.length; r += 1) {
+            const rowWrap = document.createElement('div');
+            rowWrap.className = 'lyrics-wrapped-row';
+            const rowMain = document.createElement('div');
+            rowMain.className = 'lyrics-wrapped-main';
+            for (const idx of primaryRows[r].chunkIndices) {
+              rowMain.append(wordChunks[idx]);
+            }
+            const rowPron = document.createElement('div');
+            rowPron.className = 'lyrics-wrapped-pron';
+            setPronDirection(rowPron);
+            if (buckets[r].length) {
+              this.appendPronunciationItems(rowPron, buckets[r], hasTimedItems ? createdSpans : null);
+            }
+            rowWrap.append(rowMain, rowPron);
+            container.append(rowWrap);
+          }
+          mainEl.replaceChildren(container);
+          wrapped = true;
+        }
+      } else {
+        const textRows = measureTextNodeVisualRows(mainEl, line.text || '');
+        if (textRows.length >= 2) {
+          const buckets = partitionItemsForRows(textRows, secondaryPronItems);
+          const container = document.createElement('div');
+          container.className = 'lyrics-wrapped-rows';
+          for (let r = 0; r < textRows.length; r += 1) {
+            const rowWrap = document.createElement('div');
+            rowWrap.className = 'lyrics-wrapped-row';
+            const rowMain = document.createElement('div');
+            rowMain.className = 'lyrics-wrapped-main';
+            rowMain.textContent = textRows[r].text;
+            const rowPron = document.createElement('div');
+            rowPron.className = 'lyrics-wrapped-pron';
+            setPronDirection(rowPron);
+            if (buckets[r].length) {
+              this.appendPronunciationItems(rowPron, buckets[r], hasTimedItems ? createdSpans : null);
+            }
+            rowWrap.append(rowMain, rowPron);
+            container.append(rowWrap);
+          }
+          mainEl.replaceChildren(container);
+          wrapped = true;
+        }
+      }
+    } else {
+      // Swapped mode: pronunciation is 1em on top, original text is 0.52em below.
+      // Measure natural wrapping of the 1em pronunciation first.
+      pronEl.hidden = false;
+      pronEl.style.transition = 'none';
+      pronEl.style.maxHeight = 'none';
+      pronEl.classList.add('is-visible');
+      void pronEl.offsetHeight;
+
+      let pronRows = [];
+      if (hasTimedItems) {
+        const spanRows = measureElementVisualRows(createdSpans.map((entry) => entry.element));
+        pronRows = spanRows.map((indices) => {
+          let startTime = Infinity;
+          let endTime = -Infinity;
+          let weight = 0;
+          const chunkIndices = [];
+          for (const idx of indices) {
+            const entry = createdSpans[idx];
+            if (Number.isFinite(entry.time)) startTime = Math.min(startTime, entry.time);
+            if (Number.isFinite(entry.end)) endTime = Math.max(endTime, entry.end);
+            if (Number.isInteger(entry.chunkIndex)) chunkIndices.push(entry.chunkIndex);
+            weight += (entry.text || '').replace(/\s+/g, '').length;
+          }
+          return {
+            spanIndices: indices,
+            chunkIndices: chunkIndices.length ? chunkIndices : null,
+            startTime: Number.isFinite(startTime) ? startTime : null,
+            endTime: Number.isFinite(endTime) ? endTime : null,
+            weight: Math.max(1, weight),
+          };
+        });
+      } else {
+        pronRows = measureTextNodeVisualRows(pronEl, pronText);
+      }
+
+      pronEl.classList.remove('is-visible');
+      pronEl.style.maxHeight = '';
+      pronEl.style.transition = '';
+
+      if (pronRows.length >= 2) {
+        const origItems = wordChunks.length > 0
+          ? wordChunks.map((chunk, idx) => ({
+              chunk,
+              chunkIndex: idx,
+              time: Number(chunk.dataset.start),
+              end: Number(chunk.dataset.end),
+              text: chunk.dataset.wordText || chunk.textContent || '',
+            }))
+          : (line.text || '').trim().split(/\s+/).filter(Boolean).map((token) => ({ text: token }));
+        const origBuckets = partitionItemsForRows(pronRows, origItems);
+        const container = document.createElement('div');
+        container.className = 'lyrics-wrapped-rows';
+        for (let r = 0; r < pronRows.length; r += 1) {
+          const rowWrap = document.createElement('div');
+          rowWrap.className = 'lyrics-wrapped-row';
+          const rowMain = document.createElement('div');
+          rowMain.className = 'lyrics-wrapped-main';
+          if (wordChunks.length > 0) {
+            for (const item of origBuckets[r]) {
+              rowMain.append(item.chunk);
+            }
+          } else {
+            rowMain.textContent = origBuckets[r].map((item) => item.text).join(' ');
+          }
+          const rowPron = document.createElement('div');
+          rowPron.className = 'lyrics-wrapped-pron';
+          setPronDirection(rowPron);
+          if (hasTimedItems) {
+            const rowSpanItems = pronRows[r].spanIndices.map((idx) => createdSpans[idx]);
+            this.appendPronunciationItems(rowPron, rowSpanItems, createdSpans);
+          } else {
+            rowPron.textContent = pronRows[r].text;
+          }
+          rowWrap.append(rowMain, rowPron);
+          container.append(rowWrap);
+        }
+        mainEl.replaceChildren(container);
+        wrapped = true;
+      }
+    }
+
+    if (wrapped) {
+      pronEl.hidden = true;
+      pronEl.classList.remove('is-visible');
+      element.classList.add('has-wrapped-pronunciation');
+      const wrappedProns = Array.from(mainEl.querySelectorAll('.lyrics-wrapped-pron'));
+      for (const rowPron of wrappedProns) {
+        if (!rowPron.textContent) continue;
+        rowPron.style.maxHeight = 'none';
+        const ph = Math.ceil(rowPron.scrollHeight) + 2;
+        rowPron.style.maxHeight = '';
+        rowPron.style.setProperty('--pron-line-h', `${ph}px`);
+      }
+      if (!animate) {
+        for (const rowPron of wrappedProns) {
+          if (!rowPron.textContent) continue;
+          rowPron.style.transition = 'none';
+          rowPron.classList.add('is-visible');
+        }
+        void mainEl.offsetHeight;
+        for (const rowPron of wrappedProns) {
+          rowPron.style.transition = '';
+        }
+      } else {
+        void mainEl.offsetHeight;
+        for (const rowPron of wrappedProns) {
+          if (rowPron.textContent) {
+            rowPron.classList.add('is-visible');
+          }
+        }
+      }
+    } else {
+      pronEl.hidden = false;
+      pronEl.style.maxHeight = 'none';
+      const ph = Math.ceil(pronEl.scrollHeight) + 2;
+      pronEl.style.maxHeight = '';
+      pronEl.style.setProperty('--pron-line-h', `${ph}px`);
+      if (!animate) {
+        pronEl.style.transition = 'none';
+        pronEl.classList.add('is-visible');
+        void pronEl.offsetHeight;
+        pronEl.style.transition = '';
+      } else {
+        void pronEl.offsetHeight;
+        pronEl.classList.add('is-visible');
+      }
+    }
+
+    const timedWords = createdSpans.filter(
+      (entry) => entry.element.isConnected && Number.isFinite(entry.time) && Number.isFinite(entry.end)
+    );
+    this.linePronunciationWords[index] = timedWords;
+    element.classList.toggle('has-timed-pronunciation', timedWords.length > 0);
+  }
+
+  relayoutWrappedPronunciation({ animate = false } = {}) {
+    if (!this.lineElements.length) return;
+    this.lastPronLayoutWidth = this.measurePronunciationLayoutWidth();
+    let changed = false;
+    for (let i = 0; i < this.lineElements.length; i += 1) {
+      if (this.pronunciationLineData[i]?.mode === 'line') {
+        this.layoutLinePronunciationRows(i, { animate });
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.metricsGen += 1;
+      this.fillGeos.clear();
+      this.backgroundFillGeos.clear();
+      this.pronunciationFillGeos?.clear();
+      for (const active of this.activeIndices) {
+        this.updateLineFill(active, this.lastPosition ?? 0);
+      }
+    }
+  }
+
+  maybeRelayoutWrappedPronunciation() {
+    if (!this.currentShowPronunciation) return;
+    const width = this.measurePronunciationLayoutWidth();
+    if (!(width > 0) || Math.abs(width - this.lastPronLayoutWidth) < 0.5) {
+      return;
+    }
+    this.relayoutWrappedPronunciation({ animate: false });
+  }
+
+  buildPronunciationDataForLine(index, line, wordChunks, annotations, rawIndex) {
+    const pronTextRaw = typeof annotations.pronunciations?.[rawIndex] === 'string'
+      ? annotations.pronunciations[rawIndex].trim()
+      : '';
+    const lineTextTrim = (line.text || '').trim();
+    const pronText = pronTextRaw && pronTextRaw.toLowerCase() === lineTextTrim.toLowerCase()
+      ? ''
+      : pronTextRaw;
+    const ttmlWordsList = Array.isArray(annotations.pronunciationWords?.[rawIndex]) &&
+      annotations.pronunciationWords[rawIndex].length
+      ? annotations.pronunciationWords[rawIndex]
+      : null;
+    const wordProns = Array.isArray(annotations.wordPronunciations?.[rawIndex])
+      ? annotations.wordPronunciations[rawIndex]
+      : null;
+
+    const isCjkLine = CJK_SCRIPT_RE.test(line.text || '');
+    const isRtlLine = this.lineElements[index]?.dir === 'rtl';
+    const hasAlignedWordProns = Boolean(
+      isCjkLine &&
+      !isRtlLine &&
+      wordChunks.length > 0 &&
+      wordProns &&
+      (!ttmlWordsList || ttmlWordsList.length === wordChunks.length)
+    );
+
+    if (hasAlignedWordProns) {
+      return { mode: 'word', text: pronText, wordProns, items: null };
+    }
+
+    // Build timed pronunciation items for line / per-visual-row rendering.
+    let items = null;
+    if (ttmlWordsList) {
+      const hasEmbeddedSpaces = ttmlWordsList.some((w) => typeof w?.text === 'string' && /\s/.test(w.text));
+      const mapped = [];
+      for (let idx = 0; idx < ttmlWordsList.length; idx += 1) {
+        const w = ttmlWordsList[idx];
+        const raw = typeof w?.text === 'string' ? w.text : '';
+        const text = raw.trim();
+        if (!text) continue;
+        const trailingSpace = hasEmbeddedSpaces
+          ? (/\s$/.test(raw) || (idx + 1 < ttmlWordsList.length && /^\s/.test(ttmlWordsList[idx + 1]?.text || '')))
+          : idx < ttmlWordsList.length - 1;
+        const time = Number.isFinite(w.time) ? w.time : null;
+        const end = Number.isFinite(w.end) ? w.end : null;
+        mapped.push({ text, time, end, trailingSpace });
+      }
+      if (mapped.length) {
+        const fullFromItems = mapped.map((m, idx) =>
+          (idx > 0 && mapped[idx - 1].trailingSpace ? ' ' : '') + m.text
+        ).join('').trim();
+        if (fullFromItems.toLowerCase() !== lineTextTrim.toLowerCase()) {
+          items = mapped;
+        }
+      }
+    } else if (wordChunks.length > 0 && wordProns && wordProns.some(Boolean)) {
+      const mapped = [];
+      for (let w = 0; w < wordChunks.length; w += 1) {
+        const rawPron = typeof wordProns[w] === 'string' ? wordProns[w].trim() : '';
+        if (!rawPron) continue;
+        const chunk = wordChunks[w];
+        const start = Number(chunk.dataset.start);
+        const end = Number(chunk.dataset.end);
+        const subTokens = rawPron.split(/\s+/).filter(Boolean);
+        for (let s = 0; s < subTokens.length; s += 1) {
+          mapped.push({
+            text: subTokens[s],
+            time: Number.isFinite(start) ? start : null,
+            end: Number.isFinite(end) ? end : null,
+            chunkIndex: w,
+            trailingSpace: true,
+          });
+        }
+      }
+      if (mapped.length) {
+        mapped[mapped.length - 1].trailingSpace = false;
+        items = mapped;
+      }
+    }
+
+    const fallbackText = pronText || (items
+      ? items.map((m, idx) => (idx > 0 && items[idx - 1].trailingSpace ? ' ' : '') + m.text).join('').trim()
+      : '');
+    if (!items && !fallbackText) {
+      return { mode: 'none', text: '', wordProns: null, items: null };
+    }
+    return { mode: 'line', text: fallbackText, wordProns: null, items };
+  }
+
   setAnnotations(annotations = null, { showPronunciation = false, showTranslation = false, swapPronunciation = false } = {}) {
     if (this.pronunciationShowTimer) {
       clearTimeout(this.pronunciationShowTimer);
@@ -2142,9 +2849,14 @@ export class LyricsView {
       clearTimeout(this.pronunciationHideTimer);
       this.pronunciationHideTimer = 0;
     }
-    this.element.classList.toggle('has-pronunciation', Boolean(showPronunciation));
+    const prevShowPronunciation = this.currentShowPronunciation;
+    const prevSwapPronunciation = this.currentSwapPronunciation;
+    this.currentShowPronunciation = Boolean(showPronunciation);
+    this.currentSwapPronunciation = Boolean(swapPronunciation && showPronunciation);
+    this.element.classList.toggle('has-pronunciation', this.currentShowPronunciation);
     this.element.classList.toggle('has-translation', Boolean(showTranslation));
-    this.element.classList.toggle('swap-pronunciation', Boolean(swapPronunciation && showPronunciation));
+    this.element.classList.toggle('swap-pronunciation', this.currentSwapPronunciation);
+
     const showAutoPronCredit = Boolean(
       showPronunciation &&
       annotations?.fromTtmlPronunciation &&
@@ -2152,63 +2864,49 @@ export class LyricsView {
     );
     let autoPronEl = this.element.querySelector('.lyrics-auto-pronunciation');
     if (showAutoPronCredit) {
-      const creditEl = this.element.querySelector('.lyrics-credit');
+      const creditEls = this.element.querySelectorAll('.lyrics-line.is-credit');
+      const creditEl = creditEls[creditEls.length - 1] || null;
       if (creditEl) {
         if (!autoPronEl) {
           autoPronEl = document.createElement('div');
           autoPronEl.className = 'lyrics-auto-pronunciation';
-          autoPronEl.innerHTML = `${AUTO_PRON_STAR_ICON}<span><em>Automatically</em> created Pronunciation</span>`;
-          creditEl.insertAdjacentElement('afterend', autoPronEl);
+          autoPronEl.innerHTML = `${AUTO_PRON_STAR_ICON}<span>Automatically created pronunciation</span>`;
+          creditEl.append(autoPronEl);
         }
         autoPronEl.hidden = false;
       }
     } else if (autoPronEl) {
       autoPronEl.hidden = true;
     }
+
+    const animateReveal = this.currentShowPronunciation && (!prevShowPronunciation || prevSwapPronunciation !== this.currentSwapPronunciation);
+
     let rawIndex = 0;
     const showingElements = [];
     const hidingElements = [];
+    const hidingWrappedIndices = [];
     for (let i = 0; i < this.lineElements.length; i += 1) {
       const line = this.lines[i];
       const element = this.lineElements[i];
       if (!line || line.isCredit) continue;
       const pronEl = element.querySelector('.lyrics-line-pronunciation');
       const transEl = element.querySelector('.lyrics-line-translation');
-      const wordChunks = Array.from(element.querySelectorAll('.lyrics-main-text > .lyrics-emphasis'));
-      const wordProns = annotations?.wordPronunciations?.[rawIndex];
+      const wordChunks = this.lineWordChunks[i] || [];
+
       if (annotations) {
-        const pronText = typeof annotations.pronunciations?.[rawIndex] === 'string'
-          ? annotations.pronunciations[rawIndex].trim()
-          : '';
         const transText = typeof annotations.translations?.[rawIndex] === 'string'
           ? annotations.translations[rawIndex].trim()
           : '';
-        if (pronEl) {
-          const pronWords = !CJK_SCRIPT_RE.test(line.text || '') && Array.isArray(line.ttmlPronunciationWords) && line.ttmlPronunciationWords.length
-            ? line.ttmlPronunciationWords
-            : null;
-          if (pronWords) {
-            pronEl.textContent = '';
-            pronWords.forEach((w, idx) => {
-              if (idx > 0) pronEl.appendChild(document.createTextNode(' '));
-              const span = document.createElement('span');
-              span.className = 'lyrics-pron-word';
-              span.textContent = w.text;
-              if (Number.isFinite(w.time)) span.dataset.begin = String(w.time);
-              if (Number.isFinite(w.end)) span.dataset.end = String(w.end);
-              pronEl.appendChild(span);
-            });
-            this.groupWrappedPronunciationRows(element, wordChunks, pronEl);
-          } else {
-            pronEl.textContent = pronText;
-          }
-        }
         if (transEl) transEl.textContent = transText;
-        if (Array.isArray(wordProns) && wordChunks.length) {
+
+        const data = this.buildPronunciationDataForLine(i, line, wordChunks, annotations, rawIndex);
+        this.pronunciationLineData[i] = data;
+
+        if (data.mode === 'word' && Array.isArray(data.wordProns) && wordChunks.length) {
           for (let w = 0; w < wordChunks.length; w += 1) {
             const wp = wordChunks[w].querySelector('.lyrics-word-pronunciation');
             if (wp) {
-              const rawPron = typeof wordProns[w] === 'string' ? wordProns[w].trim() : '';
+              const rawPron = typeof data.wordProns[w] === 'string' ? data.wordProns[w].trim() : '';
               const origWord = (wordChunks[w].dataset.wordText || '').trim();
               const sameAsOrig = rawPron && origWord && rawPron.toLowerCase() === origWord.toLowerCase();
               wp.textContent = sameAsOrig ? '' : rawPron;
@@ -2216,9 +2914,13 @@ export class LyricsView {
           }
         }
       }
+
+      const data = this.pronunciationLineData[i];
       let hasWordPron = false;
-      const isCjkLine = CJK_SCRIPT_RE.test(line.text || '');
-      if (showPronunciation && isCjkLine && wordChunks.length) {
+      if (this.currentShowPronunciation && data?.mode === 'word' && wordChunks.length) {
+        this.unwrapLinePronunciationRows(i);
+        this.linePronunciationWords[i] = [];
+        element.classList.remove('has-timed-pronunciation');
         for (const chunk of wordChunks) {
           const wp = chunk.querySelector('.lyrics-word-pronunciation');
           if (wp && wp.textContent) {
@@ -2290,18 +2992,30 @@ export class LyricsView {
           element.classList.remove('has-word-pronunciation');
         }
       }
-      if (pronEl) {
-        const showPronLine = Boolean(showPronunciation && !hasWordPron && pronEl.textContent);
-        if (showPronLine) {
-          pronEl.hidden = false;
-          pronEl.style.maxHeight = 'none';
-          const ph = Math.ceil(pronEl.scrollHeight) + 2;
-          pronEl.style.maxHeight = '';
-          pronEl.style.setProperty('--pron-line-h', `${ph}px`);
-          void pronEl.offsetHeight;
+
+      if (this.currentShowPronunciation && !hasWordPron && data?.mode === 'line') {
+        this.layoutLinePronunciationRows(i, { animate: animateReveal });
+      } else if (!this.currentShowPronunciation) {
+        if (element.classList.contains('has-wrapped-pronunciation')) {
+          for (const rowPron of element.querySelectorAll('.lyrics-wrapped-pron')) {
+            rowPron.classList.remove('is-visible');
+          }
+          hidingWrappedIndices.push(i);
         }
-        pronEl.classList.toggle('is-visible', showPronLine);
+        if (pronEl) {
+          pronEl.classList.remove('is-visible');
+        }
+        this.linePronunciationWords[i] = [];
+        element.classList.remove('has-timed-pronunciation');
+      } else if (pronEl) {
+        this.unwrapLinePronunciationRows(i);
+        pronEl.classList.remove('is-visible');
+        if (!hasWordPron) {
+          this.linePronunciationWords[i] = [];
+          element.classList.remove('has-timed-pronunciation');
+        }
       }
+
       if (transEl) {
         const showTransLine = Boolean(showTranslation && transEl.textContent);
         if (showTransLine) {
@@ -2316,6 +3030,9 @@ export class LyricsView {
       }
       rawIndex += 1;
     }
+
+    this.lastPronLayoutWidth = this.measurePronunciationLayoutWidth();
+
     if (showingElements.length) {
       this.pronunciationShowTimer = setTimeout(() => {
         this.pronunciationShowTimer = 0;
@@ -2326,7 +3043,7 @@ export class LyricsView {
         }
       }, 710);
     }
-    if (hidingElements.length) {
+    if (hidingElements.length || hidingWrappedIndices.length) {
       this.pronunciationHideTimer = setTimeout(() => {
         this.pronunciationHideTimer = 0;
         for (const el of hidingElements) {
@@ -2336,7 +3053,13 @@ export class LyricsView {
             chunk.style.marginInlineEnd = '';
           }
         }
+        for (const idx of hidingWrappedIndices) {
+          this.unwrapLinePronunciationRows(idx);
+        }
         this.metricsGen += 1;
+        this.fillGeos.clear();
+        this.backgroundFillGeos.clear();
+        this.pronunciationFillGeos?.clear();
         this.updateTargets(this.anchorIndex, { interlude: this.interludeIndex });
         this.schedulePositionTrack();
       }, 710);
@@ -2362,7 +3085,7 @@ export class LyricsView {
     };
 
     for (const active of this.activeIndices) {
-      this.updateLinePronunciationFill(active, this.lastPosition);
+      this.updateLineFill(active, this.lastPosition ?? 0);
     }
     syncLockedLayout();
 
@@ -2384,21 +3107,57 @@ export class LyricsView {
 
   ensurePronunciationFillGeometry(index) {
     const lineElement = this.lineElements[index];
-    const chunks = this.pronunciationChunks?.[index];
-    if (!lineElement || !chunks?.length || !lineElement.classList.contains('has-word-pronunciation')) {
-      return null;
+    if (!lineElement) return null;
+
+    if (lineElement.classList.contains('has-word-pronunciation')) {
+      const chunks = this.pronunciationChunks?.[index];
+      if (!chunks?.length) return null;
+      const activeChunks = chunks.filter(c => c.element.classList.contains('is-visible') && c.element.textContent);
+      if (!activeChunks.length) return null;
+      const elements = activeChunks.map(c => c.element);
+      const cached = this.pronunciationFillGeos.get(index);
+      if (cached && cached.gen === this.metricsGen && cached.count === elements.length && cached.kind === 'word') {
+        return { geo: cached, words: cached.words, elements };
+      }
+      const words = activeChunks.map(c => ({
+        time: c.start,
+        end: c.end,
+        text: c.element.textContent || ''
+      }));
+      const geo = {
+        index,
+        kind: 'word',
+        gen: this.metricsGen,
+        count: elements.length,
+        words,
+        ...measureFillGeometry(lineElement, elements, [])
+      };
+      this.pronunciationFillGeos.set(index, geo);
+      for (const el of elements) {
+        el.__fill = undefined;
+        el.__fadeWidth = undefined;
+      }
+      return { geo, words, elements };
     }
-    const activeChunks = chunks.filter(c => c.element.classList.contains('is-visible') && c.element.textContent);
-    if (!activeChunks.length) return null;
-    const elements = activeChunks.map(c => c.element);
+
+    const pronWords = this.linePronunciationWords?.[index];
+    if (!pronWords?.length) return null;
+    const elements = pronWords.map(w => w.element);
     const cached = this.pronunciationFillGeos.get(index);
-    if (cached && cached.gen === this.metricsGen && cached.count === elements.length) {
-      return { geo: cached, chunks: activeChunks, elements };
+    if (cached && cached.gen === this.metricsGen && cached.count === elements.length && cached.kind === 'pron') {
+      return { geo: cached, words: cached.words, elements };
     }
+    const words = pronWords.map(w => ({
+      time: w.time,
+      end: w.end,
+      text: w.text || ''
+    }));
     const geo = {
       index,
+      kind: 'pron',
       gen: this.metricsGen,
       count: elements.length,
+      words,
       ...measureFillGeometry(lineElement, elements, [])
     };
     this.pronunciationFillGeos.set(index, geo);
@@ -2406,97 +3165,17 @@ export class LyricsView {
       el.__fill = undefined;
       el.__fadeWidth = undefined;
     }
-    return { geo, chunks: activeChunks, elements };
+    return { geo, words, elements };
   }
 
   updateLinePronunciationFill(active, position) {
     if (!this.element.classList.contains('has-pronunciation')) return;
     const info = this.ensurePronunciationFillGeometry(active);
     if (!info) return;
-    const words = info.chunks.map(c => ({
-      time: c.start,
-      end: c.end,
-      text: c.element.textContent || ''
-    }));
-    this.paintLineFill(active, position, words, info.elements, [], info.geo);
-  }
-
-  groupWrappedPronunciationRows(element, wordChunks, pronEl) {
-    if (!element || !wordChunks.length || !pronEl) return;
-    const mainEl = element.querySelector('.lyrics-main-text');
-    if (!mainEl) return;
-    const pronSpans = Array.from(pronEl.querySelectorAll('.lyrics-pron-word'));
-    if (!pronSpans.length) return;
-
-    const rows = [];
-    let currentTop = null;
-    for (let i = 0; i < wordChunks.length; i += 1) {
-      const top = wordChunks[i].getBoundingClientRect().top;
-      if (currentTop === null || Math.abs(top - currentTop) > 4) {
-        rows.push([i]);
-        currentTop = top;
-      } else {
-        rows[rows.length - 1].push(i);
-      }
-    }
-    if (rows.length <= 1) return;
-
-    const existing = element.querySelector('.lyrics-wrapped-rows');
-    if (existing) existing.remove();
-
-    const container = document.createElement('div');
-    container.className = 'lyrics-wrapped-rows';
-    for (let r = 0; r < rows.length; r += 1) {
-      const indices = rows[r];
-      const rowWrap = document.createElement('div');
-      rowWrap.className = 'lyrics-wrapped-row';
-
-      const rowMain = document.createElement('div');
-      rowMain.className = 'lyrics-wrapped-main';
-      for (const idx of indices) {
-        rowMain.appendChild(wordChunks[idx]);
-      }
-
-      const rowPron = document.createElement('div');
-      rowPron.className = 'lyrics-wrapped-pron';
-      const start = indices[0];
-      const end = r === rows.length - 1 ? pronSpans.length - 1 : Math.min(indices[indices.length - 1], pronSpans.length - 1);
-      for (let p = start; p <= end; p += 1) {
-        if (p > start) rowPron.appendChild(document.createTextNode(' '));
-        rowPron.appendChild(pronSpans[p]);
-      }
-
-      rowWrap.appendChild(rowMain);
-      rowWrap.appendChild(rowPron);
-      container.appendChild(rowWrap);
-    }
-
-    mainEl.textContent = '';
-    mainEl.appendChild(container);
-    pronEl.style.display = 'none';
-  }
-
-  updatePronunciationWords(position) {
-    if (!this.element.classList.contains('has-pronunciation')) return;
-    const spans = this.element.querySelectorAll('.lyrics-pron-word');
-    for (let i = 0; i < spans.length; i += 1) {
-      const span = spans[i];
-      const begin = Number(span.dataset.begin);
-      const end = Number(span.dataset.end);
-      if (!Number.isFinite(begin)) continue;
-      let progress = 0;
-      if (Number.isFinite(end) && end > begin) {
-        const linear = Math.max(0, Math.min(1, (position - begin) / (end - begin)));
-        progress = 1 - Math.pow(1 - linear, 1.85);
-      } else if (position >= begin) {
-        progress = 1;
-      }
-      span.style.setProperty('--pron-progress', `${(progress * 100).toFixed(1)}%`);
-    }
+    this.paintLineFill(active, position, info.words, info.elements, [], info.geo);
   }
 
   update(position, duration = this.duration, playing = this.playing) {
-    this.updatePronunciationWords(position);
     if (this.lines.length === 0) {
       return;
     }
@@ -2779,7 +3458,8 @@ export class LyricsView {
       this.updateBackgroundLineFill(active, position);
       const end = Math.max(
         this.fillGeos.get(active)?.fillEnd ?? 0,
-        this.backgroundFillGeos.get(active)?.fillEnd ?? 0
+        this.backgroundFillGeos.get(active)?.fillEnd ?? 0,
+        this.pronunciationFillGeos.get(active)?.fillEnd ?? 0
       );
       if (position < end && position >= this.lines[active].time) {
         this.fillTails.set(active, end);

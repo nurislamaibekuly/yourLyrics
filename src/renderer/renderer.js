@@ -336,7 +336,10 @@ const TRANSLITERABLE_SCRIPT_RE = /[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F\u3040
 
 function hasTransliterableLyrics(lines) {
   return Array.isArray(lines) && lines.some(line =>
-    line && !line.isCredit && typeof line.text === 'string' && TRANSLITERABLE_SCRIPT_RE.test(line.text)
+    line && !line.isCredit && (
+      (typeof line.text === 'string' && TRANSLITERABLE_SCRIPT_RE.test(line.text)) ||
+      Boolean(line.ttmlPronunciation || line.ttmlPronunciationWords?.length || line.ttmlTranslation)
+    )
   );
 }
 
@@ -380,8 +383,11 @@ async function syncLyricsAnnotations() {
   if ((ttmlHasPron || ttmlHasTrans) && !currentAnnotations) {
     currentAnnotations = {
       pronunciations: ttmlHasPron ? lyricLines.map(line => line.ttmlPronunciation || '') : [],
+      pronunciationWords: ttmlHasPron
+        ? lyricLines.map(line => Array.isArray(line.ttmlPronunciationWords) ? line.ttmlPronunciationWords : null)
+        : [],
       wordPronunciations: ttmlHasPron
-        ? lyricLines.map(line => Array.isArray(line.ttmlPronunciationWords) ? line.ttmlPronunciationWords.map(w => w.text) : [])
+        ? lyricLines.map(line => Array.isArray(line.ttmlPronunciationWords) ? line.ttmlPronunciationWords.map(w => (w.text || '').trim()) : [])
         : [],
       translations: ttmlHasTrans ? lyricLines.map(line => line.ttmlTranslation || '') : [],
       hasPronunciation: ttmlHasPron,
@@ -410,7 +416,7 @@ async function syncLyricsAnnotations() {
     if (!line || line.isCredit) continue;
     rawLines.push(line.text || '');
     const el = lyricsView.lineElements[i];
-    const chunks = el ? Array.from(el.querySelectorAll('.lyrics-main-text > .lyrics-emphasis')) : [];
+    const chunks = el ? Array.from(el.querySelectorAll('.lyrics-main-text .lyrics-emphasis')) : [];
     rawWordLines.push(chunks.map(chunk => chunk.dataset.wordText || ''));
   }
   if (!rawLines.length) return;
@@ -432,6 +438,9 @@ async function syncLyricsAnnotations() {
       pronunciations: hasPronData
         ? result.pronunciations
         : (currentAnnotations?.pronunciations || result?.pronunciations || []),
+      pronunciationWords: hasPronData
+        ? []
+        : (currentAnnotations?.pronunciationWords || []),
       wordPronunciations: hasPronData
         ? result.wordPronunciations
         : (currentAnnotations?.wordPronunciations || result?.wordPronunciations || []),
