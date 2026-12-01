@@ -285,6 +285,100 @@ function ttmlCredits(doc) {
   return { writers: [...writers], syncers: [...syncers] };
 }
 
+function ttmlKey(element) {
+  return (
+    element?.getAttribute?.('itunes:key') ||
+    element?.getAttributeNS?.('http://music.apple.com/lyric-ttml-internal', 'key') ||
+    ''
+  ).trim();
+}
+
+function parseTtmlMetadata(doc) {
+  const lang = (
+    doc.documentElement?.getAttribute?.('xml:lang') ||
+    doc.documentElement?.getAttribute?.('lang') ||
+    ''
+  ).trim();
+  const transliterationByKey = new Map();
+  const translationByKey = new Map();
+  let transliterationLang = '';
+  let transliterationAuto = false;
+  let translationLang = '';
+
+  const transliterationEls = doc.getElementsByTagNameNS('*', 'transliteration');
+  if (transliterationEls.length > 0) {
+    const transEl = transliterationEls[0];
+    transliterationAuto = transEl.getAttribute('automaticallyCreated') === 'true';
+    transliterationLang = (
+      transEl.getAttribute('xml:lang') ||
+      transEl.getAttribute('lang') ||
+      ''
+    ).trim();
+    const textEls = transEl.getElementsByTagNameNS('*', 'text');
+    for (let i = 0; i < textEls.length; i += 1) {
+      const textEl = textEls[i];
+      const key = (textEl.getAttribute('for') || '').trim();
+      if (!key) continue;
+      const spans = textEl.getElementsByTagNameNS('*', 'span');
+      const words = [];
+      const bgWords = [];
+      for (let j = 0; j < spans.length; j += 1) {
+        const span = spans[j];
+        const wordText = (span.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!wordText) continue;
+        const begin = parseTtmlTimestamp(span.getAttribute('begin'));
+        const end = parseTtmlTimestamp(span.getAttribute('end'));
+        const item = {
+          text: wordText,
+          time: begin === null ? null : Math.max(0, begin),
+          end: end === null ? null : Math.max(0, end),
+        };
+        if (ttmlRole(span) === 'x-bg' || ttmlRole(span.parentElement) === 'x-bg') {
+          bgWords.push(item);
+        } else {
+          words.push(item);
+        }
+      }
+      const fullText = words.length
+        ? words.map((w) => w.text).join(' ')
+        : (textEl.textContent || '').replace(/\s+/g, ' ').trim();
+      const bgText = bgWords.length ? bgWords.map((w) => w.text).join(' ') : '';
+      if (fullText || words.length || bgText) {
+        transliterationByKey.set(key, { text: fullText, words, bgText, bgWords });
+      }
+    }
+  }
+
+  const translationEls = doc.getElementsByTagNameNS('*', 'translation');
+  if (translationEls.length > 0) {
+    const transEl = translationEls[0];
+    translationLang = (
+      transEl.getAttribute('xml:lang') ||
+      transEl.getAttribute('lang') ||
+      ''
+    ).trim();
+    const textEls = transEl.getElementsByTagNameNS('*', 'text');
+    for (let i = 0; i < textEls.length; i += 1) {
+      const textEl = textEls[i];
+      const key = (textEl.getAttribute('for') || '').trim();
+      if (!key) continue;
+      const fullText = (textEl.textContent || '').replace(/\s+/g, ' ').trim();
+      if (fullText) {
+        translationByKey.set(key, fullText);
+      }
+    }
+  }
+
+  return {
+    lang,
+    transliterationLang,
+    transliterationAuto,
+    transliterationByKey,
+    translationLang,
+    translationByKey,
+  };
+}
+
 export function parseTtml(text) {
   const doc = new DOMParser().parseFromString(
     stripBom(text),
@@ -296,6 +390,7 @@ export function parseTtml(text) {
     return [];
   }
 
+  const ttmlMeta = parseTtmlMetadata(doc);
   const parsed = [];
   const paragraphs = doc.getElementsByTagNameNS('*', 'p');
   for (let index = 0; index < paragraphs.length; index += 1) {
@@ -364,6 +459,9 @@ export function parseTtml(text) {
       words?.length &&
       backgroundWords[0].time < words[0].time - 0.001
     );
+    const key = ttmlKey(paragraph);
+    const translit = key ? ttmlMeta.transliterationByKey.get(key) : null;
+    const trans = key ? ttmlMeta.translationByKey.get(key) : null;
     parsed.push({
       time: Math.max(0, begin),
       end: end === null ? null : Math.max(0, end),
@@ -374,7 +472,12 @@ export function parseTtml(text) {
       backgroundBefore,
       isBackground,
       order: index,
-      voice: ttmlAgent(paragraph)
+      voice: ttmlAgent(paragraph),
+      ttmlPronunciation: isBackground ? (translit?.bgText || translit?.text || null) : (translit?.text || null),
+      ttmlPronunciationWords: isBackground
+        ? (translit?.bgWords?.length ? translit.bgWords : (translit?.words?.length ? translit.words : null))
+        : (translit?.words?.length ? translit.words : null),
+      ttmlTranslation: trans || null,
     });
   }
 
@@ -411,9 +514,24 @@ export function parseTtml(text) {
     if (line.voice) {
       result.voice = line.voice;
     }
+    if (line.ttmlPronunciation) {
+      result.ttmlPronunciation = line.ttmlPronunciation;
+    }
+    if (line.ttmlPronunciationWords) {
+      result.ttmlPronunciationWords = line.ttmlPronunciationWords;
+    }
+    if (line.ttmlTranslation) {
+      result.ttmlTranslation = line.ttmlTranslation;
+    }
     return result;
   });
   result.credits = ttmlCredits(doc);
+  result.ttmlMeta = {
+    lang: ttmlMeta.lang,
+    transliterationLang: ttmlMeta.transliterationLang,
+    transliterationAuto: ttmlMeta.transliterationAuto,
+    translationLang: ttmlMeta.translationLang,
+  };
   return result;
 }
 

@@ -1557,9 +1557,119 @@ body:not([data-ui-style="ios"]):not([data-ui-style="tvos"]) .lyrics-pill > .ios-
 
 .lyrics-line-pronunciation.is-visible {
   max-height: var(--pron-line-h, 3em);
-  margin-top: 0.28em;
-  opacity: 0.72;
+  margin-top: 0.14em;
+  opacity: 0.85;
   transform: translateY(0);
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: inherit;
+}
+
+.lyrics-wrapped-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12em;
+}
+
+.lyrics-wrapped-row {
+  display: flex;
+  flex-direction: column;
+}
+
+.lyrics-wrapped-pron {
+  font-family: inherit;
+  font-size: 0.52em;
+  font-weight: inherit;
+  line-height: 1.28;
+  letter-spacing: 0.005em;
+  margin-top: 0.1em;
+  opacity: 0.85;
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: inherit;
+}
+
+.swap-pronunciation .lyrics-wrapped-main {
+  font-size: 0.52em;
+  opacity: 0.72;
+  order: 2;
+  margin-top: 0.1em;
+}
+
+.swap-pronunciation .lyrics-wrapped-pron {
+  font-size: 1em;
+  opacity: 1;
+  order: 1;
+  margin-top: 0;
+}
+
+.lyrics-pron-word {
+  background: linear-gradient(
+    to right,
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(255, 255, 255, 0.96) calc(var(--pron-progress, 0%) - 12%),
+    rgba(255, 255, 255, 0.42) calc(var(--pron-progress, 0%) + 4%),
+    rgba(255, 255, 255, 0.42) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.swap-pronunciation .lyrics-line:not(.has-word-pronunciation) {
+  display: flex;
+  flex-direction: column;
+}
+
+.swap-pronunciation .lyrics-line:not(.has-word-pronunciation):not(:has(.lyrics-wrapped-rows)) .lyrics-main-text {
+  font-size: 0.52em;
+  opacity: 0.72;
+  order: 2;
+  margin-top: 0.28em;
+}
+
+.swap-pronunciation .lyrics-line:not(.has-word-pronunciation):not(:has(.lyrics-wrapped-rows)) .lyrics-line-pronunciation.is-visible {
+  font-size: 1em;
+  opacity: 1;
+  order: 1;
+  margin-top: 0;
+}
+
+.swap-pronunciation .lyrics-line:not(.has-word-pronunciation) .lyrics-line-translation {
+  order: 3;
+}
+
+.swap-pronunciation .lyrics-line.has-word-pronunciation .lyrics-emphasis {
+  display: inline-flex;
+  flex-direction: column;
+}
+
+.swap-pronunciation .lyrics-line.has-word-pronunciation .lyrics-emphasis-row {
+  font-size: 0.52em;
+  opacity: 0.72;
+  order: 2;
+}
+
+.swap-pronunciation .lyrics-line.has-word-pronunciation .lyrics-word-pronunciation.is-visible {
+  font-size: 1em;
+  opacity: 1;
+  order: 1;
+}
+
+.lyrics-auto-pronunciation {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  margin-top: 0.35em;
+  font-size: 0.78rem;
+  opacity: 0.65;
+  color: inherit;
+}
+
+.lyrics-auto-pron-icon {
+  width: 0.85em;
+  height: 0.85em;
+  flex-shrink: 0;
 }
 
 .lyrics-line-translation {
