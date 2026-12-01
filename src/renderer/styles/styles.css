@@ -1608,7 +1608,7 @@ body:not([data-ui-style="ios"]):not([data-ui-style="tvos"]) .lyrics-pill > .ios-
     to right,
     rgba(255, 255, 255, 0.96) 0%,
     rgba(255, 255, 255, 0.96) calc(var(--pron-progress, 0%) - 12%),
-    rgba(255, 255, 255, 0.42) var(--pron-progress, 0%),
+    rgba(255, 255, 255, 0.42) calc(var(--pron-progress, 0%) + 4%),
     rgba(255, 255, 255, 0.42) 100%
   );
   -webkit-background-clip: text;
