@@ -2207,7 +2207,12 @@ export class LyricsView {
         if (Array.isArray(wordProns) && wordChunks.length) {
           for (let w = 0; w < wordChunks.length; w += 1) {
             const wp = wordChunks[w].querySelector('.lyrics-word-pronunciation');
-            if (wp) wp.textContent = typeof wordProns[w] === 'string' ? wordProns[w].trim() : '';
+            if (wp) {
+              const rawPron = typeof wordProns[w] === 'string' ? wordProns[w].trim() : '';
+              const origWord = (wordChunks[w].dataset.wordText || '').trim();
+              const sameAsOrig = rawPron && origWord && rawPron.toLowerCase() === origWord.toLowerCase();
+              wp.textContent = sameAsOrig ? '' : rawPron;
+            }
           }
         }
       }
@@ -2426,7 +2431,7 @@ export class LyricsView {
     const rows = [];
     let currentTop = null;
     for (let i = 0; i < wordChunks.length; i += 1) {
-      const top = wordChunks[i].offsetTop;
+      const top = wordChunks[i].getBoundingClientRect().top;
       if (currentTop === null || Math.abs(top - currentTop) > 4) {
         rows.push([i]);
         currentTop = top;
@@ -2481,7 +2486,8 @@ export class LyricsView {
       if (!Number.isFinite(begin)) continue;
       let progress = 0;
       if (Number.isFinite(end) && end > begin) {
-        progress = Math.max(0, Math.min(1, (position - begin) / (end - begin)));
+        const linear = Math.max(0, Math.min(1, (position - begin) / (end - begin)));
+        progress = 1 - Math.pow(1 - linear, 1.85);
       } else if (position >= begin) {
         progress = 1;
       }

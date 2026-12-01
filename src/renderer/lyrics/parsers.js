@@ -321,21 +321,30 @@ function parseTtmlMetadata(doc) {
       if (!key) continue;
       const spans = textEl.getElementsByTagNameNS('*', 'span');
       const words = [];
+      const bgWords = [];
       for (let j = 0; j < spans.length; j += 1) {
         const span = spans[j];
         const wordText = (span.textContent || '').replace(/\s+/g, ' ').trim();
         if (!wordText) continue;
         const begin = parseTtmlTimestamp(span.getAttribute('begin'));
         const end = parseTtmlTimestamp(span.getAttribute('end'));
-        words.push({
+        const item = {
           text: wordText,
           time: begin === null ? null : Math.max(0, begin),
           end: end === null ? null : Math.max(0, end),
-        });
+        };
+        if (ttmlRole(span) === 'x-bg' || ttmlRole(span.parentElement) === 'x-bg') {
+          bgWords.push(item);
+        } else {
+          words.push(item);
+        }
       }
-      const fullText = (textEl.textContent || '').replace(/\s+/g, ' ').trim();
-      if (fullText || words.length) {
-        transliterationByKey.set(key, { text: fullText, words });
+      const fullText = words.length
+        ? words.map((w) => w.text).join(' ')
+        : (textEl.textContent || '').replace(/\s+/g, ' ').trim();
+      const bgText = bgWords.length ? bgWords.map((w) => w.text).join(' ') : '';
+      if (fullText || words.length || bgText) {
+        transliterationByKey.set(key, { text: fullText, words, bgText, bgWords });
       }
     }
   }
@@ -464,8 +473,10 @@ export function parseTtml(text) {
       isBackground,
       order: index,
       voice: ttmlAgent(paragraph),
-      ttmlPronunciation: translit?.text || null,
-      ttmlPronunciationWords: translit?.words?.length ? translit.words : null,
+      ttmlPronunciation: isBackground ? (translit?.bgText || translit?.text || null) : (translit?.text || null),
+      ttmlPronunciationWords: isBackground
+        ? (translit?.bgWords?.length ? translit.bgWords : (translit?.words?.length ? translit.words : null))
+        : (translit?.words?.length ? translit.words : null),
       ttmlTranslation: trans || null,
     });
   }
