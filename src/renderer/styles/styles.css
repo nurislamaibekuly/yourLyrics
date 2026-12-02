@@ -1405,6 +1405,8 @@ body.is-lyrics-hidden .lyrics {
 }
 
 .lyrics-main-text {
+  position: relative;
+  z-index: 1;
   display: block;
 }
 
@@ -1755,10 +1757,6 @@ body:not([data-ui-style="ios"]):not([data-ui-style="tvos"]) .lyrics-pill > .ios-
   transform-origin: right top;
 }
 
-.lyrics-line[dir="rtl"] .lyrics-background-text.is-before {
-  transform-origin: right bottom;
-}
-
 /* SF Arabic draws the Arabic runs; its missing Latin glyphs fall through to
    the family the user chose for the rest of the app, so an English word inside
    an Arabic line keeps the app's typography. Only rows that contain Arabic
@@ -1779,14 +1777,17 @@ body:not([data-ui-style="ios"]):not([data-ui-style="tvos"]) .lyrics-pill > .ios-
     sans-serif);
 }
 
-/* LyricsView drives this height with the backing vocal's spring. A separate
-   CSS height transition would move the rows on a different animation clock. */
+/* LyricsView drives this height with the backing vocal's spring. Keep overflow
+   visible so backing vocals can emerge smoothly from behind the lead line
+   without a hard clip edge while staying stacked underneath .lyrics-main-text. */
 .lyrics-background-slot {
+  position: relative;
+  z-index: 0;
   display: block;
   width: 100%;
   height: 0;
   min-height: 0;
-  overflow: hidden;
+  overflow: visible;
 }
 
 .lyrics-background-text {
@@ -1808,10 +1809,6 @@ body:not([data-ui-style="ios"]):not([data-ui-style="tvos"]) .lyrics-pill > .ios-
   transform-origin: left top;
   transition: none;
   --word-dark-alpha: var(--dark-mask-alpha);
-}
-
-.lyrics-background-text.is-before {
-  transform-origin: left bottom;
 }
 
 .lyrics-background-inner {
@@ -1854,10 +1851,6 @@ body:not([data-ui-style="ios"]):not([data-ui-style="tvos"]) .lyrics-pill > .ios-
   transform-origin: right top;
 }
 
-.lyrics-line.is-duet .lyrics-background-text.is-before {
-  transform-origin: right bottom;
-}
-
 /* Backing words share the lead's word/glyph painter and playback clock. Keep
    their mask throughout the exit so unsung text cannot flash bright. */
 .lyrics-background-word {
@@ -1898,10 +1891,6 @@ body:not([data-ui-style="ios"]):not([data-ui-style="tvos"]) .lyrics-pill > .ios-
 
 .lyrics-line[dir="rtl"].is-duet .lyrics-background-text {
   transform-origin: left top;
-}
-
-.lyrics-line[dir="rtl"].is-duet .lyrics-background-text.is-before {
-  transform-origin: left bottom;
 }
 
 /* Words are atomic boxes so the per-word spring can use a compositor

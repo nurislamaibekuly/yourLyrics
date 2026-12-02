@@ -1,9 +1,10 @@
 {
   "extraction": {
-    "rowBuilder": "0x1001ba12c",
-    "acceleration": "0x1001bd690..0x1001bd6ec",
-    "step": "0x1001da848..0x1001dad48",
-    "samples": "Extracted arm64 mask loop executed with two synthetic rows at 10 ms intervals, then a shared 250 ms acceleration."
+    "source": "/System/Applications/Music.app/Contents/MacOS/Music (LyricsX)",
+    "lineUpdateProgress": "0x101075668..0x101076278",
+    "lineFinishProgress": "0x10107505c..0x1010755e4",
+    "animationHeadstart": "0x101079ea0, 0x10107a394 (0.1s)",
+    "samples": "Apple Music LyricsX progress + 0.1s headstart with exact syllable duration and shared 250ms linear finishLine sweep."
   },
   "words": [
     {
@@ -73,36 +74,36 @@
     {
       "time": 3.25,
       "frontiers": [
-        108.333252,
-        71.874992
+        130,
+        90.65
       ]
     },
     {
       "time": 3.3,
       "frontiers": [
-        112.666603,
-        99.499992
+        130,
+        114.52
       ]
     },
     {
       "time": 3.35,
       "frontiers": [
-        116.999954,
-        127.124992
+        130,
+        138.39
       ]
     },
     {
       "time": 3.4,
       "frontiers": [
-        121.333298,
-        154.75
+        130,
+        162.26
       ]
     },
     {
       "time": 3.45,
       "frontiers": [
-        125.666649,
-        182.375
+        130,
+        186.13
       ]
     },
     {

@@ -23,19 +23,35 @@ async function checkRenderer(moduleURL, wrappedFixture, pointerFixture) {
   const fillGeometry = { prefix: [0, 100, 200], widths: [100, 100, 100], total: 300, fadeWidth: 30 };
   const fillAt = position => view.lineFillFrontierFor(0, fillGeometry, fillWords, position);
   const heldSpeed = (fillAt(1.6) - fillAt(1.5)) / 0.1;
-  const fastSpeed = (fillAt(2.06) - fillAt(2.05)) / 0.01;
+  const fastSpeed = (fillAt(1.96) - fillAt(1.95)) / 0.01;
   check('tight word timings accelerate the moving fill', fastSpeed > heldSpeed * 10);
   check('word retargets preserve the displayed fill position',
-    Math.abs(fillAt(2.000001) - fillAt(1.999999)) < 0.01 &&
-    Math.abs(fillAt(2.100001) - fillAt(2.099999)) < 0.01);
+    Math.abs(fillAt(1.900001) - fillAt(1.899999)) < 0.01 &&
+    Math.abs(fillAt(2.000001) - fillAt(1.999999)) < 0.01);
   const fillSamples = Array.from({ length: 301 }, (_, i) => fillAt(i / 100));
   check('accelerated fill never rewinds or overshoots', fillSamples.every((value, i) =>
     value >= 0 && value <= 330 && (i === 0 || value >= fillSamples[i - 1])));
-  check('final soft edge finishes its sweep after the vocal', fillAt(2.3) < 330 && fillAt(3) === 330);
-  const seekFill = fillAt(2.05);
+  check('animationHeadstart leads fill by 100ms and finishes over exact syllable duration',
+    Math.abs(fillAt(0) - (100 + 30 * 0.12) * (0.1 / 2)) < 0.001 &&
+    fillAt(2.15) < 330 && Math.abs(fillAt(2.2) - 330) < 0.001);
+  const factorWords = [
+    { time: 0, end: 1, text: 'I ' },
+    { time: 1, end: 2, text: 'to' },
+    { time: 2, end: 3, text: 'gether ' },
+    { time: 3, end: 4, text: 'now' }
+  ];
+  const factorGeometry = { prefix: [0, 50, 100, 200], widths: [50, 50, 100, 80], total: 280, fadeWidth: 30 };
+  const factorSegments = view.acceleratedFillSegments(factorGeometry, factorWords);
+  check('Apple Music feather lead factors distinguish short words, short syllables, and long words',
+    Math.abs(factorSegments[0].to - (50 + 30 * 0.5)) < 0.001 &&
+    Math.abs(factorSegments[1].to - (100 + 30 * 0.25)) < 0.001 &&
+    Math.abs(factorSegments[2].to - (200 + 30 * 0.12)) < 0.001 &&
+    Math.abs(factorSegments[3].to - (280 + 30 * 1.0)) < 0.001,
+    factorSegments);
+  const seekFill = fillAt(1.95);
   fillAt(3);
   fillAt(0.2);
-  check('seeking and skipped frames do not change fill pacing', fillAt(2.05) === seekFill);
+  check('seeking and skipped frames do not change fill pacing', fillAt(1.95) === seekFill);
   view.reduceMotion = { matches: true };
   check('reduced motion retains direct word-timed fill',
     fillAt(2.05) === view.computeLineFillFrontier(fillGeometry, fillWords, 2.05));
@@ -43,7 +59,7 @@ async function checkRenderer(moduleURL, wrappedFixture, pointerFixture) {
   const sharedTiming = [{ time: 0, end: 1, text: 'to' }, { time: 0, end: 1, text: 'gether' }];
   const sharedGeometry = { prefix: [0, 40], widths: [40, 60], total: 100, fadeWidth: 30 };
   const sharedFill = view.lineFillFrontierFor(0, sharedGeometry, sharedTiming, 0.5);
-  check('words sharing a clock sweep together', Math.abs(sharedFill - 50) < 0.001);
+  check('words sharing a clock sweep together with 100ms headstart', Math.abs(sharedFill - 130 * 0.6) < 0.001);
   const qrc = parseLyrics('[offset:100]\n[1000,3000]Hello (1000,500)world(2200,800)\n[5000,0]Next(5000,0)');
   check('QRC keeps absolute word times, ends and gaps',
     qrc[0].time === 1.1 && qrc[0].end === 4.1 && qrc[0].text === 'Hello world' &&
@@ -437,8 +453,19 @@ async function checkRenderer(moduleURL, wrappedFixture, pointerFixture) {
     const overlapGeometry = view.ensureLineFillGeometry(0);
     const overlapFill = view.lineFillFrontierFor(0, overlapGeometry, view.lines[0].words, 3);
     check('handoff acceleration preserves overlapping vocal timing',
-      overlapFill === view.wordFillFrontierFor(overlapGeometry, view.lines[0].words, 3) &&
+      overlapFill === view.wordFillFrontierFor(overlapGeometry, view.lines[0].words, 3.1) &&
       overlapFill < overlapGeometry.total + overlapGeometry.fadeWidth);
+    view.setLyrics([
+      { time: 0, end: 3.2, text: 'Slight sustain', words: [{ time: 0, end: 3.2, text: 'Slight sustain' }] },
+      { time: 3, end: 6, text: 'Next phrase' }
+    ], 2.2, 6, true);
+    const slightOverlapWindow = view.fillAccelerationWindowFor(0, view.lines[0].words);
+    check('slight overlaps under 0.5s still trigger Apple Music finishLine handoff',
+      slightOverlapWindow !== null &&
+      Math.abs(slightOverlapWindow.start - 2.45) < 0.000001 &&
+      Math.abs(slightOverlapWindow.end - 2.7) < 0.000001 &&
+      Math.abs(view.effectiveStarts[1] - 2.7) < 0.000001,
+      { slightOverlapWindow, effectiveStart: view.effectiveStarts[1] });
     view.setLyrics([
       { time: 0, end: 4, text: 'upper lower tail', words: wrappedFixture.words },
       { time: 4, end: 7, text: 'Next phrase' }
@@ -495,15 +522,14 @@ async function checkRenderer(moduleURL, wrappedFixture, pointerFixture) {
       backingFrontiers.every((frontier, i) => frontier > 0 && frontier < backingGeometry.runs[i].total + backingGeometry.fadeWidth),
       { runs: backingGeometry.runs, frontiers: backingFrontiers,
         font: getComputedStyle(view.backgroundWordElements[0][0]).fontSize });
-    const partialWords = [{ time: 0, end: 3, text: 'Silver ' }, { time: 3, end: 4, text: 'go' }];
-    // Reuse the actual measured wrap with a partially sung lower row, rather
-    // than testing only two completely unsung masks at the handoff.
+    const partialWords = [{ time: 0, end: 3.4, text: 'Silver ' }, { time: 3.4, end: 4, text: 'go' }];
+    // Reuse the actual measured wrap with a partially sung upper row at the handoff.
     const partialGeometry = { ...wrappedFillGeometry, runGeometries: undefined, fillSegments: undefined };
     const partialWindow = view.fillAccelerationWindowFor(0, partialWords);
     const beforePartial = view.lineFillFrontiersFor(0, partialGeometry, partialWords, partialWindow.start - .000001);
     const atPartial = view.lineFillFrontiersFor(0, partialGeometry, partialWords, partialWindow.start);
-    check('upper row retains its feather while the lower row is already singing',
-      atPartial[0] < partialGeometry.runs[0].total + partialGeometry.fadeWidth && atPartial[1] > 0);
+    check('partially sung upper row retains remaining fill when acceleration starts',
+      atPartial[0] > 0 && atPartial[0] < partialGeometry.runs[0].total + partialGeometry.fadeWidth && atPartial[1] === 0);
     check('partially sung row masks enter acceleration without a jump',
       atPartial.every((frontier, i) => Math.abs(frontier - beforePartial[i]) < .001));
     const partialMiddle = view.lineFillFrontiersFor(0, partialGeometry, partialWords, partialWindow.start + .125);
@@ -1028,13 +1054,22 @@ async function checkRenderer(moduleURL, wrappedFixture, pointerFixture) {
       backingPlans.length === 2 && view.wordElements[1].length === 2 &&
       backingPlans.every(plan => plan.params === null && plan.chars === null) &&
       !backing.element.querySelector('.lyrics-char-glow'));
-    check('backing entrance starts immediately with a soft alpha and reveal spring',
-      backing.slide.queuedDelay === 0 && backing.opacity.queuedDelay === 0 &&
-      backing.slide.stiffness === 30 && backing.slide.damping === 9 &&
-      backing.opacity.stiffness === 30 && backing.opacity.damping === 9);
+    const expectedBackingSlideSpring = view.dynamicLineSpring(1, -1, false);
+    const expectedAppearStart = -(backing.parentHeight * 0.5 + backing.height * 0.5);
+    check('backing entrance starts immediately with decoupled row-Y and soft scale/alpha springs',
+      backing.slide.queuedDelay === 0 && backing.scale.queuedDelay === 0 && backing.opacity.queuedDelay === 0 &&
+      Math.abs(backing.slide.stiffness - expectedBackingSlideSpring.stiffness) < 0.000001 &&
+      Math.abs(backing.slide.damping - expectedBackingSlideSpring.damping) < 0.000001 &&
+      backing.scale.stiffness === 30 && backing.scale.damping === 9 &&
+      backing.opacity.stiffness === 30 && backing.opacity.damping === 9 &&
+      Math.abs(backing.travelRef - expectedAppearStart) < 0.01 &&
+      getComputedStyle(backing.slot).overflow === 'visible',
+      { slideStiffness: backing.slide.stiffness, expectedSlideStiffness: expectedBackingSlideSpring.stiffness,
+        travelRef: backing.travelRef, expectedAppearStart, overflow: getComputedStyle(backing.slot).overflow });
     advance(20);
-    check('backing entrance reveals height and alpha continuously',
+    check('backing entrance reveals height, scale and alpha continuously',
       backing.slot.getBoundingClientRect().height > 0 && backing.slot.getBoundingClientRect().height < backing.height &&
+      backing.scale.value > 0.9 && backing.scale.value < 1 &&
       backing.opacity.value > 0 && backing.opacity.value < 0.3);
     for (let frame = 0; frame < 100; frame += 1) advance(20);
     check('backing brightness reaches its own alpha without being dimmed twice',
@@ -1067,21 +1102,30 @@ async function checkRenderer(moduleURL, wrappedFixture, pointerFixture) {
     check('backing exit preserves the displayed word pose and selects the damped response',
       backingPlans[0].element.style.transform === sungBackingTransform &&
       backing.opacity.value === backingAlphaBeforeExit &&
+      Math.abs(backing.scale.stiffness - ((2 * Math.PI) / 0.55) ** 2) < 0.000001 &&
       Math.abs(backing.opacity.stiffness - ((2 * Math.PI) / 0.55) ** 2) < 0.000001);
     advance(20);
-    check('backing exit fades continuously without discarding the karaoke mask',
+    check('backing exit fades and scales continuously without discarding the karaoke mask',
       backing.opacity.value > 0 && backing.opacity.value < backingAlphaBeforeExit &&
+      backing.scale.value > 0.9 && backing.scale.value < 1 &&
       getComputedStyle(backingPlans[0].element).maskImage !== 'none');
-    const interruptedBacking = [backing.slide.value, backing.slide.velocity, backing.opacity.value, backing.opacity.velocity];
+    const interruptedBacking = [
+      backing.slide.value, backing.slide.velocity,
+      backing.scale.value, backing.scale.velocity,
+      backing.opacity.value, backing.opacity.velocity
+    ];
     view.syncBackgroundTargets([1]);
-    check('interrupting a backing exit preserves the reveal and alpha position and velocity',
-      [backing.slide.value, backing.slide.velocity, backing.opacity.value, backing.opacity.velocity]
-        .every((value, index) => value === interruptedBacking[index]));
+    check('interrupting a backing exit preserves the reveal, scale and alpha position and velocity',
+      [
+        backing.slide.value, backing.slide.velocity,
+        backing.scale.value, backing.scale.velocity,
+        backing.opacity.value, backing.opacity.velocity
+      ].every((value, index) => value === interruptedBacking[index]));
     view.reduceMotion = { matches: true };
     view.updateBackgroundWordMotion(3.2, [1]);
     advance(20);
     check('reduced motion settles the backing reveal and clears word motion',
-      backing.slide.value === 0 && backing.opacity.value === 0.3 &&
+      backing.slide.value === 0 && backing.scale.value === 1 && backing.opacity.value === 0.3 &&
       backingPlans.every(plan => plan.element.style.transform === ''));
     view.reduceMotion = { matches: false };
     view.setAccelerateFill(previousBackingAcceleration);

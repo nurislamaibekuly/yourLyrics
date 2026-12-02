@@ -225,13 +225,13 @@ function partitionItemsForRows(primaryRows, secondaryItems) {
   return buckets;
 }
 
-// Row timing constants use seconds, independently of the karaoke fill clock.
-const lineDelay = 0.05;         // +144  50 ms per visible line, constant
-const maxEndTimeOffset = 0.5;   // +152  cap on an inferred line end
-const animationHeadstart = 0.5; // How early a line change begins, in seconds.
-const fillAccelerationDuration = 0.25;
-const minInterludeGap = 7;      // +464  instrumentalBreakVisualizationMinSeconds
-const interludeTail = 0.5;        // dots clear half a second before the next line
+// Row and progress timing constants matching Apple Music (LyricsX.LyricsSpecs).
+const lineDelay = 0.05;               // LyricsSpecs.lineDelay (+0xb8): 50 ms per visible line
+const maxEndTimeOffset = 0.5;         // LyricsSpecs.maxEndTimeOffset (+0xc0): row-handoff end offset
+const animationHeadstart = 0.1;       // LyricsSpecs.animationHeadstart (+0x220): 100 ms progress headstart
+const fillAccelerationDuration = 0.25; // LyricsSpecs.lineFinishProgressAnimationDuration (+0x2e8)
+const minInterludeGap = 7;            // instrumentalBreakVisualizationMinSeconds
+const interludeTail = 0.5;            // dots clear half a second before the next line
 
 function findInterludeGaps(lines) {
   const gaps = [];
@@ -313,7 +313,7 @@ function lineFillDone(line, fallback) {
   return Number.isFinite(done) ? Math.max(done, line.time) : fallback;
 }
 
-function effectiveStartAt(lines, index, headstart) {
+function effectiveStartAt(lines, index, endOffset) {
   if (lines[index].isCredit) return lines[index].time;
   const line = lines[index];
   if (index <= 0) {
@@ -328,11 +328,10 @@ function effectiveStartAt(lines, index, headstart) {
     return line.time - 1;
   }
   if (gap > 0) {
-    // Begin moving shortly before the outgoing vocal ends. Short lines get
-    // a smaller lead so they still have time in focus. This moves the rows;
-    // the outgoing highlight keeps following its own word timings.
+    // Begin moving shortly before the outgoing vocal ends (maxEndTimeOffset = 0.5s).
+    // Short lines get a smaller lead so they still have time in focus.
     const lead = Math.min(
-      headstart,
+      endOffset,
       (previous.end - previous.time) / 2
     );
     return Math.max(
@@ -346,8 +345,8 @@ function effectiveStartAt(lines, index, headstart) {
   return line.time;
 }
 
-function effectiveStartsFor(lines, headstart = animationHeadstart) {
-  return lines.map((_, index) => effectiveStartAt(lines, index, headstart));
+function effectiveStartsFor(lines, endOffset = maxEndTimeOffset) {
+  return lines.map((_, index) => effectiveStartAt(lines, index, endOffset));
 }
 
 // Focus follows the row handoff, while karaoke fill has a separate clock.
@@ -482,6 +481,30 @@ const inactiveScaleSpring = {
   damping: 2 * inactiveScaleOmega,
   mass: 1
 };
+// LyricsBlossom background line animation constants (background_animation_style = 1):
+// inactive scale is 0.63 / 0.70 = 0.90 relative to active, and lines below 2/255
+// alpha are treated as invisible (skipping draw and triggering center-behind-parent
+// emergence on the next activation).
+const backgroundInactiveScale = 0.9;
+const backgroundVisibilityCutoff = 2 / 255;
+
+function backgroundHiddenOffset(isBefore, bgHeight, parentHeight) {
+  if (isBefore) {
+    return bgHeight > 0 ? bgHeight * 0.55 : 44;
+  }
+  const basis = parentHeight > 0 ? parentHeight : bgHeight;
+  return basis > 0 ? -basis * 0.5 : -44;
+}
+
+function backgroundAppearOffset(isBefore, bgHeight, parentHeight) {
+  const leadHeight = parentHeight > 0 ? parentHeight : bgHeight;
+  const backingHeight = bgHeight > 0 ? bgHeight : parentHeight;
+  const distance = leadHeight * 0.5 + backingHeight * 0.5;
+  if (distance <= 0) {
+    return isBefore ? 44 : -44;
+  }
+  return isBefore ? distance : -distance;
+}
 // Bright and dim text have independent alpha springs. The 0.3-second
 // critically damped response is reserved for an imminent line ending;
 // ordinary alpha changes use the default spring, clamped when painted.
@@ -2260,23 +2283,34 @@ export class LyricsView {
       if (!background) {
         return null;
       }
+      const main = element.querySelector('.lyrics-main-text');
       const inner = background.querySelector('.lyrics-background-inner');
       const slot = background.parentElement;
+      const isBefore = background.classList.contains('is-before');
+      const height = inner ? Number.parseFloat(getComputedStyle(inner).height) || 0 : 0;
+      const parentHeight = main ? Number.parseFloat(getComputedStyle(main).height) || 0 : 0;
+      const hiddenTarget = backgroundHiddenOffset(isBefore, height, parentHeight);
       return {
         index,
         element: background,
+        main,
         inner,
         slot,
         layoutHeight: 0,
         layoutDirty: false,
         lastLayoutHeight: Number.NaN,
         slide: new SpringValue(0),
-        opacity: new SpringValue(0),
-        hiddenTarget: background.classList.contains('is-before') ? 80 : -80,
-        isBefore: background.classList.contains('is-before'),
+        scale: new SpringValue(backgroundInactiveScale, 0.0001),
+        opacity: new SpringValue(0, 0.0001),
+        hiddenTarget,
+        travelRef: hiddenTarget,
+        isBefore,
         isActive: false,
-        height: inner ? Number.parseFloat(getComputedStyle(inner).height) || 0 : 0,
+        height,
+        parentHeight,
         lastSlide: Number.NaN,
+        lastScale: Number.NaN,
+        lastOpacity: Number.NaN,
         lastHidden: null
       };
     });
@@ -2344,21 +2378,38 @@ export class LyricsView {
 
     this.lastPosition = position;
     this.lastMotionTime = performance.now();
+    const initialBackgroundSlideParams = this.dynamicLineSpring(
+      this.anchorIndex,
+      this.interludeIndex,
+      true
+    );
     for (let index = 0; index < this.backgroundStates.length; index += 1) {
       const state = this.backgroundStates[index];
       if (!state) {
         continue;
       }
-      state.slide.configure(
-        activeScaleSpring.stiffness,
-        activeScaleSpring.damping,
-        activeScaleSpring.mass
-      );
       const active = index === this.anchorIndex && this.activeIndices.includes(index);
+      const scaleOpacityParams = active ? activeScaleSpring : inactiveScaleSpring;
       state.isActive = active;
       state.element.classList.toggle('is-background-active', active);
+      state.travelRef = state.hiddenTarget;
+      state.slide.configure(
+        initialBackgroundSlideParams.stiffness,
+        initialBackgroundSlideParams.damping,
+        initialBackgroundSlideParams.mass
+      );
       state.slide.jump(active ? 0 : state.hiddenTarget);
-      state.opacity.configure(activeScaleSpring.stiffness, activeScaleSpring.damping, activeScaleSpring.mass);
+      state.scale.configure(
+        scaleOpacityParams.stiffness,
+        scaleOpacityParams.damping,
+        scaleOpacityParams.mass
+      );
+      state.scale.jump(active ? 1 : backgroundInactiveScale);
+      state.opacity.configure(
+        scaleOpacityParams.stiffness,
+        scaleOpacityParams.damping,
+        scaleOpacityParams.mass
+      );
       state.opacity.jump(active ? 0.3 : 0);
       this.renderBackgroundState(state, true);
     }
@@ -3231,7 +3282,7 @@ export class LyricsView {
       this.anchorIndex = anchor;
       this.syncCompletedLines(position, !seek);
       this.applyClasses(actives);
-      this.syncBackgroundTargets(actives);
+      this.syncBackgroundTargets(actives, { seek, interlude });
       this.updateTargets(this.anchorIndex, {
         seek,
         position,
@@ -3316,25 +3367,47 @@ export class LyricsView {
     return frontier;
   }
 
-  // Each word retargets the displayed frontier over its own duration. A short
-  // word can therefore increase the speed without jumping to its left edge.
+  // Each syllable retargets the displayed frontier linearly over its own vocal
+  // duration (Apple Music LyricsX Line.updateProgress 0x101075668..0x101076278).
   // Cache the retargets in content space so playback, dropped frames and seeks
   // all produce the same position without accumulating frame history.
   acceleratedFillSegments(geo, words) {
     if (geo.fillSegments) return geo.fillSegments;
+    // Group adjacent syllables not separated by whitespace to compute each
+    // syllable's containing word length (Lyrics.Syllable.wordLength).
+    const wordLengths = new Array(words.length);
+    let groupStart = 0;
+    while (groupStart < words.length) {
+      let groupEnd = groupStart;
+      let groupLetters = 0;
+      while (groupEnd < words.length) {
+        const raw = words[groupEnd].text ?? '';
+        groupLetters += Array.from(raw).filter(char => !/\s/u.test(char)).length;
+        const endsWord = /\s$/u.test(raw) || groupEnd === words.length - 1;
+        groupEnd += 1;
+        if (endsWord) break;
+      }
+      for (let k = groupStart; k < groupEnd; k += 1) {
+        wordLengths[k] = groupLetters;
+      }
+      groupStart = groupEnd;
+    }
+
     const checkpoints = [];
     for (let index = 0; index < words.length; index += 1) {
       const word = words[index];
       const endpoint = geo.prefix[index] + geo.widths[index];
       const letters = Array.from(word.text ?? '').filter(char => !/\s/u.test(char)).length;
+      const wordLength = wordLengths[index];
       const previous = checkpoints.at(-1);
       // Syllables with the same timing form one target rather than several
       // instantaneous retargets at the same timestamp.
       if (previous && previous.time === word.time && previous.end === word.end) {
         previous.endpoint = endpoint;
         previous.letters += letters;
+        previous.wordLength = Math.max(previous.wordLength, wordLength);
       } else {
-        checkpoints.push({ time: word.time, end: word.end, endpoint, letters });
+        checkpoints.push({ time: word.time, end: word.end, endpoint, letters, wordLength });
       }
     }
 
@@ -3343,24 +3416,29 @@ export class LyricsView {
       const checkpoint = checkpoints[index];
       const previous = segments.at(-1);
       const from = previous
-        ? previous.from + (previous.to - previous.from) *
-          clamp01((checkpoint.time - previous.time) / previous.duration)
+        ? previous.duration > 0
+          ? previous.from + (previous.to - previous.from) *
+            clamp01((checkpoint.time - previous.time) / previous.duration)
+          : previous.to
         : 0;
       const final = index === checkpoints.length - 1;
-      // Short syllables need a narrower lead into the soft band. The final
-      // target clears the entire band, including at larger lyric font sizes.
-      const extra = geo.fadeWidth * (final ? 1 : checkpoints.length < 3
-        ? 0.5 : checkpoint.letters < 3 ? 0.25 : 0.12);
-      const to = Math.max(from, checkpoint.endpoint + extra);
-      let duration = checkpoint.end - checkpoint.time;
-      // Extra travel beyond the final glyph must not abruptly increase the
-      // singing speed. Extend that tail proportionally, capped at three times
-      // the word duration, and let it finish after the vocal if necessary.
-      const remaining = checkpoint.endpoint - from;
-      if (final && remaining > 0 && to - from > remaining) {
-        duration *= Math.min((to - from) / remaining, 3);
-      }
-      segments.push({ time: checkpoint.time, from, to, duration: duration > 0 ? duration : 1 });
+      // Apple Music Line.updateProgress feather-band lead (0x101075dd0..0x101075fdc):
+      //   1.0  for the last syllable of the visual line
+      //   0.5  when the containing word has 1-2 characters (0 < wordLength < 3)
+      //   0.25 when the syllable has < 3 characters before a following word/syllable
+      //   0.12 otherwise
+      const factor = final
+        ? 1
+        : checkpoint.wordLength > 0 && checkpoint.wordLength < 3
+          ? 0.5
+          : checkpoint.letters < 3
+            ? 0.25
+            : 0.12;
+      const to = Math.max(from, checkpoint.endpoint + geo.fadeWidth * factor);
+      // Every syllable sweeps linearly over its exact vocal duration
+      // (syllable.endTime - syllable.startTime, 0x101076250..0x101076254).
+      const duration = checkpoint.end - checkpoint.time;
+      segments.push({ time: checkpoint.time, from, to, duration: duration > 0 ? duration : 0 });
     }
     geo.fillSegments = segments;
     return segments;
@@ -3373,8 +3451,10 @@ export class LyricsView {
     for (let i = segments.length - 1; i >= 0; i -= 1) {
       const segment = segments[i];
       if (position < segment.time) continue;
-      return segment.from + (segment.to - segment.from) *
-        clamp01((position - segment.time) / segment.duration);
+      return segment.duration > 0
+        ? segment.from + (segment.to - segment.from) *
+          clamp01((position - segment.time) / segment.duration)
+        : segment.to;
     }
     return 0;
   }
@@ -3383,16 +3463,21 @@ export class LyricsView {
     const line = this.lines[index];
     const next = this.lines[index + 1];
     const vocalEnd = Math.max(...words.map(word => word.end));
-    if (!line || !next || next.isCredit || vocalEnd > next.time) return null;
+    if (!line || !next || next.isCredit) return null;
     const end = Math.max(vocalEnd, lineEndTime(line, this.sungEnds[index]));
     const settleTime = lineSpringSettleTime((next.time - end) * 1000);
-    // Begin when the incoming timestamp is within one spring plus the sweep.
-    // The outgoing vocal must also be within half a second of the sweep's
-    // completion. These are separate gates: row focus is not the fill clock.
+    // Apple Music SyncedLyricsManager (0x1010df098, 0x1010df63c): trigger
+    // finishLine when next.startTime <= elapsed + 0.25 + settlingDuration AND
+    // elapsed + 0.25 > min(line.endTime, primaryVocalsEndTime) - 0.5 AND
+    // next.startTime >= elapsed + 0.25 (so slight <0.5s overlaps still finish
+    // early while true >=0.5s duet overlaps stay unaccelerated).
+    const endAnchor = Math.min(end, vocalEnd);
     const start = Math.max(line.time,
       next.time - settleTime - fillAccelerationDuration,
-      end - 0.5 - fillAccelerationDuration);
-    return { start, end: start + fillAccelerationDuration };
+      endAnchor - maxEndTimeOffset - fillAccelerationDuration);
+    const finishEnd = start + fillAccelerationDuration;
+    if (finishEnd >= next.time) return null;
+    return { start, end: finishEnd };
   }
 
   lineFillFrontierFor(index, geo, words, position, accelerationWindow = undefined) {
@@ -3400,18 +3485,24 @@ export class LyricsView {
       geo.fillEnd = words.at(-1)?.end ?? 0;
       return this.computeLineFillFrontier(geo, words, position);
     }
-    const natural = this.wordFillFrontierFor(geo, words, position);
+    // Apple Music SBS_TextContentLayer.TextLayer (0x101079ea0, 0x10107a394)
+    // shifts visual line progress forward by LyricsSpecs.animationHeadstart
+    // (0.1s), while finishLine sweeps linearly over 0.25s from the displayed
+    // edge at raw trigger time `start` to full width.
+    const progress = position + animationHeadstart;
+    const natural = this.wordFillFrontierFor(geo, words, progress);
+    if (geo.fillEnd > 0) {
+      geo.fillEnd = Math.max(0, geo.fillEnd - animationHeadstart);
+    }
     const window = accelerationWindow === undefined
       ? this.fillAccelerationWindowFor(index, words) : accelerationWindow;
     if (!window) return natural;
     const { start, end } = window;
-    const from = this.wordFillFrontierFor(geo, words, start);
+    const from = this.wordFillFrontierFor(geo, words, start + animationHeadstart);
     const full = geo.total + geo.fadeWidth;
     if (from >= full) return natural;
     geo.fillEnd = end;
     if (position < start) return natural;
-    // Linear travel preserves a visible sweep at the start of the handoff.
-    // An eased finish would spend most of this short window barely moving.
     return from + (full - from) * clamp01((position - start) / fillAccelerationDuration);
   }
 
@@ -3461,7 +3552,8 @@ export class LyricsView {
         this.backgroundFillGeos.get(active)?.fillEnd ?? 0,
         this.pronunciationFillGeos.get(active)?.fillEnd ?? 0
       );
-      if (position < end && position >= this.lines[active].time) {
+      const headstart = this.accelerateFill && !this.reduceMotion.matches ? animationHeadstart : 0;
+      if (position < end && position >= this.lines[active].time - headstart) {
         this.fillTails.set(active, end);
       } else {
         this.fillTails.delete(active);
@@ -3625,10 +3717,22 @@ export class LyricsView {
     }
   }
 
-  // Backing vocals open with a soft spring and close with a critically damped
-  // response. Alpha has its own spring instead of a second CSS fade clock.
-  syncBackgroundTargets(actives) {
+  // Backing vocals use three decoupled springs matching LyricsBlossom:
+  // relative Y follows the lively row movement spring while scale (0.9 <-> 1.0)
+  // and alpha (0 <-> 0.3) bloom on the soft active spring (30, 9) and tuck back
+  // on the critically damped 0.55s spring. Fresh appearances start centered
+  // behind the lead line; interrupted exits reverse smoothly from their current
+  // pose and velocity.
+  syncBackgroundTargets(actives, options = {}) {
     const owner = actives.includes(this.anchorIndex) ? this.anchorIndex : -1;
+    const interlude = Number.isInteger(options.interlude)
+      ? options.interlude
+      : this.interludeIndex;
+    const slideParams = this.dynamicLineSpring(
+      this.anchorIndex,
+      interlude,
+      Boolean(options.seek)
+    );
     for (let index = 0; index < this.backgroundStates.length; index += 1) {
       const state = this.backgroundStates[index];
       if (!state) {
@@ -3638,14 +3742,40 @@ export class LyricsView {
       state.isActive = index === owner;
       if (state.isActive === wasActive) continue;
       state.element.classList.toggle('is-background-active', state.isActive);
-      const params = state.isActive ? activeScaleSpring : inactiveScaleSpring;
-      state.slide.configure(params.stiffness, params.damping, params.mass);
-      state.opacity.configure(params.stiffness, params.damping, params.mass);
-      state.slide.moveTo(state.isActive ? 0 : state.hiddenTarget);
-      state.opacity.moveTo(state.isActive ? 0.3 : 0);
+      const scaleOpacityParams = state.isActive ? activeScaleSpring : inactiveScaleSpring;
+      state.slide.configure(slideParams.stiffness, slideParams.damping, slideParams.mass);
+      state.scale.configure(
+        scaleOpacityParams.stiffness,
+        scaleOpacityParams.damping,
+        scaleOpacityParams.mass
+      );
+      state.opacity.configure(
+        scaleOpacityParams.stiffness,
+        scaleOpacityParams.damping,
+        scaleOpacityParams.mass
+      );
       if (state.isActive) {
+        const justAppearing = !this.reduceMotion.matches &&
+          state.opacity.value < backgroundVisibilityCutoff;
+        if (justAppearing) {
+          const appearOffset = backgroundAppearOffset(
+            state.isBefore,
+            state.height,
+            state.parentHeight
+          );
+          state.slide.jump(appearOffset);
+          state.travelRef = appearOffset;
+        }
+        state.slide.moveTo(0);
+        state.scale.moveTo(1);
+        state.opacity.moveTo(0.3);
         state.lastHidden = false;
         state.element.classList.remove('is-background-hidden');
+      } else {
+        state.travelRef = state.hiddenTarget;
+        state.slide.moveTo(state.hiddenTarget);
+        state.scale.moveTo(backgroundInactiveScale);
+        state.opacity.moveTo(0);
       }
     }
   }
@@ -3721,8 +3851,12 @@ export class LyricsView {
       return;
     }
 
+    // Apple Music SBS_TextContentLayer.TextLayer (0x101079ea0, 0x10107a394)
+    // passes `progress + animationHeadstart` (0.1s) to TextContainer, driving
+    // both word/syllable animations and the gradient fill on the same lead.
+    const effectivePosition = this.reduceMotion.matches ? position : position + animationHeadstart;
     for (const word of words) {
-      const elapsed = (position - word.start) * 1000;
+      const elapsed = (effectivePosition - word.start) * 1000;
       const params = word.params;
 
       if (!params) {
@@ -3754,7 +3888,7 @@ export class LyricsView {
 
       let glowLevel = 0;
       if (glow > 0) {
-        const t = position - params.start;
+        const t = effectivePosition - params.start;
         glowLevel = glow * Math.max(0,
           springProgress(t, response) - springProgress(t - params.glowOff, response));
       }
@@ -4139,32 +4273,42 @@ export class LyricsView {
   }
 
   renderBackgroundState(state, force = false) {
-    // Clamp the small spring overshoot so the reveal cannot shrink/reopen
-    // after reaching an endpoint. Row placement is independent of this curve.
-    const progress = clamp01(1 - state.slide.value / state.hiddenTarget);
+    // Clamp the slot height to [0, state.height] while letting the backing text's
+    // own Y and scale springs express their natural overshoot without clipping.
+    const ref = state.travelRef || state.hiddenTarget;
+    const progress = ref ? clamp01(1 - state.slide.value / ref) : (state.isActive ? 1 : 0);
     const height = Math.round(state.height * progress * 100) / 100;
-    if (height !== state.lastLayoutHeight) {
+    const heightChanged = height !== state.lastLayoutHeight;
+    if (heightChanged) {
       state.lastLayoutHeight = height;
       state.slot.style.height = `${height}px`;
       state.layoutDirty = true;
     }
     const slide = Math.round(state.slide.value * 10000) / 10000;
+    const scale = Math.round(state.scale.value * 10000) / 10000;
     const opacity = clamp01(state.opacity.value / 0.3) * 0.3;
-    if (!force && slide === state.lastSlide && opacity === state.lastOpacity) {
+    if (
+      !force &&
+      !heightChanged &&
+      slide === state.lastSlide &&
+      scale === state.lastScale &&
+      opacity === state.lastOpacity
+    ) {
       return;
     }
 
     state.lastSlide = slide;
+    state.lastScale = scale;
     state.lastOpacity = opacity;
     state.element.style.setProperty('--background-opacity', opacity.toFixed(4));
-    const translate = (slide / 100) * state.height;
-    const scale = 0.9 + progress * 0.1;
+    const slotCompensation = state.isBefore ? height - state.height : 0;
+    const translate = slotCompensation + slide;
     state.element.style.transform =
       `translate3d(0, ${translate.toFixed(4)}px, 0) ` +
       `scale(${scale.toFixed(4)})`;
 
     const hidden = !state.isActive &&
-      Math.abs(slide - state.hiddenTarget) < 0.1 && opacity < 0.001;
+      (opacity < backgroundVisibilityCutoff || scale < 0.01);
     if (hidden && state.lastHidden !== true) this.resetBackgroundWordMotion(state.index);
     if (force || hidden !== state.lastHidden) {
       state.lastHidden = hidden;
@@ -4190,9 +4334,11 @@ export class LyricsView {
       }
       if (instant) {
         state.slide.jump(state.slide.queuedTarget ?? state.slide.target);
+        state.scale.jump(state.scale.target);
         state.opacity.jump(state.opacity.target);
       } else {
         state.slide.update(delta);
+        state.scale.update(delta);
         state.opacity.update(delta);
       }
       this.renderBackgroundState(state, force);
@@ -4300,9 +4446,33 @@ export class LyricsView {
       if (!state) {
         continue;
       }
+      const previousHiddenTarget = state.hiddenTarget;
       state.height = state.inner
         ? Number.parseFloat(getComputedStyle(state.inner).height) || 0
         : 0;
+      state.parentHeight = state.main
+        ? Number.parseFloat(getComputedStyle(state.main).height) || 0
+        : 0;
+      const nextHiddenTarget = backgroundHiddenOffset(
+        state.isBefore,
+        state.height,
+        state.parentHeight
+      );
+      if (nextHiddenTarget !== previousHiddenTarget) {
+        if (!state.isActive) {
+          const settled = Math.abs(state.slide.value - previousHiddenTarget) < 0.05 &&
+            Math.abs(state.slide.velocity) < 0.05;
+          if (settled) {
+            state.slide.jump(nextHiddenTarget);
+          } else {
+            state.slide.retarget(nextHiddenTarget);
+          }
+          state.travelRef = nextHiddenTarget;
+        } else if (state.travelRef === previousHiddenTarget) {
+          state.travelRef = nextHiddenTarget;
+        }
+        state.hiddenTarget = nextHiddenTarget;
+      }
     }
     for (const state of this.backgroundStates) {
       if (state) {
