@@ -2036,7 +2036,7 @@ export class LyricsView {
     return { wrapper, plans };
   }
 
-  setLyrics(lines, position = 0, duration = 0, playing = this.playing) {
+  setLyrics(lines, position = 0, duration = 0, playing = this.playing, _internalSwap = false) {
     this.clear();
     const normalizedInput = Array.isArray(lines) ? lines.map((line) => {
       if (!line || !Array.isArray(line.words) || line.words.length === 0) {
@@ -2068,6 +2068,13 @@ export class LyricsView {
     if (lines?.credits) normalizedInput.credits = lines.credits;
     this.lines = groupBackgroundLines(normalizedInput);
     if (lines?.ttmlMeta) this.lines.ttmlMeta = lines.ttmlMeta;
+    if (!_internalSwap) {
+      const snapshot = this.lines.slice();
+      if (lines?.credits) snapshot.credits = lines.credits;
+      if (lines?.ttmlMeta) snapshot.ttmlMeta = lines.ttmlMeta;
+      this.originalLines = snapshot;
+      this.isDataSwapped = false;
+    }
     this.hasWordTiming = this.lines.some(line => !line.isCredit && line.words?.length > 0);
     if (this.lines.length && lines.credits) {
       const time = Math.max(...this.lines.map(line =>
@@ -2897,10 +2904,105 @@ export class LyricsView {
       clearTimeout(this.pronunciationHideTimer);
       this.pronunciationHideTimer = 0;
     }
+
+    const baseLines = Array.isArray(this.originalLines) ? this.originalLines : this.lines;
+    const isCjkTrack = Array.isArray(baseLines) && baseLines.some(
+      (line) => line && !line.isCredit && CJK_SCRIPT_RE.test(line.text || '')
+    );
+    const hasAnyPron = Boolean(
+      annotations?.pronunciations?.some(Boolean) ||
+      (Array.isArray(baseLines) && baseLines.some((line) => line && !line.isCredit && line.ttmlPronunciation))
+    );
+    const shouldDataSwap = Boolean(!isCjkTrack && swapPronunciation && showPronunciation && hasAnyPron && Array.isArray(this.originalLines));
+
+    if (shouldDataSwap !== Boolean(this.isDataSwapped) && Array.isArray(this.originalLines)) {
+      const savedPos = Number.isFinite(this.lastPosition) ? this.lastPosition : 0;
+      const savedDur = Number.isFinite(this.duration) ? this.duration : 0;
+      const savedPlaying = this.playing;
+      if (shouldDataSwap) {
+        let rawIdx = 0;
+        const swappedLines = this.originalLines.map((line) => {
+          if (!line || line.isCredit) return line;
+          const pronText = (
+            (typeof annotations?.pronunciations?.[rawIdx] === 'string' && annotations.pronunciations[rawIdx].trim()) ||
+            (typeof line.ttmlPronunciation === 'string' ? line.ttmlPronunciation.trim() : '')
+          );
+          rawIdx += 1;
+          if (!pronText) return line;
+          const resolveWordBounds = (arr, wi) => {
+            const w = arr[wi];
+            const start = Number.isFinite(w.time) ? w.time : (Number.isFinite(w.start) ? w.start : line.time);
+            const nextStart = wi < arr.length - 1
+              ? (Number.isFinite(arr[wi + 1].time) ? arr[wi + 1].time : arr[wi + 1].start)
+              : line.end;
+            const end = Number.isFinite(w.end)
+              ? w.end
+              : (Number.isFinite(nextStart) && nextStart > start ? nextStart : start + 0.35);
+            return { start, end };
+          };
+          const hasPronSpaces = Array.isArray(line.ttmlPronunciationWords) &&
+            line.ttmlPronunciationWords.some((w) => typeof w?.text === 'string' && /\s/.test(w.text));
+          const pronWords = Array.isArray(line.ttmlPronunciationWords) && line.ttmlPronunciationWords.length
+            ? line.ttmlPronunciationWords.map((w, wi, arr) => {
+                const { start, end } = resolveWordBounds(arr, wi);
+                const rawText = w.text || '';
+                const text = !hasPronSpaces && wi < arr.length - 1 && !/\s$/.test(rawText)
+                  ? `${rawText} `
+                  : rawText;
+                return { time: start, end, text };
+              })
+            : undefined;
+          const origAsPronWords = Array.isArray(line.words) && line.words.length
+            ? line.words.map((w, wi, arr) => {
+                const { start, end } = resolveWordBounds(arr, wi);
+                return {
+                  time: start,
+                  end,
+                  text: (w.text || '').trim(),
+                  trailingSpace: true,
+                };
+              }).filter((w) => w.text)
+            : null;
+          return {
+            ...line,
+            text: pronText,
+            words: pronWords,
+            ttmlPronunciation: line.text,
+            ttmlPronunciationWords: origAsPronWords && origAsPronWords.length ? origAsPronWords : null,
+          };
+        });
+        if (this.originalLines.credits) swappedLines.credits = this.originalLines.credits;
+        if (this.originalLines.ttmlMeta) swappedLines.ttmlMeta = this.originalLines.ttmlMeta;
+        this.isDataSwapped = true;
+        this.setLyrics(swappedLines, savedPos, savedDur, savedPlaying, true);
+      } else {
+        this.isDataSwapped = false;
+        this.setLyrics(this.originalLines, savedPos, savedDur, savedPlaying, true);
+      }
+    }
+
+    if (this.isDataSwapped) {
+      const origProns = [];
+      const origPronWords = [];
+      for (const line of this.lines) {
+        if (!line || line.isCredit) continue;
+        origProns.push(typeof line.ttmlPronunciation === 'string' ? line.ttmlPronunciation : '');
+        origPronWords.push(Array.isArray(line.ttmlPronunciationWords) ? line.ttmlPronunciationWords : []);
+      }
+      annotations = {
+        ...(annotations || {}),
+        pronunciations: origProns,
+        pronunciationWords: origPronWords,
+        wordPronunciations: [],
+        hasPronunciation: origProns.some(Boolean),
+      };
+    }
+
+    const effectiveSwap = this.isDataSwapped ? false : Boolean(swapPronunciation && showPronunciation);
     const prevShowPronunciation = this.currentShowPronunciation;
     const prevSwapPronunciation = this.currentSwapPronunciation;
     this.currentShowPronunciation = Boolean(showPronunciation);
-    this.currentSwapPronunciation = Boolean(swapPronunciation && showPronunciation);
+    this.currentSwapPronunciation = effectiveSwap;
     this.element.classList.toggle('has-pronunciation', this.currentShowPronunciation);
     this.element.classList.toggle('has-translation', Boolean(showTranslation));
     this.element.classList.toggle('swap-pronunciation', this.currentSwapPronunciation);
@@ -3198,7 +3300,7 @@ export class LyricsView {
     const words = pronWords.map(w => ({
       time: w.time,
       end: w.end,
-      text: w.text || ''
+      text: w.trailingSpace ? `${w.text || ''} ` : (w.text || '')
     }));
     const geo = {
       index,

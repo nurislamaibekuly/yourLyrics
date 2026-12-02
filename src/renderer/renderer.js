@@ -374,7 +374,8 @@ async function syncLyricsAnnotations() {
   }
 
   // Check if TTML already provides pronunciation and/or translation.
-  const lyricLines = lyricsView.lines.filter(line => line && !line.isCredit);
+  const sourceLines = Array.isArray(lyricsView.originalLines) ? lyricsView.originalLines : lyricsView.lines;
+  const lyricLines = sourceLines.filter(line => line && !line.isCredit);
   const ttmlHasPron = pronunciationSource === 'ttml' && lyricLines.some(
     line => Boolean(line.ttmlPronunciation || (Array.isArray(line.ttmlPronunciationWords) && line.ttmlPronunciationWords.length))
   );
@@ -393,7 +394,7 @@ async function syncLyricsAnnotations() {
       hasPronunciation: ttmlHasPron,
       hasTranslation: ttmlHasTrans,
       fromTtmlPronunciation: ttmlHasPron,
-      ttmlMeta: lyricsView.lines?.ttmlMeta || null,
+      ttmlMeta: sourceLines?.ttmlMeta || null,
     };
   }
 
@@ -411,13 +412,21 @@ async function syncLyricsAnnotations() {
   }
   const rawLines = [];
   const rawWordLines = [];
-  for (let i = 0; i < lyricsView.lines.length; i += 1) {
-    const line = lyricsView.lines[i];
+  for (let i = 0; i < sourceLines.length; i += 1) {
+    const line = sourceLines[i];
     if (!line || line.isCredit) continue;
     rawLines.push(line.text || '');
-    const el = lyricsView.lineElements[i];
-    const chunks = el ? Array.from(el.querySelectorAll('.lyrics-main-text .lyrics-emphasis')) : [];
-    rawWordLines.push(chunks.map(chunk => chunk.dataset.wordText || ''));
+    if (lyricsView.isDataSwapped) {
+      rawWordLines.push(
+        Array.isArray(line.words)
+          ? line.words.map(w => (w.text || '').trim()).filter(Boolean)
+          : []
+      );
+    } else {
+      const el = lyricsView.lineElements[i];
+      const chunks = el ? Array.from(el.querySelectorAll('.lyrics-main-text .lyrics-emphasis')) : [];
+      rawWordLines.push(chunks.map(chunk => chunk.dataset.wordText || ''));
+    }
   }
   if (!rawLines.length) return;
   const gen = ++annotationsGeneration;
@@ -426,7 +435,7 @@ async function syncLyricsAnnotations() {
     const result = await window.app.lyrics.getAnnotations(rawLines, rawWordLines, {
       needPronunciation: showPronunciation && !hasNeededPron,
       needTranslation: showTranslation && !hasNeededTrans,
-      lang: lyricsView.lines?.ttmlMeta?.lang || '',
+      lang: sourceLines?.ttmlMeta?.lang || '',
     });
     if (gen !== annotationsGeneration || keyAtStart !== currentAnnotationsKey) return;
     const hasPronData = Boolean(
@@ -450,7 +459,7 @@ async function syncLyricsAnnotations() {
       hasPronunciation: Boolean(currentAnnotations?.hasPronunciation || (showPronunciation && hasPronData)),
       hasTranslation: Boolean(currentAnnotations?.hasTranslation || (showTranslation && hasTransData)),
       fromTtmlPronunciation: Boolean(currentAnnotations?.fromTtmlPronunciation && !hasPronData),
-      ttmlMeta: lyricsView.lines?.ttmlMeta || currentAnnotations?.ttmlMeta || null,
+      ttmlMeta: sourceLines?.ttmlMeta || currentAnnotations?.ttmlMeta || null,
     };
     if (merged.hasPronunciation || merged.hasTranslation) {
       currentAnnotations = merged;
@@ -956,7 +965,8 @@ function updateArtwork() {
   const identity = lyricsIdentityFor(state);
   const source = state.artworkUrl || fallbackArtwork;
   if (identity && identity === currentArtworkIdentity &&
-      currentArtworkUrl && currentArtworkUrl !== fallbackArtwork) {
+      currentArtworkUrl && currentArtworkUrl !== fallbackArtwork &&
+      !state.artworkFallback) {
     return;
   }
   if (source === currentArtworkUrl) {
@@ -1295,6 +1305,7 @@ for (const auxBtn of document.querySelectorAll('.macos-transport-aux')) {
 const volumeControl = document.querySelector('.volume-control');
 const volumeSlider = document.querySelector('.volume-slider');
 let iosVolumeDragging = false;
+let lastUserVolumeChangeAt = 0;
 
 function applyVolumeFraction(fraction, { fromUser = false, source = null } = {}) {
   const clamped = Math.min(1, Math.max(0, Number(fraction) || 0));
@@ -1307,12 +1318,14 @@ function applyVolumeFraction(fraction, { fromUser = false, source = null } = {})
     macosVolumeGlass?.requestDraw();
   }
   if (fromUser && typeof window.app?.setVolume === 'function') {
+    lastUserVolumeChangeAt = Date.now();
     window.app.setVolume(clamped);
   }
 }
 
 function syncSystemVolume() {
-  if (iosVolumeDragging || macosVolumeSlider?.isDragging || macosVolumeSlider?.isThumbExpanded) {
+  if (iosVolumeDragging || macosVolumeSlider?.isDragging || macosVolumeSlider?.isThumbExpanded ||
+      Date.now() - lastUserVolumeChangeAt < 800) {
     return;
   }
   if (typeof window.app?.requestVolume === 'function') {
@@ -1323,7 +1336,8 @@ function syncSystemVolume() {
 if (typeof window.app?.onVolumeChanged === 'function') {
   window.app.onVolumeChanged(vol => {
     if (typeof vol === 'number' && Number.isFinite(vol)) {
-      if (!iosVolumeDragging && !macosVolumeSlider?.isDragging && !macosVolumeSlider?.isThumbExpanded) {
+      if (!iosVolumeDragging && !macosVolumeSlider?.isDragging && !macosVolumeSlider?.isThumbExpanded &&
+          Date.now() - lastUserVolumeChangeAt >= 800) {
         applyVolumeFraction(vol, { fromUser: false });
       }
     }
@@ -1379,6 +1393,9 @@ if (volumeControl && volumeSlider) {
 
 syncSystemVolume();
 window.addEventListener('focus', syncSystemVolume);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) syncSystemVolume();
+});
 setInterval(() => {
   if (!document.hidden) syncSystemVolume();
 }, 2500);
@@ -1813,7 +1830,10 @@ function setFontFamily(id) {
   const changed = next !== fontFamily;
   fontFamily = next;
   const family = fontFamilies.find(font => font.id === fontFamily);
-  document.body.style.fontFamily = family.stack;
+  const bodyStack = family.stack.includes('SF Arabic')
+    ? family.stack
+    : family.stack.replace(/,\s*/, ', "SF Arabic", ');
+  document.body.style.fontFamily = bodyStack;
   // Arabic lyric rows read this as their Latin fallback, so a chosen Serif or
   // Mono keeps the Latin words it shares a line with.
   document.documentElement.style.setProperty('--app-font-family', family.stack);
@@ -5462,15 +5482,18 @@ function mountSolariumMacosVolume(solarium) {
     thumbTintColor: '#ffffff',
   });
   macosVolumeSlider.element.setAttribute('aria-label', 'Volume');
-  macosVolumeSlider.element.addEventListener('input', () => {
+  const onMacosVolumeInput = () => {
     applyVolumeFraction(macosVolumeSlider.currentValue, { fromUser: true, source: 'macos' });
     macosVolumeGlass?.requestDraw();
-  });
+  };
+  macosVolumeSlider.element.addEventListener('input', onMacosVolumeInput);
+  macosVolumeSlider.element.addEventListener('change', onMacosVolumeInput);
   macosVolumeSliderHost.replaceChildren(macosVolumeSlider.element);
   requestAnimationFrame(() => {
     macosVolumeSlider?.layout();
     macosVolumeGlass?.requestDraw();
   });
+  syncSystemVolume();
 }
 
 function teardownMetadataMenu() {

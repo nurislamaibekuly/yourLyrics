@@ -107,6 +107,18 @@ function compile() {
     // Forward slash on /Fo: a trailing backslash inside quotes escapes the
     // closing quote under MSVC's argv parsing.
     ` /Fo"${outputDir}/" /link /OUT:"${outputPath}" ole32.lib uuid.lib`;
+  const env = { ...process.env };
+  const pathKey = Object.keys(env).find((k) => k.toLowerCase() === 'path') || 'PATH';
+  const rawPath = Object.keys(env)
+    .filter((k) => k.toLowerCase() === 'path')
+    .map((k) => env[k] || '')
+    .join(path.delimiter);
+  for (const k of Object.keys(env)) {
+    if (k.toLowerCase() === 'path') delete env[k];
+  }
+  const vswhere = findVsWhere();
+  const extraPath = vswhere ? `${path.dirname(vswhere)}${path.delimiter}` : '';
+  env[pathKey] = `${extraPath}${rawPath.replace(/"/g, '')}`;
   // Run through the VS developer environment: cl is not on a plain shell's
   // PATH, but every CI/dev-machine install exposes it via vcvars64.bat.
   const command = vsInstall
@@ -115,7 +127,8 @@ function compile() {
   const result = spawnSync(command, {
     shell: true,
     stdio: 'inherit',
-    windowsVerbatimArguments: false
+    windowsVerbatimArguments: false,
+    env
   });
   if (result.error) {
     throw new Error(`loudness-tap (win): compiler unavailable: ${result.error.message}`);
