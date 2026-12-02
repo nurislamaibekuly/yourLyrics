@@ -1585,6 +1585,12 @@ body:not([data-ui-style="ios"]):not([data-ui-style="tvos"]) .lyrics-pill > .ios-
   line-height: 1.35;
 }
 
+.lyrics-line-pronunciation,
+.lyrics-wrapped-pron {
+  text-align: inherit;
+  unicode-bidi: isolate;
+}
+
 .lyrics-line-pronunciation.is-visible,
 .lyrics-wrapped-pron.is-visible {
   max-height: var(--pron-line-h, 3em);
@@ -1693,6 +1699,11 @@ body:not([data-ui-style="ios"]):not([data-ui-style="tvos"]) .lyrics-pill > .ios-
   order: 2;
 }
 
+.swap-pronunciation .lyrics-line.has-word-pronunciation .lyrics-word-pronunciation {
+  font-size: 1em;
+  order: 1;
+}
+
 .swap-pronunciation .lyrics-line.has-word-pronunciation .lyrics-word-pronunciation.is-visible {
   font-size: 1em;
   opacity: 1;
@@ -1723,19 +1734,23 @@ body:not([data-ui-style="ios"]):not([data-ui-style="tvos"]) .lyrics-pill > .ios-
 }
 
 .lyrics-line-translation {
-  font-size: 0.46em;
-  line-height: 1.3;
+  font-size: 0.48em;
+  line-height: 1.22;
 }
 
 .lyrics-line-translation.is-visible {
   max-height: var(--trans-line-h, 5em);
-  margin-top: 0.72em;
+  margin-top: 0.28em;
   opacity: 1;
   transform: translateY(0);
 }
 
+.lyrics-line.has-word-pronunciation .lyrics-line-translation.is-visible {
+  margin-top: 0.08em;
+}
+
 .lyrics-line.is-active .lyrics-line-translation.is-visible {
-  opacity: 0.34;
+  opacity: 0.62;
 }
 
 .lyrics-line.is-credit {
@@ -1937,7 +1952,7 @@ body:not([data-ui-style="ios"]):not([data-ui-style="tvos"]) .lyrics-pill > .ios-
   align-items: flex-start;
   vertical-align: top;
   margin-inline-end: 0.34em;
-  margin-bottom: 0.24em;
+  margin-bottom: 0.18em;
 }
 
 .lyrics-line.has-word-pronunciation .lyrics-main-text > .lyrics-emphasis:last-child {

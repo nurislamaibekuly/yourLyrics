@@ -169,31 +169,37 @@ async function checkPronunciation(moduleURL) {
       resizeImmediateInterleaved,
       { narrowCount: wrappedRowsNarrow.length, veryNarrowCount: wrappedRowsVeryNarrow.length, resizeImmediateInterleaved });
 
-    // 6. Swap pronunciation & lyrics mode on wrapped rows: pron sits ABOVE original per visual row!
+    // 6. Swap pronunciation & lyrics mode on wrapped rows: Latin romanization sits ABOVE Arabic per visual row!
     view.setAnnotations(ttmlAnnotations, { showPronunciation: true, showTranslation: false, swapPronunciation: true });
     await wait(760);
     await frame();
-    const swappedRows = Array.from(line0.querySelectorAll('.lyrics-wrapped-row'));
+    const swappedLine0 = view.lineElements[0];
+    const swappedRows = Array.from(swappedLine0.querySelectorAll('.lyrics-wrapped-row'));
     const swappedInterleaved = swappedRows.length >= 2 && swappedRows.every((row, idx) => {
       const m = row.querySelector('.lyrics-wrapped-main').getBoundingClientRect();
       const p = row.querySelector('.lyrics-wrapped-pron').getBoundingClientRect();
+      if (view.isDataSwapped) {
+        return p.bottom > p.top + 5 && p.top >= m.bottom - 2 &&
+          (idx === 0 || m.top >= swappedRows[idx - 1].querySelector('.lyrics-wrapped-pron').getBoundingClientRect().bottom - 2);
+      }
       return p.bottom > p.top + 5 && p.bottom <= m.top + 2 &&
         (idx === 0 || p.top >= swappedRows[idx - 1].querySelector('.lyrics-wrapped-main').getBoundingClientRect().bottom - 2);
     });
     check('swapPronunciation renders romanization directly above original text per visual row',
-      swappedInterleaved, { swappedRowCount: swappedRows.length });
+      swappedInterleaved, { swappedRowCount: swappedRows.length, isDataSwapped: view.isDataSwapped });
 
     // 7. Toggle pronunciation OFF -> cleanly restores canonical DOM after hide timer!
     view.setAnnotations(null, { showPronunciation: false, showTranslation: false, swapPronunciation: false });
     await wait(800);
     await frame();
+    const restoredLine0 = view.lineElements[0];
     check('toggling pronunciation off cleanly removes wrapped rows and restores direct chunks',
-      !line0.classList.contains('has-wrapped-pronunciation') &&
-      line0.querySelectorAll('.lyrics-wrapped-row').length === 0 &&
-      line0.querySelectorAll('.lyrics-main-text > .lyrics-emphasis').length === 8,
+      !restoredLine0.classList.contains('has-wrapped-pronunciation') &&
+      restoredLine0.querySelectorAll('.lyrics-wrapped-row').length === 0 &&
+      restoredLine0.querySelectorAll('.lyrics-main-text > .lyrics-emphasis').length === 8,
       {
-        hasWrapped: line0.classList.contains('has-wrapped-pronunciation'),
-        directChunks: line0.querySelectorAll('.lyrics-main-text > .lyrics-emphasis').length
+        hasWrapped: restoredLine0.classList.contains('has-wrapped-pronunciation'),
+        directChunks: restoredLine0.querySelectorAll('.lyrics-main-text > .lyrics-emphasis').length
       });
 
     // 8. Plain-text / line-synced LRC line (no word timing) also wraps per-visual-line!
@@ -259,10 +265,196 @@ async function checkPronunciation(moduleURL) {
     const apiRows = Array.from(apiLineEl.querySelectorAll('.lyrics-wrapped-row'));
     const apiSpans = Array.from(apiLineEl.querySelectorAll('.lyrics-pron-word'));
     check('API-romanized word-timed Arabic line wraps per visual row and uses unified --fill sweep',
+      !apiLineEl.classList.contains('has-word-pronunciation') &&
       apiRows.length >= 2 &&
       apiSpans.length === 9 &&
       apiSpans.every(s => s.style.getPropertyValue('--fill') && !s.style.getPropertyValue('--pron-progress')),
-      { apiRowCount: apiRows.length, spanCount: apiSpans.length });
+      { hasWordPron: apiLineEl.classList.contains('has-word-pronunciation'), apiRowCount: apiRows.length, spanCount: apiSpans.length });
+
+    // Non-Arabic (Kazakh/Cyrillic) word-timed line puts each romanized word directly underneath its original word.
+    const kzLine = [
+      {
+        time: 0,
+        end: 4,
+        text: 'Жаныма келші сағындым сені',
+        words: [
+          { time: 0, end: 1, text: 'Жаныма ' },
+          { time: 1, end: 2, text: 'келші ' },
+          { time: 2, end: 3, text: 'сағындым ' },
+          { time: 3, end: 4, text: 'сені' },
+        ]
+      }
+    ];
+    view.setLyrics(kzLine, 1.5, 10, true);
+    view.setAnnotations({
+      pronunciations: ['zhanyma kelshi sagyndym seni'],
+      pronunciationWords: [null],
+      wordPronunciations: [['zhanyma', 'kelshi', 'sagyndym', 'seni']],
+      translations: [],
+      hasPronunciation: true,
+      hasTranslation: false,
+    }, { showPronunciation: true, showTranslation: false, swapPronunciation: false });
+    await wait(760);
+    await frame();
+    view.update(1.5, 10, true);
+    await frame();
+    const kzLineEl = view.lineElements[0];
+    const kzWordProns = Array.from(kzLineEl.querySelectorAll('.lyrics-main-text > .lyrics-emphasis > .lyrics-word-pronunciation.is-visible'));
+    const kzAlignedBelow = kzWordProns.length === 4 && kzWordProns.every((wp) => {
+      const origRow = wp.parentElement.querySelector('.lyrics-emphasis-row');
+      const oRect = origRow.getBoundingClientRect();
+      const pRect = wp.getBoundingClientRect();
+      return pRect.top >= oRect.bottom - 2 && Math.abs(pRect.left - oRect.left) < 4;
+    });
+    check('Non-Arabic Cyrillic word-timed line puts each romanized word directly beneath its original word',
+      kzLineEl.classList.contains('has-word-pronunciation') &&
+      !kzLineEl.classList.contains('has-wrapped-pronunciation') &&
+      kzWordProns.map(el => el.textContent).join(' ') === 'zhanyma kelshi sagyndym seni' &&
+      kzAlignedBelow,
+      { texts: kzWordProns.map(el => el.textContent), kzAlignedBelow });
+
+    // Non-Arabic TTML line with mismatched token count still aligns romanization under each word chunk by timestamp.
+    const jpTtmlLine = [
+      {
+        time: 0,
+        end: 3,
+        text: '君の名は',
+        words: [
+          { time: 0, end: 1.0, text: '君' },
+          { time: 1.0, end: 1.5, text: 'の' },
+          { time: 1.5, end: 2.3, text: '名' },
+          { time: 2.3, end: 3.0, text: 'は' },
+        ]
+      }
+    ];
+    view.setLyrics(jpTtmlLine, 1.2, 10, true);
+    view.setAnnotations({
+      pronunciations: ['ki mi no na wa'],
+      pronunciationWords: [[
+        { time: 0.0, end: 0.5, text: 'ki' },
+        { time: 0.5, end: 1.0, text: 'mi ' },
+        { time: 1.0, end: 1.5, text: 'no ' },
+        { time: 1.5, end: 2.3, text: 'na ' },
+        { time: 2.3, end: 3.0, text: 'wa' },
+      ]],
+      wordPronunciations: [['ki', 'mi', 'no', 'na', 'wa']],
+      translations: [],
+      hasPronunciation: true,
+      hasTranslation: false,
+      fromTtmlPronunciation: true,
+    }, { showPronunciation: true, showTranslation: false, swapPronunciation: false });
+    await frame();
+    const jpLineEl = view.lineElements[0];
+    const jpWordProns = Array.from(jpLineEl.querySelectorAll('.lyrics-main-text > .lyrics-emphasis > .lyrics-word-pronunciation.is-visible'));
+    check('Non-Arabic TTML with mismatched syllable count aligns romanization under each original word chunk',
+      jpLineEl.classList.contains('has-word-pronunciation') &&
+      jpWordProns.map(el => el.textContent).join('|') === 'kimi|no|na|wa',
+      { texts: jpWordProns.map(el => el.textContent) });
+
+    // 10. Swapped Arabic line keeps Latin primary LTR + Arabic secondary RTL (never split word-by-word)
+    //     and switching immediately to a swapped Korean track gives Korean romanization primary
+    //     animations + unclipped height with Korean original words directly underneath!
+    root.style.width = '520px';
+    const babaLine = [
+      {
+        time: 0,
+        end: 4,
+        text: 'من رقة الصوت',
+        words: [
+          { time: 0, end: 1.2, text: 'من ' },
+          { time: 1.2, end: 2.5, text: 'رقة ' },
+          { time: 2.5, end: 4.0, text: 'الصوت' },
+        ],
+        ttmlPronunciation: "Men re''et es-sot",
+        ttmlPronunciationWords: [
+          { time: 0, end: 1.2, text: 'Men ' },
+          { time: 1.2, end: 2.5, text: "re''et " },
+          { time: 2.5, end: 4.0, text: 'es-sot' },
+        ]
+      }
+    ];
+    view.setLyrics(babaLine, 1.5, 10, true);
+    view.setAnnotations({
+      pronunciations: ["Men re''et es-sot"],
+      pronunciationWords: [babaLine[0].ttmlPronunciationWords],
+      wordPronunciations: [['Men', "re''et", 'es-sot']],
+      translations: [],
+      hasPronunciation: true,
+      hasTranslation: false,
+      fromTtmlPronunciation: true,
+    }, { showPronunciation: true, showTranslation: false, swapPronunciation: true });
+    await wait(760);
+    await frame();
+    view.update(1.5, 10, true);
+    await frame();
+    const babaEl = view.lineElements[0];
+    const babaPronEl = babaEl.querySelector('.lyrics-line-pronunciation.is-visible') || babaEl.querySelector('.lyrics-wrapped-pron.is-visible');
+    const babaPronWords = Array.from(babaEl.querySelectorAll('.lyrics-pron-word'));
+    const babaPronMask = babaPronWords[0] ? (getComputedStyle(babaPronWords[0]).webkitMaskImage || getComputedStyle(babaPronWords[0]).maskImage) : '';
+    check('Swapped Arabic line keeps Arabic secondary connected RTL (sweeping to left) and not split word-by-word',
+      view.isDataSwapped === true &&
+      !babaEl.classList.contains('has-word-pronunciation') &&
+      babaEl.dir !== 'rtl' &&
+      babaPronEl?.dir === 'rtl' &&
+      babaPronWords.length === 3 &&
+      babaPronWords.every(s => s.classList.contains('is-rtl')) &&
+      babaPronMask.includes('to left'),
+      {
+        isDataSwapped: view.isDataSwapped,
+        hasWordPron: babaEl.classList.contains('has-word-pronunciation'),
+        pronDir: babaPronEl?.dir,
+        pronWordCount: babaPronWords.length,
+        babaPronMask
+      });
+
+    // Now switch straight from swapped Arabic to swapped Korean (Cookie - NewJeans)
+    const cookieLine = [
+      {
+        time: 0,
+        end: 3,
+        text: '내가 만든 쿠키',
+        words: [
+          { time: 0, end: 1.0, text: '내가 ' },
+          { time: 1.0, end: 2.0, text: '만든 ' },
+          { time: 2.0, end: 3.0, text: '쿠키' },
+        ]
+      }
+    ];
+    view.setLyrics(cookieLine, 1.2, 10, true);
+    view.setAnnotations({
+      pronunciations: ['nae ga man deun ku ki'],
+      pronunciationWords: [null],
+      wordPronunciations: [['nae ga', 'man deun', 'ku ki']],
+      translations: [],
+      hasPronunciation: true,
+      hasTranslation: false,
+    }, { showPronunciation: true, showTranslation: false, swapPronunciation: true });
+    await wait(760);
+    await frame();
+    view.update(1.2, 10, true);
+    await frame();
+    const cookieEl = view.lineElements[0];
+    const cookieMainWords = Array.from(cookieEl.querySelectorAll('.lyrics-main-text > .lyrics-emphasis > .lyrics-emphasis-row > .lyrics-word'));
+    const cookieSubWords = Array.from(cookieEl.querySelectorAll('.lyrics-main-text > .lyrics-emphasis > .lyrics-word-pronunciation.is-visible'));
+    const mainFontSize = parseFloat(getComputedStyle(cookieMainWords[0]).fontSize);
+    const mainHeight = cookieMainWords[0].getBoundingClientRect().height;
+    const mainAnimated = cookieMainWords[0].style.transform !== '' ||
+      Array.from(cookieMainWords[0].querySelectorAll('.lyrics-char, .lyrics-char-motion')).some(el => el.style.transform !== '');
+    check('Switching from swapped Arabic to swapped Korean gives romanization primary word animations without clipping and Korean words underneath',
+      view.isDataSwapped === true &&
+      cookieEl.classList.contains('has-word-pronunciation') &&
+      cookieMainWords.map(el => el.textContent.trim()).join('|') === 'nae ga|man deun|ku ki' &&
+      cookieSubWords.map(el => el.textContent.trim()).join('|') === '내가|만든|쿠키' &&
+      mainHeight >= mainFontSize * 0.9 &&
+      mainAnimated,
+      {
+        isDataSwapped: view.isDataSwapped,
+        mainWords: cookieMainWords.map(el => el.textContent.trim()),
+        subWords: cookieSubWords.map(el => el.textContent.trim()),
+        mainFontSize,
+        mainHeight,
+        mainAnimated
+      });
 
     return checks;
   } finally {

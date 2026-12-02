@@ -2079,7 +2079,6 @@ function lyricsSourceLabel(source) {
     unison: 'Unison (Better Lyrics)',
     lrclib: 'LRCLib',
     paxsenix: 'Paxsenix',
-    spicylyrics: 'Spicy Lyrics',
     'amll-ttml-db': 'AMLL TTML DB'
   };
   if (typeof source === 'string' && /^liriqo\s*(?:·|\()\s*unison\b/i.test(source.trim())) {
@@ -2099,8 +2098,7 @@ function lyricsProviderCredit(source) {
     'betterlyrics-qq': 'https://betterlyrics.org',
     paxsenix: 'https://lyrics.paxsenix.org',
     lrclib: 'https://lrclib.net',
-    'amll-ttml-db': 'https://github.com/amll-dev/amll-ttml-db',
-    spicylyrics: 'https://spicylyrics.org'
+    'amll-ttml-db': 'https://github.com/amll-dev/amll-ttml-db'
   };
   const url = name === 'Unison (Better Lyrics)' ? urls.unison
     : /^liriqo(?:\s|$)/i.test(source) ? 'https://api.liriqo-alfarrizi.my.id'
@@ -3919,9 +3917,6 @@ function buildSettingsContent() {
 
 function lyricsProviderDiscord() {
   if (localLyrics) return null;
-  if (syncedLyricsSource.includes('Spicy Lyrics')) {
-    return { name: 'Spicy Lyrics', url: 'https://discord.gg/lyrc' };
-  }
   if (syncedLyricsSource === 'LyricsFlow' || syncedLyricsSource === 'LyricsFlow Community') {
     return { name: 'LyricsFlow', url: 'https://discord.gg/zXb7sTJrrq' };
   }

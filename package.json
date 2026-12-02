@@ -29,7 +29,6 @@
     "test:share-lyrics": "node tests/test-share-lyrics.cjs",
     "test:settings-sheet": "node tests/test-settings-sheet.cjs",
     "test:lyrics-sheet": "node tests/test-lyrics-sheet.cjs",
-    "test:spicy-lyrics": "node --test tests/test-spicy-lyrics.cjs",
     "test:community-lyrics": "node --test tests/test-community-lyrics.cjs",
     "test:lyrics-matching": "node --test tests/test-lyrics-matching.cjs",
     "test:updates": "node tests/test-update-version.cjs",

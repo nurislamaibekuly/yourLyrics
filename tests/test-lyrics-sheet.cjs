@@ -30,9 +30,9 @@ async function run() {
       window.createLyricsSheetContent=createLyricsSheetContent;window.Sheet=SheetView;window.StandardSheet=StandardSheet;
       window.opened=[];window.fileOpens=0;window.dismissals=0;
       window.actions={dismiss(){dismissals++}};
-      window.options={sheet:actions,source:'Spicy Lyrics',syncer:'A contributor with a long display name',
-        syncerUrl:'https://spicylyrics.org/uid/123',uploader:'Community Uploader',uploaderUrl:'https://spicylyrics.org/uid/456',
-        discord:{name:'Spicy Lyrics',url:'https://discord.gg/lyrc'},
+      window.options={sheet:actions,source:'LyricsFlow Community',syncer:'A contributor with a long display name',
+        syncerUrl:'https://trylyricsflow.com/u/123',uploader:'Community Uploader',uploaderUrl:'https://trylyricsflow.com/u/456',
+        discord:{name:'LyricsFlow',url:'https://discord.gg/zXb7sTJrrq'},
         onOpenFile:()=>fileOpens++,onOpenExternal:url=>opened.push(url)};
     })()`);
     for (const theme of ['dark','light']) {
@@ -50,7 +50,7 @@ async function run() {
           overflow:content.scrollWidth>content.clientWidth,
           narrow:[...content.querySelectorAll('.lyrics-sheet__name')].some(el=>el.scrollWidth>el.clientWidth+1)};
       })()`);
-      assert.equal(geometry.groups,3);assert.equal(geometry.source,'Spicy Lyrics');
+      assert.equal(geometry.groups,3);assert.equal(geometry.source,'LyricsFlow Community');
       assert.equal(geometry.heading,'none','Solarium supplies the only visible sheet title');
       assert.equal(geometry.overflow,false);assert.equal(geometry.narrow,false);
       if(process.env.LYRICS_SHEET_SCREENSHOTS) fs.writeFileSync(`/tmp/lyrics-sheet-${theme}.png`,(await win.webContents.capturePage()).toPNG());
@@ -60,7 +60,7 @@ async function run() {
       const root=createLyricsSheetContent(options);document.querySelector('#app').append(root);
       for(const button of root.querySelectorAll('button'))button.click();
     })()`);
-    assert.deepEqual(await js('opened'),['https://spicylyrics.org/uid/123','https://spicylyrics.org/uid/456','https://discord.gg/lyrc']);
+    assert.deepEqual(await js('opened'),['https://trylyricsflow.com/u/123','https://trylyricsflow.com/u/456','https://discord.gg/zXb7sTJrrq']);
     assert.equal(await js('fileOpens'),1);assert.equal(await js('dismissals'),4);
     await js(`document.querySelector('#app').replaceChildren()`);
     win.setContentSize(340,640);

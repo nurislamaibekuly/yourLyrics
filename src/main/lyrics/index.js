@@ -15,7 +15,6 @@ const betterLyricsRoot = 'https://api.betterlyrics.org';
 const unisonRoot = 'https://unison.betterlyrics.org';
 const paxsenixRoot = 'https://lyrics.paxsenix.org';
 const liriqoRoot = 'https://api.liriqo-alfarrizi.my.id/v1';
-const spicyLyricsRoot = 'http://api.yourlyrics.necois.fun';
 const amllRoot = 'https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main';
 const amllRawLyricsIndexUrl = `${amllRoot}/metadata/raw-lyrics-index.jsonl`;
 const userAgent = 'yourLyrics (https://github.com/ligma-team/yourLyrics)';
@@ -1448,85 +1447,6 @@ async function resolveLiriqoLyrics(track) {
   }
 }
 
-// The proxy owns its upstream credentials. Desktop builds never ship a
-// Spicy Lyrics secret key or send one to this endpoint.
-function spicyLyricsResult(body) {
-  // Only community submissions are accepted; Apple Music and Spotify
-  // upstreams are ignored so every result carries community attribution.
-  if (!body || !['Syllable', 'Line', 'Static'].includes(body.Type) ||
-      body.source !== 'spicy_lyrics') return null;
-  const content = body.Type === 'Static' ? body.Lines : body.Content;
-  if (!Array.isArray(content)) return null;
-  const usable = content.some(line => {
-    if (body.Type === 'Static') return Boolean(cleanText(line?.Text));
-    if (body.Type === 'Line') return line?.Type === 'Vocal' && cleanText(line.Text) &&
-      Number.isFinite(line.StartTime) && line.StartTime >= 0;
-    const lead = line?.Lead;
-    if (line?.Type !== 'Vocal' || !Array.isArray(lead?.Syllables) ||
-        !lead.Syllables.some(syllable => cleanText(syllable?.Text))) return false;
-    return (Number.isFinite(lead.StartTime) && lead.StartTime >= 0) ||
-      lead.Syllables.some(syllable =>
-        cleanText(syllable?.Text) && Number.isFinite(syllable.StartTime) &&
-        syllable.StartTime >= 0 && Number.isFinite(syllable.EndTime) &&
-        syllable.EndTime > syllable.StartTime);
-  });
-  if (!usable) return null;
-  const text = JSON.stringify(body);
-  if (Buffer.byteLength(text, 'utf8') > maxLocalLyricsBytes) return null;
-  // Retain native syllable windows and contributor metadata in the cache and
-  // IPC response. The renderer's parser handles this format without rounding.
-  return { text, format: 'spicy', source: 'spicylyrics', timed: body.Type !== 'Static' };
-}
-
-async function resolveSpicyLyrics(track) {
-  if (!track.title || !track.artist) return null;
-  try {
-    const params = new URLSearchParams({ title: track.title, artist: track.artist, limit: '5' });
-    if (track.album) params.set('album', track.album);
-    if (track.durationSeconds > 0) params.set('duration', String(track.durationSeconds));
-    const search = await requestJson(`${spicyLyricsRoot}/v1/tracks/search?${params}`);
-    if (search.status !== 200 || search.body?.Status !== 200) return null;
-    const results = search.body?.Body?.results;
-    if (!Array.isArray(results)) return null;
-    const candidates = results.slice(0, 5).filter(candidate => {
-      if (!candidate || candidate.tier !== 'exact' ||
-          matchTitle(candidate.title, track.title) < 3 ||
-          !Array.isArray(candidate.artists)) return false;
-      const artists = artistParts(candidate.artists.join(' & '));
-      const requestedArtists = artistParts(track.artist);
-      if (!requestedArtists.size || ![...requestedArtists].every(artist => artists.has(artist))) return false;
-      const qualifier = alternateRecordingPhrase(candidate.title);
-      if (qualifier && qualifier !== alternateRecordingPhrase(track.title)) return false;
-      return track.durationSeconds <= 0 || (Number.isFinite(candidate.duration) &&
-        candidate.duration > 0 && Math.abs(candidate.duration - track.durationSeconds) <= maxDurationDeltaSeconds);
-    });
-    const tried = new Set();
-    for (const candidate of candidates) {
-      const releases = [candidate, ...(Array.isArray(candidate.variants) ? candidate.variants : [])];
-      for (const release of releases) {
-        const id = cleanText(release?.id);
-        if (!/^[A-Za-z0-9]{22}$/.test(id) || tried.has(id)) continue;
-        if (track.durationSeconds > 0 && (!Number.isFinite(release.duration) ||
-            Math.abs(release.duration - track.durationSeconds) > maxDurationDeltaSeconds)) continue;
-        tried.add(id);
-        const response = await requestJson(`${spicyLyricsRoot}/v1/lyrics/${encodeURIComponent(id)}`);
-        // Auth and rate limits apply to the whole service, not this recording.
-        if ([401, 403, 429, 503].includes(response.status)) return null;
-        if (response.status === 200 && response.body?.Status === 200) {
-          const body = response.body.Body;
-          if (body?.id && body.id !== id) continue;
-          const lyrics = spicyLyricsResult(body);
-          if (lyrics) return lyrics;
-        }
-        if (tried.size >= 3) return null;
-      }
-    }
-  } catch (error) {
-    console.warn('Spicy Lyrics lookup failed:', error.message);
-  }
-  return null;
-}
-
 async function resolveLrcLibLyrics(track) {
   try {
     const exact = await requestJson(queryUrl('get', track));
@@ -1754,14 +1674,6 @@ async function resolveLyrics(track) {
   if (flowCommunity) {
     console.log("Resolved lyrics from LyricsFlow Community:", flowCommunity);
     return flowCommunity;
-  }
-
-  // LyricsFlow Community failed, so Spicy Lyrics is the direct fallback
-  // and runs before Unison.
-  const spicy = synced(await resolveSpicyLyrics(track));
-  if (spicy) {
-    console.log('Resolved lyrics from Spicy Lyrics');
-    return spicy;
   }
 
   const unison = synced(await resolveUnisonLyrics(track));

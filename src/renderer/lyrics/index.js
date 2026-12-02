@@ -979,6 +979,10 @@ function wordRiseOffset(elapsedMs) {
 // Emphasis is a unit-mass critically damped spring (native constructor RVA
 // the same closed form Apple Music uses so no frame integration is
 // needed.
+// Apple Music LyricsX SpringAnimationParameters (0x10107300c) with
+// dampingRatio = 1.0 (critically damped): 1 - (1 + ωt)e^{-ωt}, ω = 2π / response.
+// Playback deglow (0x10109b698 -> 0x10109b8a8..0x10109b8c4) fires at t = duration
+// on the syllable spring (mass = 1, stiffness = 14, damping = 7).
 const charFrameCount = 60;
 
 function springProgress(time, response) {
@@ -987,6 +991,16 @@ function springProgress(time, response) {
   }
   const phase = (2 * Math.PI * time) / Math.max(0.001, response);
   return 1 - (1 + phase) * Math.exp(-phase);
+}
+
+function syllableSpringProgress(time) {
+  if (time <= 0) {
+    return 0;
+  }
+  if (time >= wordRiseDurationMs / 1000) {
+    return 1;
+  }
+  return 1 - springPosition(time, wordRiseFrequency, 3.5);
 }
 
 const cjkPattern = /[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/;
@@ -1932,6 +1946,9 @@ export class LyricsView {
         glyph,
         glow: glowElement,
         offset: (charIndex - (charTotal - 1) / 2) * 0.5,
+        // Apple Music Word emphasis (0x101098e68 + 0x1010990b0) increments the
+        // glyph index before multiplying by perGlyphDelay, so glyph i starts at
+        // (i + 1) * perGlyphDelay.
         delayMs: plan.params
           ? delayBase + (emphasize ? charIndex + 1 : charIndex) * delayStep
           : 0,
@@ -1972,9 +1989,15 @@ export class LyricsView {
     if (emphasize) {
       const anchor = Math.max(1, charTotal);
       const duration = Math.max(0, merged.end - merged.time);
+      // Apple Music LyricsX Word emphasis (0x101098ce0..0x101098dc8,
+      // 0x1010cd198..0x1010cdf3c, 0x10109b698..0x10109ba70):
+      //   factor        = min(2.0, max(1.0, duration)) - 1.0
+      //   perGlyphDelay = min(0.4, (duration / glyphCount) * 0.4)
+      //   response      = min(3.0, duration), dampingRatio = 1.0
+      //   hold          = (2.0 * duration) / glyphCount
+      //   deglow delay  = duration (on mass=1, stiffness=14, damping=7 spring)
       const response = Math.min(3, Math.max(0.001, duration));
-      const staggerCap = cjk ? 0.8 : 0.4;
-      const perCharDelay = Math.min(staggerCap, (staggerCap * duration) / anchor);
+      const perCharDelay = Math.min(0.4, (0.4 * duration) / anchor);
       const hold = (2 * duration) / anchor;
       const ramp = Math.min(2, Math.max(1, duration)) - 1;
       params = {
@@ -1983,8 +2006,8 @@ export class LyricsView {
         start: merged.time,
         scaleDelta: 0.14 * ramp,
         liftExtra: 1.5 * ramp,
-        glow: 0.7 * (Math.min(1.5, Math.max(1, duration)) - 1),
-        glowOff: perCharDelay * anchor + hold,
+        glow: 0.4 * ramp,
+        glowOff: duration,
         spanDuration: Math.max(hold + response * 2, cjk ? 2.5 : 0),
         hold,
         response,
@@ -2822,18 +2845,77 @@ export class LyricsView {
       ? annotations.wordPronunciations[rawIndex]
       : null;
 
-    const isCjkLine = CJK_SCRIPT_RE.test(line.text || '');
-    const isRtlLine = this.lineElements[index]?.dir === 'rtl';
-    const hasAlignedWordProns = Boolean(
-      isCjkLine &&
-      !isRtlLine &&
-      wordChunks.length > 0 &&
-      wordProns &&
-      (!ttmlWordsList || ttmlWordsList.length === wordChunks.length)
+    const isArabicLine = Boolean(
+      arabicScriptPattern.test(line.text || '') ||
+      arabicScriptPattern.test(pronText) ||
+      this.lineElements[index]?.classList.contains('is-arabic')
+    );
+    const isRtlLine = Boolean(
+      this.lineElements[index]?.dir === 'rtl' ||
+      rtlScriptPattern.test(line.text || '') ||
+      rtlScriptPattern.test(pronText)
     );
 
-    if (hasAlignedWordProns) {
-      return { mode: 'word', text: pronText, wordProns, items: null };
+    // Put each romanized word directly underneath its original word (v0.5.0 ruby
+    // layout) for all non-Arabic / non-RTL word-timed lines. Arabic / RTL lines
+    // (whether normal or swapped) stay on per-visual-line interleaved layout.
+    if (!isArabicLine && !isRtlLine && wordChunks.length > 0) {
+      let alignedWordProns = null;
+      if (!ttmlWordsList && wordProns && wordProns.some(Boolean)) {
+        alignedWordProns = wordProns;
+      } else if (ttmlWordsList) {
+        if (ttmlWordsList.length === wordChunks.length) {
+          alignedWordProns = ttmlWordsList.map((w) => (typeof w?.text === 'string' ? w.text.trim() : ''));
+        } else {
+          // Align TTML pronunciation tokens to original word chunks by timestamp midpoint.
+          const hasEmbeddedSpaces = ttmlWordsList.some((w) => typeof w?.text === 'string' && /\s/.test(w.text));
+          const chunkWindows = wordChunks.map((chunk) => ({
+            start: Number(chunk.dataset.start),
+            end: Number(chunk.dataset.end),
+          }));
+          const hasChunkTimes = chunkWindows.every((cw) => Number.isFinite(cw.start) && Number.isFinite(cw.end));
+          const hasTokenTimes = ttmlWordsList.some((w) => Number.isFinite(w?.time));
+          if (hasChunkTimes && hasTokenTimes) {
+            const buckets = Array.from({ length: wordChunks.length }, () => []);
+            let lastBucket = 0;
+            for (let idx = 0; idx < ttmlWordsList.length; idx += 1) {
+              const w = ttmlWordsList[idx];
+              const raw = typeof w?.text === 'string' ? w.text : '';
+              const text = raw.trim();
+              if (!text) continue;
+              const trailingSpace = hasEmbeddedSpaces
+                ? (/\s$/.test(raw) || (idx + 1 < ttmlWordsList.length && /^\s/.test(ttmlWordsList[idx + 1]?.text || '')))
+                : idx < ttmlWordsList.length - 1;
+              let target = lastBucket;
+              if (Number.isFinite(w.time)) {
+                const tEnd = Number.isFinite(w.end) && w.end > w.time ? w.end : w.time;
+                const mid = (w.time + tEnd) * 0.5;
+                let bestDist = Infinity;
+                for (let c = 0; c < chunkWindows.length; c += 1) {
+                  const cw = chunkWindows[c];
+                  const dist = mid < cw.start ? cw.start - mid : mid > cw.end ? mid - cw.end : 0;
+                  if (dist < bestDist) {
+                    bestDist = dist;
+                    target = c;
+                  }
+                }
+              }
+              lastBucket = target;
+              buckets[target].push({ text, trailingSpace });
+            }
+            const joined = buckets.map((items) =>
+              items.map((item, idx) => (idx > 0 && items[idx - 1].trailingSpace ? ' ' : '') + item.text).join('').trim()
+            );
+            if (joined.some(Boolean)) {
+              alignedWordProns = joined;
+            }
+          }
+        }
+      }
+
+      if (alignedWordProns && alignedWordProns.some(Boolean)) {
+        return { mode: 'word', text: pronText, wordProns: alignedWordProns, items: null };
+      }
     }
 
     // Build timed pronunciation items for line / per-visual-row rendering.
@@ -2906,14 +2988,12 @@ export class LyricsView {
     }
 
     const baseLines = Array.isArray(this.originalLines) ? this.originalLines : this.lines;
-    const isCjkTrack = Array.isArray(baseLines) && baseLines.some(
-      (line) => line && !line.isCredit && CJK_SCRIPT_RE.test(line.text || '')
-    );
     const hasAnyPron = Boolean(
       annotations?.pronunciations?.some(Boolean) ||
+      annotations?.wordPronunciations?.some((words) => Array.isArray(words) && words.some(Boolean)) ||
       (Array.isArray(baseLines) && baseLines.some((line) => line && !line.isCredit && line.ttmlPronunciation))
     );
-    const shouldDataSwap = Boolean(!isCjkTrack && swapPronunciation && showPronunciation && hasAnyPron && Array.isArray(this.originalLines));
+    const shouldDataSwap = Boolean(swapPronunciation && showPronunciation && hasAnyPron && Array.isArray(this.originalLines));
 
     if (shouldDataSwap !== Boolean(this.isDataSwapped) && Array.isArray(this.originalLines)) {
       const savedPos = Number.isFinite(this.lastPosition) ? this.lastPosition : 0;
@@ -2923,11 +3003,16 @@ export class LyricsView {
         let rawIdx = 0;
         const swappedLines = this.originalLines.map((line) => {
           if (!line || line.isCredit) return line;
-          const pronText = (
-            (typeof annotations?.pronunciations?.[rawIdx] === 'string' && annotations.pronunciations[rawIdx].trim()) ||
-            (typeof line.ttmlPronunciation === 'string' ? line.ttmlPronunciation.trim() : '')
-          );
+          const idx = rawIdx;
           rawIdx += 1;
+          const lineWordProns = Array.isArray(annotations?.wordPronunciations?.[idx])
+            ? annotations.wordPronunciations[idx]
+            : null;
+          const pronText = (
+            (typeof annotations?.pronunciations?.[idx] === 'string' && annotations.pronunciations[idx].trim()) ||
+            (typeof line.ttmlPronunciation === 'string' ? line.ttmlPronunciation.trim() : '') ||
+            (lineWordProns ? lineWordProns.filter(Boolean).join(' ').trim() : '')
+          );
           if (!pronText) return line;
           const resolveWordBounds = (arr, wi) => {
             const w = arr[wi];
@@ -2940,18 +3025,6 @@ export class LyricsView {
               : (Number.isFinite(nextStart) && nextStart > start ? nextStart : start + 0.35);
             return { start, end };
           };
-          const hasPronSpaces = Array.isArray(line.ttmlPronunciationWords) &&
-            line.ttmlPronunciationWords.some((w) => typeof w?.text === 'string' && /\s/.test(w.text));
-          const pronWords = Array.isArray(line.ttmlPronunciationWords) && line.ttmlPronunciationWords.length
-            ? line.ttmlPronunciationWords.map((w, wi, arr) => {
-                const { start, end } = resolveWordBounds(arr, wi);
-                const rawText = w.text || '';
-                const text = !hasPronSpaces && wi < arr.length - 1 && !/\s$/.test(rawText)
-                  ? `${rawText} `
-                  : rawText;
-                return { time: start, end, text };
-              })
-            : undefined;
           const origAsPronWords = Array.isArray(line.words) && line.words.length
             ? line.words.map((w, wi, arr) => {
                 const { start, end } = resolveWordBounds(arr, wi);
@@ -2963,12 +3036,48 @@ export class LyricsView {
                 };
               }).filter((w) => w.text)
             : null;
+          const hasTtmlPronWords = Array.isArray(line.ttmlPronunciationWords) && line.ttmlPronunciationWords.length > 0;
+          let pronWords;
+          let swappedOrigWordProns = null;
+          if (hasTtmlPronWords) {
+            const hasPronSpaces = line.ttmlPronunciationWords.some((w) => typeof w?.text === 'string' && /\s/.test(w.text));
+            pronWords = line.ttmlPronunciationWords.map((w, wi, arr) => {
+              const { start, end } = resolveWordBounds(arr, wi);
+              const rawText = w.text || '';
+              const text = !hasPronSpaces && wi < arr.length - 1 && !/\s$/.test(rawText)
+                ? `${rawText} `
+                : rawText;
+              return { time: start, end, text };
+            });
+          } else if (lineWordProns && lineWordProns.some(Boolean) && Array.isArray(line.words) && line.words.length) {
+            const chunks = chunkLyricWords(line.words);
+            const builtWords = [];
+            const builtOrig = [];
+            for (let c = 0; c < chunks.length; c += 1) {
+              const merged = mergeChunk(chunks[c]);
+              const origText = (merged.text || '').trim();
+              if (!origText) continue;
+              const pronChunk = typeof lineWordProns[c] === 'string' ? lineWordProns[c].trim() : '';
+              const primary = pronChunk || origText;
+              builtWords.push({
+                time: merged.time,
+                end: merged.end,
+                text: c < chunks.length - 1 ? `${primary} ` : primary,
+              });
+              builtOrig.push(origText);
+            }
+            if (builtWords.length) {
+              pronWords = builtWords;
+              swappedOrigWordProns = builtOrig;
+            }
+          }
           return {
             ...line,
             text: pronText,
             words: pronWords,
             ttmlPronunciation: line.text,
             ttmlPronunciationWords: origAsPronWords && origAsPronWords.length ? origAsPronWords : null,
+            swappedOrigWordProns,
           };
         });
         if (this.originalLines.credits) swappedLines.credits = this.originalLines.credits;
@@ -2984,16 +3093,25 @@ export class LyricsView {
     if (this.isDataSwapped) {
       const origProns = [];
       const origPronWords = [];
+      const origWordProns = [];
       for (const line of this.lines) {
         if (!line || line.isCredit) continue;
         origProns.push(typeof line.ttmlPronunciation === 'string' ? line.ttmlPronunciation : '');
-        origPronWords.push(Array.isArray(line.ttmlPronunciationWords) ? line.ttmlPronunciationWords : []);
+        const hasSwappedWordProns = Array.isArray(line.swappedOrigWordProns) && line.swappedOrigWordProns.length > 0;
+        const isOrigArabicOrRtl = arabicScriptPattern.test(line.ttmlPronunciation || '') ||
+          rtlScriptPattern.test(line.ttmlPronunciation || '');
+        origPronWords.push(
+          (!hasSwappedWordProns || isOrigArabicOrRtl) && Array.isArray(line.ttmlPronunciationWords)
+            ? line.ttmlPronunciationWords
+            : []
+        );
+        origWordProns.push(hasSwappedWordProns && !isOrigArabicOrRtl ? line.swappedOrigWordProns : []);
       }
       annotations = {
         ...(annotations || {}),
         pronunciations: origProns,
         pronunciationWords: origPronWords,
-        wordPronunciations: [],
+        wordPronunciations: origWordProns,
         hasPronunciation: origProns.some(Boolean),
       };
     }
@@ -3972,7 +4090,7 @@ export class LyricsView {
         emphasis, scaleDelta = 0, liftExtra = 0, glow, hold, response, response2
       } = params;
 
-      if (word.avgAdvance === undefined && scaleDelta > 0) {
+      if (!(word.avgAdvance > 0) && scaleDelta > 0) {
         let width = 0;
         for (const char of word.chars) {
           width += char.motion.offsetWidth;
@@ -3984,8 +4102,11 @@ export class LyricsView {
       let glowLevel = 0;
       if (glow > 0) {
         const t = effectivePosition - params.start;
+        // Apple Music glow-on uses min(3.0, duration) (0x10109a7cc..0x10109a7ec)
+        // and playback deglow fires at t = duration on the syllable spring
+        // (mass=1, stiffness=14, damping=7 at 0x10109b8a8..0x10109ba70).
         glowLevel = glow * Math.max(0,
-          springProgress(t, response) - springProgress(t - params.glowOff, response));
+          springProgress(t, response) - syllableSpringProgress(t - params.glowOff));
       }
 
       for (const char of word.chars) {
@@ -4001,14 +4122,19 @@ export class LyricsView {
           const s0 = springProgress(time, response);
           const s1 = springProgress(time - hold, response2);
           const s11 = cjk
-            ? 1 - springPosition(time, wordRiseFrequency, 3.5)
+            ? syllableSpringProgress(time)
             : springProgress(time, response);
-          // Reduced motion keeps the lift of the word itself but drops the
-          // per-glyph flourish: no spread, no scale pulse, no extra lift.
-          const pulse = emphasis > 0 && !this.reduceMotion.matches ? s0 * (1 - s1) : 0;
+          // Exact additive critically-damped spring retargeting (0 -> 1 at t=0,
+          // then 1 -> 0 at t=hold with continuous velocity) matching Music.app
+          // LayerPropertyAnimator (0x10107034c..0x101070558, 0x101098f80..0x10109919c).
+          const pulse = emphasis > 0 && !this.reduceMotion.matches
+            ? Math.max(0, s0 - s1)
+            : 0;
+          scale = scaleDelta > 0 && pulse > 0
+            ? Math.pow(1 + scaleDelta, pulse)
+            : 1;
           dy = risePeak * (s11 + liftExtra * pulse);
           dx = char.offset * scaleDelta * pulse * advance;
-          scale = 1 + scaleDelta * pulse;
         }
 
         const transform =
