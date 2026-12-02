@@ -199,15 +199,13 @@ async function fillCatalogArtwork(key, track) {
     ? current.positionSeconds + (Date.now() - lastPublishAt) / 1000 * (current.playbackRate ?? 1)
     : current.positionSeconds;
   const update = {
+    artworkUrl: dataUrl,
     artworkRemoteUrl,
-    artworkFallback: !current.artworkUrl,
+    artworkFallback: true,
     positionSeconds: current.durationSeconds > 0
       ? Math.min(advanced, current.durationSeconds)
       : advanced
   };
-  if (!current.artworkUrl) {
-    update.artworkUrl = dataUrl;
-  }
   publishNowPlaying(update);
 }
 
@@ -256,7 +254,9 @@ function broadcastNowPlaying() {
 function publishNowPlaying(update = {}) {
   current = normalizeState(update);
   lastPublishAt = Date.now();
-  if (catalogArtworkFallbackEnabled && !current.artworkUrl && !current.artworkPending &&
+  if (catalogArtworkFallbackEnabled &&
+      (!current.artworkUrl || (isBrowserSource(current.source) && !current.artworkRemoteUrl)) &&
+      !current.artworkPending &&
       current.title && current.title !== idleState.title) {
     const track = catalogTrack(current);
     const key = catalogTrackKey(track);

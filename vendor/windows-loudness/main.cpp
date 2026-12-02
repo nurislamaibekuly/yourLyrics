@@ -31,6 +31,7 @@
 #include <windows.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
+#include <endpointvolume.h>
 
 #include <algorithm>
 #include <chrono>
@@ -276,11 +277,79 @@ BOOL WINAPI consoleHandler(DWORD type) {
     return FALSE;
 }
 
+int handleVolumeCommand(int argc, const char* argv[]) {
+    setvbuf(stdout, nullptr, _IONBF, 0);
+
+    HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(hr)) {
+        return 1;
+    }
+
+    int exitCode = 1;
+    IMMDeviceEnumerator* enumerator = nullptr;
+    IMMDevice* device = nullptr;
+    IAudioEndpointVolume* endpointVolume = nullptr;
+
+    hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                          __uuidof(IMMDeviceEnumerator),
+                          reinterpret_cast<void**>(&enumerator));
+    if (SUCCEEDED(hr) && enumerator != nullptr) {
+        hr = enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device);
+    }
+    if (SUCCEEDED(hr) && device != nullptr) {
+        hr = device->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr,
+                              reinterpret_cast<void**>(&endpointVolume));
+    }
+    if (SUCCEEDED(hr) && endpointVolume != nullptr) {
+        if (std::strcmp(argv[1], "--get-volume") == 0) {
+            BOOL muted = FALSE;
+            float level = 0.0f;
+            const HRESULT muteHr = endpointVolume->GetMute(&muted);
+            const HRESULT volHr = endpointVolume->GetMasterVolumeLevelScalar(&level);
+            if (SUCCEEDED(muteHr) && SUCCEEDED(volHr)) {
+                const float clamped = std::max(0.0f, std::min(1.0f, level));
+                emitLine("{\"volume\":%.4f,\"muted\":%s}",
+                         static_cast<double>(clamped),
+                         muted ? "true" : "false");
+                exitCode = 0;
+            }
+        } else if (std::strcmp(argv[1], "--set-volume") == 0 && argc >= 3) {
+            char* endPtr = nullptr;
+            const float parsed = std::strtof(argv[2], &endPtr);
+            if (endPtr != argv[2] && std::isfinite(parsed)) {
+                const float clamped = std::max(0.0f, std::min(1.0f, parsed));
+                if (clamped <= 0.0001f) {
+                    const HRESULT volHr = endpointVolume->SetMasterVolumeLevelScalar(0.0f, nullptr);
+                    const HRESULT muteHr = endpointVolume->SetMute(TRUE, nullptr);
+                    if (SUCCEEDED(volHr) && SUCCEEDED(muteHr)) {
+                        exitCode = 0;
+                    }
+                } else {
+                    const HRESULT muteHr = endpointVolume->SetMute(FALSE, nullptr);
+                    const HRESULT volHr = endpointVolume->SetMasterVolumeLevelScalar(clamped, nullptr);
+                    if (SUCCEEDED(muteHr) && SUCCEEDED(volHr)) {
+                        exitCode = 0;
+                    }
+                }
+            }
+        }
+    }
+
+    if (endpointVolume != nullptr) endpointVolume->Release();
+    if (device != nullptr) device->Release();
+    if (enumerator != nullptr) enumerator->Release();
+    CoUninitialize();
+    return exitCode;
+}
+
 }  // namespace
 
 int main(int argc, const char* argv[]) {
-    (void)argc;
-    (void)argv;
+    if (argc >= 2 &&
+        (std::strcmp(argv[1], "--get-volume") == 0 ||
+         std::strcmp(argv[1], "--set-volume") == 0)) {
+        return handleVolumeCommand(argc, argv);
+    }
 
     // The Windows CRT treats _IOLBF as full buffering. Deliver each sample
     // immediately instead of batching it behind the parent's freshness limit.

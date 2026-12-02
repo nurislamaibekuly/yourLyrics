@@ -29,6 +29,7 @@ const { registerLyricsIpc } = require('./lyrics');
 const { registerAnimatedArtIpc } = require('./media/animated-art');
 const { registerUpdateCheckIpc } = require('./updates/update-check');
 const { startLoudness, stopLoudness } = require('./audio/loudness');
+const { readSystemVolume, writeSystemVolume } = require('./audio/system-volume');
 const { registerDiscordRpcIpc, stopDiscordRpc } = require('./discord/discord-rpc');
 
 // Runtime icon loads must be PNG/JPEG — Electron's nativeImage cannot read
@@ -431,68 +432,6 @@ function readConnectedBluetoothDevice() {
       resolve(null);
     });
   });
-}
-
-function readSystemVolume() {
-  if (process.platform === 'darwin') {
-    return new Promise(resolve => {
-      execFile('/usr/bin/osascript', ['-e', 'get volume settings'], { timeout: 1500 }, (err, stdout) => {
-        if (err || !stdout) return resolve(null);
-        if (/output muted\s*:\s*true/i.test(stdout)) return resolve(0);
-        const match = stdout.match(/output volume\s*:\s*(\d+)/i);
-        if (!match) return resolve(null);
-        const num = Number(match[1]);
-        resolve(Number.isFinite(num) ? Math.min(1, Math.max(0, num / 100)) : null);
-      });
-    });
-  }
-  if (process.platform === 'linux') {
-    return new Promise(resolve => {
-      execFile('pactl', ['get-sink-volume', '@DEFAULT_SINK@'], { timeout: 1500 }, (err, stdout) => {
-        if (err || !stdout) return resolve(null);
-        const match = stdout.match(/(\d+)%/);
-        if (!match) return resolve(null);
-        const num = Number(match[1]);
-        resolve(Number.isFinite(num) ? Math.min(1, Math.max(0, num / 100)) : null);
-      });
-    });
-  }
-  return Promise.resolve(null);
-}
-
-let pendingVolumePercent = null;
-let volumeWriteInFlight = false;
-
-function flushSystemVolumeWrite() {
-  if (volumeWriteInFlight || pendingVolumePercent === null) return;
-  const percent = pendingVolumePercent;
-  pendingVolumePercent = null;
-  volumeWriteInFlight = true;
-  const done = () => {
-    volumeWriteInFlight = false;
-    if (pendingVolumePercent !== null) {
-      flushSystemVolumeWrite();
-    }
-  };
-  if (process.platform === 'darwin') {
-    const script = percent <= 0
-      ? 'set volume output volume 0 with output muted'
-      : `set volume output volume ${percent} without output muted`;
-    execFile('/usr/bin/osascript', ['-e', script], { timeout: 1500 }, done);
-    return;
-  }
-  if (process.platform === 'linux') {
-    execFile('pactl', ['set-sink-volume', '@DEFAULT_SINK@', `${percent}%`], { timeout: 1500 }, done);
-    return;
-  }
-  done();
-}
-
-function writeSystemVolume(fraction) {
-  const num = Number(fraction);
-  if (!Number.isFinite(num)) return;
-  pendingVolumePercent = Math.round(Math.min(1, Math.max(0, num)) * 100);
-  flushSystemVolumeWrite();
 }
 
 function registerAppIpc() {

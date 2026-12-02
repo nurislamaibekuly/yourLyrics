@@ -1561,7 +1561,28 @@ body:not([data-ui-style="ios"]):not([data-ui-style="tvos"]) .lyrics-pill > .ios-
 .lyrics-line-pronunciation,
 .lyrics-wrapped-pron {
   unicode-bidi: isolate;
-  text-align: inherit;
+  text-align: left;
+}
+
+.lyrics-line[dir="rtl"]:not(.is-duet) .lyrics-line-pronunciation,
+.lyrics-line[dir="rtl"]:not(.is-duet) .lyrics-wrapped-pron,
+.lyrics-line:not([dir="rtl"]).is-duet .lyrics-line-pronunciation,
+.lyrics-line:not([dir="rtl"]).is-duet .lyrics-wrapped-pron {
+  text-align: right;
+}
+
+.lyrics-line[dir="rtl"].is-duet .lyrics-line-pronunciation,
+.lyrics-line[dir="rtl"].is-duet .lyrics-wrapped-pron {
+  text-align: left;
+}
+
+.lyrics-line-pronunciation[dir="rtl"],
+.lyrics-wrapped-pron[dir="rtl"] {
+  font-family: "SF Arabic", var(--app-font-family,
+    "SF Pro Display", -apple-system, BlinkMacSystemFont, "Helvetica Neue",
+    sans-serif);
+  font-size: 0.56em;
+  line-height: 1.35;
 }
 
 .lyrics-line-pronunciation.is-visible,
