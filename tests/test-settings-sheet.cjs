@@ -62,19 +62,33 @@ async function run() {
       assert.match(layout.typography,/Font weight/);assert.match(layout.typography,/Line spacing/);
       assert.doesNotMatch(layout.appearance,/Font weight/);assert.match(layout.appearance,/Liquid Glass/);
       assert.equal(layout.glass,'true');
+      const fadeSwitch = `[...document.querySelectorAll('.settings-sheet .sheet-row')].find(row=>row.firstElementChild?.textContent==='Line fade transition').querySelector('[role="switch"]')`;
+      assert.equal(await js(`${fadeSwitch}.getAttribute('aria-checked')`), theme === 'dark' ? 'true' : 'false',
+        'Line fading defaults on and restores an explicitly disabled choice after reload');
+      if(theme==='dark'){
+        await js(`${fadeSwitch}.dispatchEvent(new KeyboardEvent('keydown',{key:' ',bubbles:true}))`);
+        await until(`JSON.parse(localStorage.getItem('yourlyrics:settings')).lineFadeTransition === false`);
+      }
+      const contrastSwitch = `document.querySelector('.settings-sheet [aria-label="Enhanced Line Contrast"]')`;
+      assert.equal(await js(`${contrastSwitch}.getAttribute('aria-checked')`), theme === 'dark' ? 'true' : 'false');
+      assert.equal(await js(`${contrastSwitch}.closest('.sheet-row').textContent`), 'Enhanced Line Contrast');
+      if(theme==='dark'){
+        await js(`${contrastSwitch}.dispatchEvent(new KeyboardEvent('keydown',{key:' ',bubbles:true}))`);
+        await until(`JSON.parse(localStorage.getItem('yourlyrics:settings')).enhancedLineContrast === false`);
+      }
       await capture(theme);
       // Menu anchors continue to open the original Solarium picker.
       await js(`[...document.querySelectorAll('.settings-sheet .sheet-menu-row')].find(row=>row.firstElementChild.textContent==='UI scale').click()`);
       await until(`Boolean(document.querySelector('.solarium-menuview'))`);
       await js(`window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))`);
-      await wait(250);
+      await until(`!document.querySelector('.menuview')`);
       // Lyric font weights do not change the player's original title weight.
       for (const [label, expected] of [['Heavy','500'],['Bold','500']]) {
         await js(`[...document.querySelectorAll('.settings-sheet .sheet-menu-row')].find(row=>row.firstElementChild.textContent==='Font weight').click()`);
         await until(`[...document.querySelectorAll('.menuview button')].some(button=>button.textContent.trim()===${JSON.stringify(label)})`);
         await js(`[...document.querySelectorAll('.menuview button')].find(button=>button.textContent.trim()===${JSON.stringify(label)}).click()`);
         await until(`getComputedStyle(document.querySelector('.title')).fontWeight===${JSON.stringify(expected)}`);
-        await wait(250);
+        await until(`!document.querySelector('.menuview')`);
       }
       if(theme==='dark'){
         await js(`document.querySelector('.sheetview__scroll').scrollTop=0`);
@@ -101,6 +115,16 @@ async function run() {
     await open();
     assert.equal(await js(`document.querySelector('.settings-sheet').closest('.sheetview').classList.contains('solarium-sheetview')`),false);
     assert.equal(await js(`getComputedStyle(document.querySelector('.title')).fontWeight`),'500','Saved Heavy lyrics leave the title at its original weight');
+    const standardFade = `[...document.querySelectorAll('.settings-sheet .sheet-row')].find(row=>row.firstElementChild?.textContent==='Line fade transition').querySelector('input')`;
+    assert.equal(await js(`${standardFade}.checked`),true,'Existing settings without a fade preference default on');
+    await js(`${standardFade}.click()`);
+    await until(`JSON.parse(localStorage.getItem('yourlyrics:settings')).lineFadeTransition === false`);
+    await js(`${standardFade}.click()`);
+    await until(`JSON.parse(localStorage.getItem('yourlyrics:settings')).lineFadeTransition === true`);
+    const standardContrast = `document.querySelector('.settings-sheet input[aria-label="Enhanced Line Contrast"]')`;
+    assert.equal(await js(`${standardContrast}.checked`),true);
+    await js(`${standardContrast}.click()`);
+    await until(`JSON.parse(localStorage.getItem('yourlyrics:settings')).enhancedLineContrast === false`);
     assert.equal(await js(`getComputedStyle(document.querySelector('.settings-sheet__title')).display`),'none');
     assert.equal(await js(`document.querySelector('.sheetview__title').textContent`),'Settings');
     assert.equal(await js(`getComputedStyle(document.querySelector('.sheetview')).borderTopLeftRadius`),'38px');

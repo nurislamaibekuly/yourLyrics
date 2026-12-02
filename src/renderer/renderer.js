@@ -271,6 +271,8 @@ let classicBackdrop = false; // settings toggle: use TSLBackdropMetalView-Web on
 let lineBlur = true; // settings toggle: blur unsung lyrics lines
 let lineScale = false; // settings toggle: scale inactive lyrics lines
 let fadeCompletedLines = false;
+let lineFadeTransition = true;
+let enhancedLineContrast = true;
 let accelerateFill = true; // Settings toggle: retarget the fill at each word's timing.
 let animatedCovers = true; // settings toggle: motion artwork covers
 let catalogArtworkFallback = true;
@@ -561,7 +563,7 @@ function developerSnapshot(now = performance.now()) {
     lyrics: {
       lineCount: lyricsView.lines.length, activeIndices: [...lyricsView.activeIndices],
       anchorIndex: lyricsView.anchorIndex, scrolling: lyricsElement.classList.contains('is-scrolling'),
-      accelerateFill, lineBlur, lineScale, fadeCompletedLines,
+      accelerateFill, lineBlur, lineScale, fadeCompletedLines, lineFadeTransition, enhancedLineContrast,
       lines: indices.map(index => {
         const line = lyricsView.lines[index];
         const row = lyricsView.lineStates[index];
@@ -1415,6 +1417,18 @@ function setLineScale(enabled) {
   persistSettings();
 }
 
+function setEnhancedLineContrast(enabled) {
+  enhancedLineContrast = Boolean(enabled);
+  lyricsView.setEnhancedLineContrast(enhancedLineContrast);
+  persistSettings();
+}
+
+function setLineFadeTransition(enabled) {
+  lineFadeTransition = Boolean(enabled);
+  lyricsView.setLineFadeTransition(lineFadeTransition);
+  persistSettings();
+}
+
 function setFadeCompletedLines(enabled) {
   fadeCompletedLines = Boolean(enabled);
   lyricsView.setFadeCompleted(fadeCompletedLines);
@@ -1922,6 +1936,8 @@ function persistSettings(immediate = false) {
         lineBlur,
         lineScale,
         fadeCompletedLines,
+        lineFadeTransition,
+        enhancedLineContrast,
         accelerateFill,
         animatedCovers,
         catalogArtworkFallback,
@@ -2038,6 +2054,12 @@ function applyPersistedSettings() {
     setLineScale(saved.lineScale);
   } else {
     setLineScale(lineScale);
+  }
+  if (typeof saved.enhancedLineContrast === 'boolean') {
+    setEnhancedLineContrast(saved.enhancedLineContrast);
+  }
+  if (typeof saved.lineFadeTransition === 'boolean') {
+    setLineFadeTransition(saved.lineFadeTransition);
   }
   if (typeof saved.fadeCompletedLines === 'boolean') {
     setFadeCompletedLines(saved.fadeCompletedLines);
@@ -3460,6 +3482,8 @@ async function resetSettings() {
   setLineBlur(true);
   setLineScale(false);
   setFadeCompletedLines(false);
+  setLineFadeTransition(true);
+  setEnhancedLineContrast(true);
   backdropPulse = true;
   setClassicBackdrop(false);
   tapToSeek = true;
@@ -3818,6 +3842,8 @@ function buildSettingsContent() {
     sheetGroup(
       sheetSwitchRow('Line blur', lineBlur, setLineBlur),
       sheetSwitchRow('Line scale', lineScale, setLineScale),
+      sheetSwitchRow('Line fade transition', lineFadeTransition, setLineFadeTransition),
+      sheetSwitchRow('Enhanced Line Contrast', enhancedLineContrast, setEnhancedLineContrast),
       sheetSwitchRow('Fade completed lines', fadeCompletedLines, setFadeCompletedLines),
       sheetSwitchRow('Accelerate fill', accelerateFill, setAccelerateFill),
       // Positive shows the lines earlier (they run ahead of the audio).

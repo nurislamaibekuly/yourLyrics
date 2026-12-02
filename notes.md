@@ -1,11 +1,26 @@
+
 ### Added
-- **TTML pronunciation & translation support** (#1 by @yaseenabouasy): Parses TTML transliteration and translation blocks (preserving joined syllables and `x-bg` backing vocals), adds pronunciation/translation toggles and swap-order controls in Settings, and displays an "Automatically created pronunciation" credit line with a 3-star SF Symbol icon when auto-generated transliteration is active.
+
+- **Line Fade Transition:** Smoothly fade between active and inactive lyric lines. Enabled by default; switch it off for instant opacity changes. Supports both line-timed and word-timed lyrics and respects Reduce Motion.
+- **Enhanced Line Contrast:** Keep yourLyrics’ stronger dimming with 85% active and 17.5% inactive opacity. Enabled by default; switch it off for Music.app’s player values of 100% active and 40% inactive. Both new settings save between launches and return to their enabled defaults when settings are reset.
 
 ### Improved
-- **Per-visual-line romanization & unified karaoke sweep**: Multi-line wrapped lyrics now split and interleave their corresponding romanization directly beneath each visual line — adapting dynamically on window resize — and animate through the unified `--fill` / `--fade-width` karaoke sweep engine with proper left-to-right sweep on RTL lines.
-- **Apple Music `animationHeadstart` & accelerated fill**: Matched Apple Music (`LyricsX`) karaoke pacing with a `0.1s` visual headstart on word fill and word motion, exact syllable-duration sweeps (removing post-vocal 3x stretching), `wordLength`-based feather-band lead factors (`1.0 / 0.5 / 0.25 / 0.12`), and early `finishLine` handoff on slight (`< 0.5s`) overlaps while keeping true duet overlaps unaccelerated.
-- **Curved background line animation**: Upgraded attached backing vocal reveal and exit to a 3-spring system — decoupling vertical travel (row movement spring) from independent scale (`0.9 ↔ 1.0`) and opacity (`0 ↔ 0.3`) springs — with center-behind-parent fresh emergence, velocity-preserving mid-exit interruption, behind-lead layering, and a `2/255` visibility cutoff.
-- **Browser cover art fallback** (#2 by @yaseenabouasy): Browser media sources now fall back to catalog/LyricsFlow cover art when no artwork is provided by the source.
+
+- **Music.app-style word emphasis:** Refined character stagger, scale, lift, and glow timing to match Music.app’s spring behavior, including smoother emphasis release and syllable deglow.
+- **Pronunciation alignment:** Align pronunciation directly beneath individual words on supported word-timed lines, including TTML pronunciation with different token counts. Arabic and other RTL lyrics retain pronunciation beneath each wrapped visual line.
 
 ### Fixed
-- **RTL & Arabic pronunciation rendering**: Removed the legacy `--pron-progress` sweep path and fixed font fallback metrics so Arabic and other RTL romanizations render consistently using the app font family.
+
+- **Swapped pronunciation:** Preserve original lyrics and timing when swapping pronunciation with lyrics, and keep annotation requests tied to the original text.
+- **Arabic typography:** Apply the SF Arabic fallback consistently and improve pronunciation spacing and wrapping.
+- **Browser artwork:** Correct catalog cover fallback handling so browser-provided artwork no longer prevents the fallback cover from appearing.
+- **Windows and Linux volume:** Read and control system volume through the platform audio backends, including mute handling. Prevent volume polling from fighting slider input, refresh on focus and visibility changes, and handle Liquid Glass slider changes consistently.
+- **Windows helper builds:** Normalize the build environment’s PATH to improve Visual Studio compiler discovery.
+
+### Removed
+
+- **Spicy Lyrics:** Removed the provider integration, its dedicated parser, and its in-app provider and Discord links.
+
+### Contributors
+
+- Thanks to yxqo41 for the fixes merged in [#3](https://github.com/nurislamaibekuly/yourLyrics/pull/3).

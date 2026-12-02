@@ -15,6 +15,11 @@ async function checkRenderer(moduleURL, wrappedFixture, pointerFixture) {
   const view = new LyricsView(document.querySelector('.lyrics'));
   const checks = [];
   const check = (name, ok, details) => checks.push({ name, ok: Boolean(ok), details });
+  check('line fade transition defaults to enabled', view.lineFadeTransition === true);
+  check('enhanced line contrast defaults to enabled', view.enhancedLineContrast === true);
+  // Keep the existing timing/layout regressions on the original yourLyrics palette.
+  view.setEnhancedLineContrast(true);
+  view.setLineFadeTransition(false);
   const fillWords = [
     { time: 0, end: 2, text: 'Held ' },
     { time: 2, end: 2.1, text: 'fast ' },
@@ -136,7 +141,12 @@ async function checkRenderer(moduleURL, wrappedFixture, pointerFixture) {
       { originDrift, frames: records.length });
     check(`${label}: reveal does not chase a moving scroll target`, targetDrift < 0.05, { targetDrift });
     check(`${label}: layout observers do not add another movement`, observerJump < 0.05, { observerJump });
-    const anchor = records.at(-1)[view.anchorIndex];
+    // A busy desktop can deliver too few frames within the wall-clock sample.
+    // Finish the simulated spring time before asserting the settled geometry.
+    for (let frame = 0; frame < 180; frame += 1) {
+      view.stepMotion(view.lastMotionTime + 1000 / 60, true);
+    }
+    const anchor = snapshot()[view.anchorIndex];
     const expected = view.track.getBoundingClientRect().top + innerHeight * 0.3815;
     check(`${label}: settled lead anchor is unchanged`, Math.abs(anchor.center - expected) < 0.5,
       { actual: anchor.center, expected });
@@ -330,6 +340,9 @@ async function checkRenderer(moduleURL, wrappedFixture, pointerFixture) {
     check('completed opacity is derived from the moving row spring on every frame',
       opacityError < 0.00011 && fadeSamples.length > 5 && fadeSamples.some(sample => sample.opacity > 0.2 && sample.opacity < 0.8),
       { opacityError, frames: fadeSamples.length });
+    for (let frame = 0; frame < 180 && view.completedFades.has(0); frame += 1) {
+      view.stepMotion(view.lastMotionTime + 1000 / 60, true);
+    }
     check('completed line disappears without collapsing its layout',
       Number(getComputedStyle(view.lineElements[0]).opacity) === 0 && view.lineElements[0].offsetHeight === rowHeight);
     check('current and upcoming lines remain visible',
@@ -932,6 +945,14 @@ async function checkRenderer(moduleURL, wrappedFixture, pointerFixture) {
       view.lineStates[2].y.queuedDelay > 0);
     view.lines[2].words = timedWords;
     view.setLyrics(transitionLines, 0.5, 12, true);
+    check('line fade transition can be disabled', view.lineFadeTransition === false);
+    focusLine(1);
+    check('disabled line fading instantly settles incoming and outgoing alpha channels',
+      view.lineStates.every(state => state.opacity.value === state.opacity.target &&
+        state.wordOpacity.value === state.wordOpacity.target) &&
+      view.lineStates[1].opacity.value === 0.85 && view.lineStates[0].opacity.value === 0.175);
+    view.setLineFadeTransition(true);
+    view.setLyrics(transitionLines, 0.5, 12, true);
     const displayedAlpha = index => {
       const row = view.lineElements[index];
       const bright = Number(getComputedStyle(row).opacity);
@@ -944,8 +965,8 @@ async function checkRenderer(moduleURL, wrappedFixture, pointerFixture) {
     const incoming = view.lineStates[1];
     const outgoing = view.lineStates[0];
     const incomingBlur = incoming.blur.value;
-    check('incoming bright text activates immediately while dim text retains its current alpha',
-      displayedAlpha(1).bright === 0.85 && Math.abs(displayedAlpha(1).dim - 0.175) < 0.0001);
+    check('enabled incoming bright and dim text interpolate from their current alpha',
+      displayedAlpha(1).bright === 0.175 && Math.abs(displayedAlpha(1).dim - 0.175) < 0.0001);
     check('alpha and blur do not inherit the row movement stagger',
       incoming.y.queuedDelay > 0 && incoming.opacity.queuedDelay === 0 &&
       incoming.wordOpacity.queuedDelay === 0 && incoming.blur.target === 0);
@@ -964,6 +985,8 @@ async function checkRenderer(moduleURL, wrappedFixture, pointerFixture) {
     check('blur midpoint follows its cubic curve at 60ms',
       Math.abs(outgoing.blur.value / outgoing.blur.target - 0.3955512969072905) < 0.000001 &&
       Math.abs(incoming.blur.value / incomingBlur - (1 - 0.3955512969072905)) < 0.000001);
+    check('enabled incoming text brightens smoothly before the movement stagger expires',
+      incoming.opacity.value > 0.175 && incoming.opacity.value < 0.85);
     const alphaMidpoint = displayedAlpha(0);
     check('outgoing bright and dim text both dim without a mask-removal flash',
       alphaMidpoint.bright < 0.85 && alphaMidpoint.bright > 0.175 &&
@@ -1002,6 +1025,24 @@ async function checkRenderer(moduleURL, wrappedFixture, pointerFixture) {
       view.lineStates.every(state => state.opacity.value === state.opacity.target &&
         state.wordOpacity.value === state.wordOpacity.target && state.blur.value === state.blur.target));
     view.reduceMotion = { matches: false };
+    focusLine(0);
+    advance(20);
+    view.setLineFadeTransition(false);
+    check('disabling line fading mid-transition immediately paints both target alpha channels',
+      view.lineStates.every(state => state.opacity.value === state.opacity.target &&
+        state.wordOpacity.value === state.wordOpacity.target) &&
+      displayedAlpha(0).bright === 0.85 && displayedAlpha(2).bright === 0.175);
+    view.setLyrics(transitionLines.map(({ words, ...line }) => line), 0.5, 12, true);
+    focusLine(1);
+    check('line-timed lyrics also switch opacity instantly by default',
+      displayedAlpha(0).bright === 0.175 && displayedAlpha(1).bright === 0.85);
+    view.setLineFadeTransition(true);
+    focusLine(2);
+    advance(20);
+    check('line-timed lyrics interpolate opacity when enabled',
+      displayedAlpha(1).bright > 0.175 && displayedAlpha(1).bright < 0.85 &&
+      displayedAlpha(2).bright > 0.175 && displayedAlpha(2).bright < 0.85);
+    view.setLineFadeTransition(false);
     const previousBackingAcceleration = view.accelerateFill;
     view.setAccelerateFill(false);
     view.setLyrics([
@@ -1238,6 +1279,36 @@ async function checkRenderer(moduleURL, wrappedFixture, pointerFixture) {
       hoverSeek === null);
     view.onLineHold = null;
     view.onSeek = null;
+    view.setLyrics([
+      {time: 0, end: 3, text: 'Active words', words: [{time: 0, end: 3, text: 'Active words'}]},
+      {time: 3, end: 6, text: 'Next line'}
+    ], 1, 6, false);
+    view.setEnhancedLineContrast(false);
+    check('Music player palette uses 100% active, 40% inactive and 50% upcoming word alpha',
+      view.lineStates[0].opacity.value === 1 && view.lineStates[1].opacity.value === 0.4 &&
+      view.lineStates[0].wordOpacity.value === 0.5);
+    const paletteMotion = view.lineStates.map(state => [state.y.value, state.y.target, state.y.queuedDelay]);
+    view.setEnhancedLineContrast(true);
+    check('enhanced contrast restores the original yourLyrics palette and paints it immediately',
+      view.lineStates[0].opacity.value === 0.85 && view.lineStates[1].opacity.value === 0.175 &&
+      view.lineStates[0].wordOpacity.value === 0.3 &&
+      view.lineElements[1].style.getPropertyValue('--line-opacity') === '0.175');
+    check('contrast changes do not interrupt row movement',
+      JSON.stringify(paletteMotion) === JSON.stringify(view.lineStates.map(state =>
+        [state.y.value, state.y.target, state.y.queuedDelay])));
+    view.setEnhancedLineContrast(false);
+    view.setLineFadeTransition(true);
+    view.activeIndex = view.anchorIndex = 1;
+    view.activeIndices = [1];
+    view.applyClasses([1]);
+    view.updateTargets(1);
+    view.stepMotion(view.lastMotionTime + 20, true);
+    check('Music palette fades smoothly between its own endpoints',
+      view.lineStates[0].opacity.value > 0.4 && view.lineStates[0].opacity.value < 1 &&
+      view.lineStates[1].opacity.value > 0.4 && view.lineStates[1].opacity.value < 1);
+    view.setLineFadeTransition(false);
+    check('Music palette also supports instant opacity changes',
+      view.lineStates[0].opacity.value === 0.4 && view.lineStates[1].opacity.value === 1);
     view.setLyrics(credited, 5.1, 10, false);
     return checks;
   } finally {

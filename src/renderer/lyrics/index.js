@@ -517,6 +517,12 @@ const urgentOpacitySpring = {
 const hoverSpring = { stiffness: 100, damping: 10, mass: 1 };
 const pressSpring = { stiffness: 322, damping: 24, mass: 1 };
 const releaseSpring = { stiffness: 300, damping: 50, mass: 2 };
+// Music 1.7.2 (arm64e) LyricsSpecs player overrides: _selectedTextColor
+// at 0x1010daba4 is unattenuated; _selectedUpcomingTextColor at 0x1010dac70
+// uses 0.5; _deselectedTextColor at 0x1010dad44..0x1010dad7c uses 0.4.
+// Its base/sidebar palette differs. Preserve our previous palette as an option.
+const musicLineAlpha = { active: 1, inactive: 0.4, upcoming: 0.5 };
+const enhancedLineAlpha = { active: 0.85, inactive: 0.175, upcoming: 0.3 };
 const hoverOpacity = 0.35;
 // Container hover brightens inactive text and clears distance blur in 30ms.
 const hoverTransitionDuration = 0.03;
@@ -1187,6 +1193,8 @@ export class LyricsView {
     this.scrollTimer = 0;
     this.accelerateFill = true;
     this.fadeCompleted = false;
+    this.lineFadeTransition = true;
+    this.enhancedLineContrast = true;
     this.lineScale = false;
     this.completedIndices = new Set();
     this.completedFades = new Map();
@@ -1501,6 +1509,33 @@ export class LyricsView {
     this.update(this.lastPosition ?? 0, this.duration, this.playing);
   }
 
+  setEnhancedLineContrast(enabled) {
+    this.enhancedLineContrast = Boolean(enabled);
+    // A palette change updates text without disturbing scrolling/interlude motion.
+    for (let index = 0; index < this.lineStates.length; index += 1) {
+      const state = this.lineStates[index];
+      state.opacity.jump(this.targetOpacityForLine(index));
+      state.wordOpacity.jump(this.targetWordOpacityForLine(index));
+      state.opacityFrom = state.opacity.target;
+      state.wordOpacityFrom = state.wordOpacity.target;
+      this.renderLinePosition(state);
+    }
+  }
+
+  setLineFadeTransition(enabled) {
+    this.lineFadeTransition = Boolean(enabled);
+    if (this.lineFadeTransition) return;
+    // Switching off mid-fade settles both absolute alpha channels together.
+    for (let index = 0; index < this.lineStates.length; index += 1) {
+      const state = this.lineStates[index];
+      state.opacity.jump(this.targetOpacityForLine(index));
+      state.wordOpacity.jump(this.targetWordOpacityForLine(index));
+      state.opacityFrom = state.opacity.target;
+      state.wordOpacityFrom = state.wordOpacity.target;
+      this.renderLinePosition(state);
+    }
+  }
+
   setFadeCompleted(enabled) {
     this.fadeCompleted = Boolean(enabled);
     this.element.classList.toggle('is-fade-completed', this.fadeCompleted);
@@ -1521,29 +1556,30 @@ export class LyricsView {
 
   targetOpacityForLine(index) {
     const line = this.lines[index];
+    const alpha = this.enhancedLineContrast ? enhancedLineAlpha : musicLineAlpha;
     const isActive = Boolean(this.lineElements[index]?.classList.contains('is-active'));
     if (this.element.classList.contains('is-scrolling')) {
-      return isActive ? 0.85 : 0.5;
+      return isActive ? alpha.active : 0.5;
     }
     if (line?.isBackground) {
       return isActive ? 0.3 : 0.175;
     }
     if (line?.isCredit) {
-      return isActive ? 0.85 : 0.55;
+      return isActive ? alpha.active : 0.55;
     }
     // Completed lines fade via --completed-opacity on .lyrics-line; holding
-    // --line-opacity at 0.85 avoids a simultaneous fast drop to 0.175.
+    // the active alpha avoids a simultaneous fast drop to inactive alpha.
     if (this.fadeCompleted && this.completedIndices.has(index)) {
-      return 0.85;
+      return alpha.active;
     }
-    return isActive ? 0.85 : 0.175;
+    return isActive ? alpha.active : alpha.inactive;
   }
 
   targetWordOpacityForLine(index) {
     const opacity = this.targetOpacityForLine(index);
     return this.lines[index]?.words?.length &&
       this.lineElements[index]?.classList.contains('is-active')
-      ? Math.min(opacity, 0.3)
+      ? Math.min(opacity, (this.enhancedLineContrast ? enhancedLineAlpha : musicLineAlpha).upcoming)
       : opacity;
   }
 
@@ -4438,9 +4474,8 @@ export class LyricsView {
           state.scale.moveTo(scaleTarget, options.seek ? 0 : delay);
         }
       }
-      // Text alpha is independent of the row cascade. A timed line exposes
-      // its bright fill immediately on activation, while its unsung text has
-      // a separate absolute alpha. Keep both masks while it dims on exit.
+      // Text alpha is independent of the row cascade. Both the bright fill
+      // and unsung mask interpolate only when line fading is enabled.
       const timed = Boolean(this.lines[index]?.words?.length);
       for (const [alpha, alphaTarget, fromKey] of [
         [state.opacity, opacityTarget, 'opacityFrom'],
@@ -4452,7 +4487,7 @@ export class LyricsView {
         if (timed && opacityParams && !options.preserveDelay) {
           alpha.configure(opacityParams.stiffness, opacityParams.damping, opacityParams.mass);
         }
-        if (timed && alpha === state.opacity && line.classList.contains('is-active')) {
+        if (!this.lineFadeTransition || this.reduceMotion.matches || options.initial) {
           alpha.jump(alphaTarget);
         } else {
           alpha.moveTo(alphaTarget);
