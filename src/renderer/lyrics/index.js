@@ -481,9 +481,6 @@ const inactiveScaleSpring = {
   damping: 2 * inactiveScaleOmega,
   mass: 1
 };
-// LyricsBlossom background line animation constants (background_animation_style = 1):
-// inactive scale is 0.63 / 0.70 = 0.90 relative to active, and lines below 2/255
-// alpha are treated as invisible (skipping draw and triggering center-behind-parent
 // emergence on the next activation).
 const backgroundInactiveScale = 0.9;
 const backgroundVisibilityCutoff = 2 / 255;
@@ -3716,10 +3713,6 @@ export class LyricsView {
       }
     }
   }
-
-  // Backing vocals use three decoupled springs matching LyricsBlossom:
-  // relative Y follows the lively row movement spring while scale (0.9 <-> 1.0)
-  // and alpha (0 <-> 0.3) bloom on the soft active spring (30, 9) and tuck back
   // on the critically damped 0.55s spring. Fresh appearances start centered
   // behind the lead line; interrupted exits reverse smoothly from their current
   // pose and velocity.
