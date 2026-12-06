@@ -897,7 +897,7 @@ SheetView {
         id: versionRow
         visible: false
         readonly property string label: "Version"
-        readonly property string tvValue: "0.6.0-experimental-qt6"
+        readonly property string tvValue: "0.6.0"
     }
     SectionHeading { text: "About" }
 
