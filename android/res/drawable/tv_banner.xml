@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android TV / Google TV Leanback launcher banner (320x180dp) matching assets/icon.icon. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+
+    <path android:pathData="M0,0h320v180h-320z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="160"
+                android:startY="0"
+                android:endX="160"
+                android:endY="180">
+                <item android:offset="0.0" android:color="#FF002E51" />
+                <item android:offset="0.55" android:color="#FF003967" />
+                <item android:offset="1.0" android:color="#FF00447F" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <path android:pathData="M0,0h320v180h-320z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="168"
+                android:centerY="82"
+                android:gradientRadius="110">
+                <item android:offset="0.0" android:color="#302E86C8" />
+                <item android:offset="0.65" android:color="#0C1B629E" />
+                <item android:offset="1.0" android:color="#00002E51" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <path android:pathData="M0,0h320v180h-320z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="160"
+                android:centerY="90"
+                android:gradientRadius="185">
+                <item android:offset="0.55" android:color="#00000000" />
+                <item android:offset="1.0" android:color="#40000F1F" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Soft drop shadow behind centered microphone (scale 4.6 -> ~93dp span) -->
+    <group
+        android:translateX="105.375"
+        android:translateY="37.225"
+        android:scaleX="4.6"
+        android:scaleY="4.6">
+        <path
+            android:fillColor="#22000C1A"
+            android:strokeColor="#16000C1A"
+            android:strokeWidth="0.65"
+            android:pathData="M22,7.25 a5.25,5.25 0 0,0 -10.5,-0.011 L2.693,16.764 a3.215,3.215 0 0,0 4.545,4.541 L16.761,12.5 A5.256,5.256 0 0,0 22,7.25 Z M16.75,10.5 a3.224,3.224 0 0,1 -3.038,-4.374 l4.162,4.162 A3.23,3.23 0 0,0 16.75,10.5 Z M5.879,19.837 a1.242,1.242 0 0,1 -1.672,-0.044 a1.208,1.208 0 0,1 -0.043,-1.674 l7.9,-8.546 a5.263,5.263 0 0,0 2.361,2.361 Z M19.457,9.043 l-4.5,-4.5 a3.246,3.246 0 0,1 4.5,4.5 Z" />
+    </group>
+
+    <!-- Frosted Liquid Glass microphone centered at (160, 90) -->
+    <group
+        android:translateX="105.375"
+        android:translateY="34.225"
+        android:scaleX="4.6"
+        android:scaleY="4.6">
+        <path
+            android:strokeWidth="0.2"
+            android:pathData="M22,7.25 a5.25,5.25 0 0,0 -10.5,-0.011 L2.693,16.764 a3.215,3.215 0 0,0 4.545,4.541 L16.761,12.5 A5.256,5.256 0 0,0 22,7.25 Z M16.75,10.5 a3.224,3.224 0 0,1 -3.038,-4.374 l4.162,4.162 A3.23,3.23 0 0,0 16.75,10.5 Z M5.879,19.837 a1.242,1.242 0 0,1 -1.672,-0.044 a1.208,1.208 0 0,1 -0.043,-1.674 l7.9,-8.546 a5.263,5.263 0 0,0 2.361,2.361 Z M19.457,9.043 l-4.5,-4.5 a3.246,3.246 0 0,1 4.5,4.5 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="18"
+                    android:startY="2"
+                    android:endX="5"
+                    android:endY="22">
+                    <item android:offset="0.0" android:color="#EBADD8FF" />
+                    <item android:offset="0.52" android:color="#DF90CCFF" />
+                    <item android:offset="1.0" android:color="#D278B9F8" />
+                </gradient>
+            </aapt:attr>
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="16"
+                    android:startY="2"
+                    android:endX="6"
+                    android:endY="22">
+                    <item android:offset="0.0" android:color="#AAECF6FF" />
+                    <item android:offset="0.48" android:color="#30FFFFFF" />
+                    <item android:offset="1.0" android:color="#77C8E6FF" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

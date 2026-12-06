@@ -1,0 +1,366 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag, for example v0.6.0"
+        required: true
+        type: string
+      publish:
+        description: "Upload the built artifacts to the release repository"
+        required: true
+        type: boolean
+        default: true
+
+# Creates/updates the release in this repository using the built-in GITHUB_TOKEN.
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TARGET_REPO: ${{ github.repository }}
+  TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref_name }}
+  QT_VERSION: 6.8.3
+
+jobs:
+  # Create the release first so every platform job uploads its own assets directly.
+  prepare:
+    name: Prepare release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Create or update the release from notes.md
+        if: ${{ github.event_name == 'push' || inputs.publish }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          notes_args=(--notes "")
+          if [ -s notes.md ]; then
+            notes_args=(--notes-file notes.md)
+          fi
+          if gh release view "$TAG" --repo "$TARGET_REPO" >/dev/null 2>&1; then
+            echo "Release $TAG already exists in $TARGET_REPO; updating notes."
+            if [ -s notes.md ]; then
+              gh release edit "$TAG" --repo "$TARGET_REPO" --notes-file notes.md
+            fi
+          else
+            gh release create "$TAG" \
+              --repo "$TARGET_REPO" \
+              --title "yourLyrics $TAG" \
+              "${notes_args[@]}"
+          fi
+
+  build-macos:
+    name: Build ${{ matrix.name }}
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS arm64
+            os: macos-15
+            arch: arm64
+            cmake_arch: arm64
+          - name: macOS x64
+            os: macos-15-intel
+            arch: x64
+            cmake_arch: x86_64
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: brew install ninja
+
+      - name: Install Qt ${{ env.QT_VERSION }}
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: mac
+          target: desktop
+          arch: clang_64
+          modules: qtshadertools qtmultimedia
+          cache: true
+
+      - name: Build loudness-tap helper
+        run: |
+          set -euo pipefail
+          mkdir -p vendor/loudness-tap/build
+          clang++ -std=c++17 -O2 -fobjc-arc -mmacosx-version-min=14.2 \
+            -arch "${{ matrix.cmake_arch }}" \
+            -Ivendor/loudness-common \
+            vendor/loudness-tap/main.mm \
+            -framework Foundation \
+            -framework AppKit \
+            -framework CoreAudio \
+            -framework Accelerate \
+            -o vendor/loudness-tap/build/loudness-tap
+
+      - name: Configure and build
+        run: |
+          set -euo pipefail
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" \
+            -DCMAKE_OSX_ARCHITECTURES="${{ matrix.cmake_arch }}"
+          cmake --build build --parallel
+
+      - name: Deploy Qt frameworks and package
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          "$QT_ROOT_DIR/bin/macdeployqt" build/yourLyrics.app -qmldir=qml
+          codesign --force --deep --sign - build/yourLyrics.app
+          mkdir -p dist
+          ditto -c -k --sequesterRsrc --keepParent \
+            build/yourLyrics.app \
+            "dist/yourLyrics-${VERSION}-macos-${{ matrix.arch }}.zip"
+          ls -lh dist/
+
+      - name: Publish to release
+        if: ${{ github.event_name == 'push' || inputs.publish }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" dist/*.zip \
+            --repo "$TARGET_REPO" \
+            --clobber
+
+  build-android:
+    name: Build Android ${{ matrix.abi }}
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            qt_arch: android_arm64_v8a
+          - abi: armeabi-v7a
+            qt_arch: android_armv7
+          - abi: x86_64
+            qt_arch: android_x86_64
+    env:
+      ANDROID_NDK_VERSION: 26.1.10909125
+      ANDROID_API_LEVEL: 36
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install Android platform and NDK
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found under $ANDROID_HOME/cmdline-tools" >&2
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" \
+            "platforms;android-${ANDROID_API_LEVEL}" \
+            "build-tools;${ANDROID_API_LEVEL}.0.0" \
+            "ndk;${ANDROID_NDK_VERSION}"
+
+      - name: Install Qt ${{ env.QT_VERSION }} (host tools)
+        id: qt-host
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          modules: qtshadertools
+          dir: ${{ runner.temp }}/qt-host
+          cache: true
+
+      - name: Install Qt ${{ env.QT_VERSION }} (Android ${{ matrix.abi }})
+        id: qt-android
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: all_os
+          target: android
+          arch: ${{ matrix.qt_arch }}
+          modules: qtshadertools qtmultimedia
+          dir: ${{ runner.temp }}/qt-android
+          cache: true
+
+      - name: Configure and build APK
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          ANDROID_SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          ANDROID_NDK_ROOT="$ANDROID_SDK_ROOT/ndk/$ANDROID_NDK_VERSION"
+          QT_HOST_DIR="${{ runner.temp }}/qt-host/Qt/${QT_VERSION}/gcc_64"
+          QT_ANDROID_DIR="$QT_ROOT_DIR"
+          chmod +x "$QT_ANDROID_DIR/bin/"* 2>/dev/null || true
+          "$QT_ANDROID_DIR/bin/qt-cmake" \
+            -S . -B build-android -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DQT_ANDROID_DEPLOYMENT_TYPE=Debug \
+            -DQT_HOST_PATH="$QT_HOST_DIR" \
+            -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
+            -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" \
+            -DANDROID_ABI="${{ matrix.abi }}" \
+            -DANDROID_PLATFORM="android-28"
+          cmake --build build-android --target apk --parallel
+          mkdir -p dist
+          APK_PATH="$(find build-android/android-build -maxdepth 5 -name '*.apk' | head -n 1)"
+          if [[ -z "$APK_PATH" ]]; then
+            echo "Error: APK not found under build-android/android-build" >&2
+            find build-android/android-build -maxdepth 5 >&2 || true
+            exit 1
+          fi
+          cp "$APK_PATH" \
+            "dist/yourLyrics-${VERSION}-android-${{ matrix.abi }}.apk"
+          ls -lh dist/
+
+      - name: Publish to release
+        if: ${{ github.event_name == 'push' || inputs.publish }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" dist/*.apk \
+            --repo "$TARGET_REPO" \
+            --clobber
+
+  build-windows:
+    name: Build Windows x64
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install Ninja
+        shell: pwsh
+        run: choco install ninja -y
+
+      - name: Install Qt ${{ env.QT_VERSION }}
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          modules: qtshadertools qtmultimedia
+          cache: true
+
+      - name: Configure and build
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR"
+          cmake --build build --parallel
+
+      - name: Deploy Qt runtime and package
+        shell: pwsh
+        run: |
+          $version = $env:TAG.TrimStart('v')
+          $stage = "dist/yourLyrics"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "build/yourLyrics.exe" "$stage/yourLyrics.exe"
+          Copy-Item "build/yourLyricsSharedAssets.dll" "$stage/" -ErrorAction SilentlyContinue
+          & "$env:QT_ROOT_DIR/bin/windeployqt.exe" --release --qmldir qml "$stage/yourLyrics.exe"
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/yourLyrics-$version-windows-x64.zip" -Force
+          Get-ChildItem dist/*.zip
+
+      - name: Publish to release
+        if: ${{ github.event_name == 'push' || inputs.publish }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" dist/*.zip \
+            --repo "$TARGET_REPO" \
+            --clobber
+
+  build-linux:
+    name: Build Linux x64
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            ninja-build \
+            libgl1-mesa-dev \
+            libvulkan-dev \
+            libxkbcommon-dev \
+            libegl1-mesa-dev \
+            libfontconfig1-dev \
+            libdbus-1-dev \
+            libpulse-dev
+
+      - name: Install Qt ${{ env.QT_VERSION }}
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          modules: qtshadertools qtmultimedia
+          cache: true
+
+      - name: Configure and build
+        run: |
+          set -euo pipefail
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR"
+          cmake --build build --parallel
+
+      - name: Package archive
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          mkdir -p dist/yourLyrics
+          cp build/yourLyrics dist/yourLyrics/yourLyrics
+          cp build/libyourLyricsSharedAssets.so* dist/yourLyrics/ 2>/dev/null || true
+          tar -C dist -czf "dist/yourLyrics-${VERSION}-linux-x64.tar.gz" yourLyrics
+          ls -lh dist/*.tar.gz
+
+      - name: Publish to release
+        if: ${{ github.event_name == 'push' || inputs.publish }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" dist/*.tar.gz \
+            --repo "$TARGET_REPO" \
+            --clobber

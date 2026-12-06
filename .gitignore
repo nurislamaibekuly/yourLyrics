@@ -1,0 +1,10 @@
+build/
+build-*/
+out/
+.idea/
+ignore/
+.DS_Store
+*.log
+
+# JVM crash dumps
+hs_err_pid*.log

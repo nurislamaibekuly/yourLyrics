@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Port of assets/icon.icon foreground layer (icon.svg):
+     srgb(0.56537, 0.79841, 1.0) (#90CCFF), translucency 0.3, neutral shadow 0.5,
+     and frosted glass specular edge highlight centered inside Android's 66dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Layered soft neutral drop shadow -->
+    <group
+        android:translateX="28.1125"
+        android:translateY="29.4675"
+        android:scaleX="2.18"
+        android:scaleY="2.18">
+        <path
+            android:fillColor="#1A000C1A"
+            android:strokeColor="#14000C1A"
+            android:strokeWidth="0.9"
+            android:pathData="M22,7.25 a5.25,5.25 0 0,0 -10.5,-0.011 L2.693,16.764 a3.215,3.215 0 0,0 4.545,4.541 L16.761,12.5 A5.256,5.256 0 0,0 22,7.25 Z M16.75,10.5 a3.224,3.224 0 0,1 -3.038,-4.374 l4.162,4.162 A3.23,3.23 0 0,0 16.75,10.5 Z M5.879,19.837 a1.242,1.242 0 0,1 -1.672,-0.044 a1.208,1.208 0 0,1 -0.043,-1.674 l7.9,-8.546 a5.263,5.263 0 0,0 2.361,2.361 Z M19.457,9.043 l-4.5,-4.5 a3.246,3.246 0 0,1 4.5,4.5 Z" />
+    </group>
+
+    <group
+        android:translateX="28.1125"
+        android:translateY="28.5675"
+        android:scaleX="2.18"
+        android:scaleY="2.18">
+        <path
+            android:fillColor="#26000C1A"
+            android:strokeColor="#1C000C1A"
+            android:strokeWidth="0.45"
+            android:pathData="M22,7.25 a5.25,5.25 0 0,0 -10.5,-0.011 L2.693,16.764 a3.215,3.215 0 0,0 4.545,4.541 L16.761,12.5 A5.256,5.256 0 0,0 22,7.25 Z M16.75,10.5 a3.224,3.224 0 0,1 -3.038,-4.374 l4.162,4.162 A3.23,3.23 0 0,0 16.75,10.5 Z M5.879,19.837 a1.242,1.242 0 0,1 -1.672,-0.044 a1.208,1.208 0 0,1 -0.043,-1.674 l7.9,-8.546 a5.263,5.263 0 0,0 2.361,2.361 Z M19.457,9.043 l-4.5,-4.5 a3.246,3.246 0 0,1 4.5,4.5 Z" />
+    </group>
+
+    <!-- Main translucent Liquid Glass microphone glyph -->
+    <group
+        android:translateX="28.1125"
+        android:translateY="27.5675"
+        android:scaleX="2.18"
+        android:scaleY="2.18">
+        <path
+            android:strokeWidth="0.22"
+            android:pathData="M22,7.25 a5.25,5.25 0 0,0 -10.5,-0.011 L2.693,16.764 a3.215,3.215 0 0,0 4.545,4.541 L16.761,12.5 A5.256,5.256 0 0,0 22,7.25 Z M16.75,10.5 a3.224,3.224 0 0,1 -3.038,-4.374 l4.162,4.162 A3.23,3.23 0 0,0 16.75,10.5 Z M5.879,19.837 a1.242,1.242 0 0,1 -1.672,-0.044 a1.208,1.208 0 0,1 -0.043,-1.674 l7.9,-8.546 a5.263,5.263 0 0,0 2.361,2.361 Z M19.457,9.043 l-4.5,-4.5 a3.246,3.246 0 0,1 4.5,4.5 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="18"
+                    android:startY="2"
+                    android:endX="5"
+                    android:endY="22">
+                    <item android:offset="0.0" android:color="#EBADD8FF" />
+                    <item android:offset="0.52" android:color="#DF90CCFF" />
+                    <item android:offset="1.0" android:color="#D278B9F8" />
+                </gradient>
+            </aapt:attr>
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="16"
+                    android:startY="2"
+                    android:endX="6"
+                    android:endY="22">
+                    <item android:offset="0.0" android:color="#AAECF6FF" />
+                    <item android:offset="0.48" android:color="#30FFFFFF" />
+                    <item android:offset="1.0" android:color="#77C8E6FF" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

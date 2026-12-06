@@ -1,0 +1,589 @@
+#include "androidmediabackend.h"
+#include "artworkprovider.h"
+#include "lyrics/lyricsparser.h"
+
+#include <QCoreApplication>
+#include <QDebug>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMetaObject>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QThread>
+
+#ifdef Q_OS_ANDROID
+#include <QJniEnvironment>
+#include <QJniObject>
+#endif
+
+#include <algorithm>
+#include <cmath>
+
+namespace {
+#ifdef Q_OS_ANDROID
+constexpr const char *kBridgeClass = "com/nurislamaibekuly/yourlyrics/MediaSessionBridge";
+#endif
+} // namespace
+
+AndroidMediaBackend::AndroidMediaBackend(ArtworkImageProvider *artworkProvider, QObject *parent)
+    : QObject(parent)
+    , m_artworkProvider(artworkProvider)
+    , m_lyricsProvider(this)
+    , m_net(this)
+{
+    m_clock.start();
+
+    connect(&m_lyricsProvider, &LyricsProvider::lyricsResolved,
+            this, &AndroidMediaBackend::onLyricsResolved);
+
+    m_tickTimer.setInterval(100);
+    m_tickTimer.setTimerType(Qt::PreciseTimer);
+    connect(&m_tickTimer, &QTimer::timeout, this, &AndroidMediaBackend::tick);
+}
+
+AndroidMediaBackend::~AndroidMediaBackend()
+{
+    stop();
+}
+
+void AndroidMediaBackend::start()
+{
+#ifdef Q_OS_ANDROID
+    QJniObject ctx = QNativeInterface::QAndroidApplication::context();
+    if (ctx.isValid()) {
+        QJniObject::callStaticMethod<void>(
+            kBridgeClass,
+            "init",
+            "(Landroid/content/Context;)V",
+            ctx.object());
+    }
+    syncSystemVolume();
+#endif
+    m_tickTimer.start();
+    pollBridge();
+}
+
+void AndroidMediaBackend::stop()
+{
+    m_tickTimer.stop();
+    m_lyricsProvider.cancel();
+    if (m_artworkReply) {
+        m_artworkReply->abort();
+        m_artworkReply->deleteLater();
+        m_artworkReply = nullptr;
+    }
+}
+
+void AndroidMediaBackend::setBackgrounded(bool backgrounded)
+{
+    if (backgrounded) {
+        m_tickTimer.stop();
+        if (m_artworkReply) {
+            m_artworkReply->abort();
+            m_artworkReply->deleteLater();
+            m_artworkReply = nullptr;
+        }
+    } else {
+        if (!m_tickTimer.isActive())
+            m_tickTimer.start();
+        refresh();
+    }
+}
+
+void AndroidMediaBackend::refresh()
+{
+#ifdef Q_OS_ANDROID
+    QJniObject::callStaticMethod<void>(kBridgeClass, "refreshSessions", "()V");
+    syncSystemVolume();
+#endif
+    pollBridge();
+}
+
+void AndroidMediaBackend::pollBridge()
+{
+#ifdef Q_OS_ANDROID
+    const jlong rev = QJniObject::callStaticMethod<jlong>(kBridgeClass, "getRevision", "()J");
+    if (rev == m_lastRevision)
+        return;
+    m_lastRevision = rev;
+
+    const QJniObject jsonObj = QJniObject::callStaticObjectMethod(
+        kBridgeClass, "getStateJson", "()Ljava/lang/String;");
+    if (!jsonObj.isValid())
+        return;
+    applyStateJson(jsonObj.toString());
+#endif
+}
+
+void AndroidMediaBackend::applyStateJson(const QString &json)
+{
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(json.toUtf8(), &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject())
+        return;
+
+    const QJsonObject obj = doc.object();
+    const bool hasPermission = obj.value(QStringLiteral("hasPermission")).toBool(true);
+    const bool hasMedia = obj.value(QStringLiteral("hasMedia")).toBool(false);
+    m_hasPermission = hasPermission;
+
+    if (!hasPermission || !hasMedia) {
+        publishIdle(hasPermission);
+        return;
+    }
+
+    const QString nextTitle = obj.value(QStringLiteral("title")).toString();
+    const QString nextArtist = obj.value(QStringLiteral("artist")).toString();
+    const QString nextAlbum = obj.value(QStringLiteral("album")).toString();
+    const QString nextSource = obj.value(QStringLiteral("source")).toString();
+    const double nextDur = std::max(0.0, obj.value(QStringLiteral("durationMs")).toDouble(0.0) / 1000.0);
+    const double nextPos = std::max(0.0, obj.value(QStringLiteral("positionMs")).toDouble(0.0) / 1000.0);
+    const bool nextPlaying = obj.value(QStringLiteral("playing")).toBool(false);
+    const double nextRate = nextPlaying
+        ? std::max(0.1, obj.value(QStringLiteral("speed")).toDouble(1.0))
+        : 0.0;
+    const bool nextControls = obj.value(QStringLiteral("controlsAvailable")).toBool(true);
+
+    QString nextArtwork = m_artworkUrl;
+    const bool hasArtworkBytes = obj.value(QStringLiteral("hasArtworkBytes")).toBool(false);
+    const qint64 artRev = static_cast<qint64>(obj.value(QStringLiteral("artworkRevision")).toDouble(0.0));
+    const QString artworkUri = obj.value(QStringLiteral("artworkUri")).toString();
+
+    if (hasArtworkBytes) {
+        if (artRev != m_lastArtworkRevision) {
+            m_lastArtworkRevision = artRev;
+            m_lastArtworkUri.clear();
+#ifdef Q_OS_ANDROID
+            QJniObject arrObj = QJniObject::callStaticObjectMethod(
+                kBridgeClass, "getArtworkBytes", "()[B");
+            if (arrObj.isValid() && m_artworkProvider) {
+                QJniEnvironment env;
+                auto jbytes = arrObj.object<jbyteArray>();
+                const jsize len = env->GetArrayLength(jbytes);
+                if (len > 0) {
+                    QByteArray bytes(len, Qt::Uninitialized);
+                    env->GetByteArrayRegion(jbytes, 0, len, reinterpret_cast<jbyte *>(bytes.data()));
+                    const QString url = m_artworkProvider->setArtworkBytes(bytes);
+                    if (!url.isEmpty())
+                        nextArtwork = url;
+                }
+            }
+#endif
+        }
+    } else if (!artworkUri.isEmpty() && (artworkUri.startsWith(QStringLiteral("http://"))
+                                         || artworkUri.startsWith(QStringLiteral("https://")))) {
+        if (artworkUri != m_lastArtworkUri) {
+            m_lastArtworkUri = artworkUri;
+            fetchArtworkUri(artworkUri);
+        }
+    } else if (nextTitle != m_title || nextArtist != m_artist) {
+        m_lastArtworkUri.clear();
+        if (m_artworkProvider)
+            m_artworkProvider->clear();
+        nextArtwork.clear();
+    }
+
+    const bool metaChanged = (nextTitle != m_title || nextArtist != m_artist || nextAlbum != m_album
+        || nextSource != m_source || nextArtwork != m_artworkUrl
+        || !qFuzzyCompare(nextDur + 1.0, m_duration + 1.0));
+    const bool playChanged = (nextPlaying != m_playing);
+    const bool ctrlChanged = (nextControls != m_controlsAvailable);
+
+    m_title = nextTitle;
+    m_artist = nextArtist;
+    m_album = nextAlbum;
+    m_source = nextSource;
+    m_artworkUrl = nextArtwork;
+    m_duration = nextDur;
+    m_playing = nextPlaying;
+    m_playbackRate = nextRate;
+    m_controlsAvailable = nextControls;
+    m_position = (m_duration > 0.0) ? std::min(nextPos, m_duration) : nextPos;
+    m_anchorPosition = m_position;
+    m_clock.restart();
+
+    if (metaChanged)
+        emit trackChanged();
+    if (playChanged)
+        emit playingChanged();
+    if (ctrlChanged)
+        emit controlsChanged();
+    emit positionChanged();
+
+    requestLyricsIfNeeded(nextTitle, nextArtist, nextAlbum, nextDur);
+}
+
+void AndroidMediaBackend::fetchArtworkUri(const QString &uri)
+{
+#ifdef Q_OS_ANDROID
+    QPointer<AndroidMediaBackend> self(this);
+    QThread *worker = QThread::create([self, uri]() {
+        const QJniObject jUrl = QJniObject::fromString(uri);
+        const QJniObject jUa = QJniObject::fromString(QStringLiteral("yourLyrics"));
+        const QJniObject jAccept = QJniObject::fromString(QStringLiteral("image/*,*/*;q=0.8"));
+        const QJniObject arrObj = QJniObject::callStaticObjectMethod(
+            "com/nurislamaibekuly/yourlyrics/HttpBridge",
+            "get",
+            "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;II)[B",
+            jUrl.object<jstring>(),
+            jUa.object<jstring>(),
+            jAccept.object<jstring>(),
+            static_cast<jint>(8000),
+            static_cast<jint>(8 * 1024 * 1024));
+        if (!self || !arrObj.isValid())
+            return;
+        QJniEnvironment env;
+        auto jbytes = arrObj.object<jbyteArray>();
+        const jsize len = env->GetArrayLength(jbytes);
+        if (len <= 4)
+            return;
+        QByteArray raw(len, Qt::Uninitialized);
+        env->GetByteArrayRegion(jbytes, 0, len, reinterpret_cast<jbyte *>(raw.data()));
+        const auto *u = reinterpret_cast<const unsigned char *>(raw.constData());
+        const int status = (int(u[0]) << 24) | (int(u[1]) << 16) | (int(u[2]) << 8) | int(u[3]);
+        if (status < 200 || status >= 300)
+            return;
+        const QByteArray imgBytes = raw.mid(4);
+        QMetaObject::invokeMethod(self.data(), [self, uri, imgBytes]() {
+            if (!self || uri != self->m_lastArtworkUri || !self->m_artworkProvider)
+                return;
+            const QString url = self->m_artworkProvider->setArtworkBytes(imgBytes);
+            if (!url.isEmpty() && url != self->m_artworkUrl) {
+                self->m_artworkUrl = url;
+                emit self->trackChanged();
+            }
+        }, Qt::QueuedConnection);
+    });
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->start();
+#else
+    Q_UNUSED(uri);
+#endif
+}
+
+void AndroidMediaBackend::publishIdle(bool hasPermission)
+{
+    m_lastArtworkRevision = -1;
+    m_lastArtworkUri.clear();
+    if (m_artworkProvider)
+        m_artworkProvider->clear();
+
+    m_lyricsProvider.cancel();
+    m_lyricsTrackIdentity.clear();
+    m_lyricsTrackDuration = 0.0;
+    m_lyricsRequestId = 0;
+    clearLyricsMetadata();
+    m_lyricsLoading = false;
+
+    const QString nextTitle = hasPermission
+        ? QStringLiteral("No song playing")
+        : QStringLiteral("Enable Notification Access");
+    const QString nextArtist = hasPermission
+        ? QString()
+        : QStringLiteral("Tap Play to allow yourLyrics in Settings");
+    const bool nextControls = !hasPermission;
+
+    const bool metaChanged = (nextTitle != m_title || nextArtist != m_artist
+        || !m_album.isEmpty() || !m_source.isEmpty() || !m_artworkUrl.isEmpty() || m_duration > 0.0);
+    const bool wasPlaying = m_playing;
+    const bool ctrlChanged = (nextControls != m_controlsAvailable);
+
+    m_title = nextTitle;
+    m_artist = nextArtist;
+    m_album.clear();
+    m_source.clear();
+    m_artworkUrl.clear();
+    m_lyrics.clear();
+    m_duration = 0.0;
+    m_position = 0.0;
+    m_anchorPosition = 0.0;
+    m_playbackRate = 0.0;
+    m_playing = false;
+    m_controlsAvailable = nextControls;
+    m_clock.restart();
+
+    if (metaChanged)
+        emit trackChanged();
+    emit lyricsChanged();
+    if (wasPlaying)
+        emit playingChanged();
+    if (ctrlChanged)
+        emit controlsChanged();
+    emit positionChanged();
+}
+
+void AndroidMediaBackend::requestLyricsIfNeeded(const QString &title,
+                                                const QString &artist,
+                                                const QString &album,
+                                                double duration)
+{
+    const QString cleanTitle = title.trimmed();
+    const QString cleanArtist = artist.trimmed();
+    const QString cleanAlbum = album.trimmed();
+    const QString identity = cleanTitle + QLatin1Char('\x1f')
+        + cleanArtist + QLatin1Char('\x1f') + cleanAlbum;
+
+    const bool sameTrack = (identity == m_lyricsTrackIdentity);
+    const qint64 prevDurSec = static_cast<qint64>(std::llround(std::max(0.0, m_lyricsTrackDuration)));
+    const qint64 nextDurSec = static_cast<qint64>(std::llround(std::max(0.0, duration)));
+    const bool significantDurationChange =
+        (prevDurSec <= 0 && nextDurSec > 0)
+        || (prevDurSec > 0 && nextDurSec > 0 && std::abs(nextDurSec - prevDurSec) > 2);
+
+    if (sameTrack && !significantDurationChange)
+        return;
+
+    m_lyricsTrackIdentity = identity;
+    m_lyricsTrackDuration = duration;
+
+    if (!sameTrack) {
+        const bool hadLyrics = !m_lyrics.isEmpty() || !m_lyricsSource.isEmpty() || !m_lyricsLoading;
+        m_lyrics.clear();
+        clearLyricsMetadata();
+        m_lyricsLoading = !cleanTitle.isEmpty();
+        if (hadLyrics)
+            emit lyricsChanged();
+    } else if (!m_lyricsLocal && !m_lyricsLoading) {
+        m_lyricsLoading = !cleanTitle.isEmpty();
+        emit lyricsChanged();
+    }
+
+    if (sameTrack && m_lyricsLocal)
+        return;
+
+    if (cleanTitle.isEmpty()) {
+        m_lyricsProvider.cancel();
+        m_lyricsRequestId = 0;
+        return;
+    }
+
+    m_lyricsRequestId = m_lyricsProvider.fetch({cleanTitle, cleanArtist, cleanAlbum, duration});
+}
+
+void AndroidMediaBackend::clearLyricsMetadata()
+{
+    m_lyricsSource.clear();
+    m_lyricsLocal = false;
+    m_lyricsWriters.clear();
+    m_lyricsSyncer.clear();
+    m_lyricsSyncerUrl.clear();
+    m_lyricsUploader.clear();
+    m_lyricsUploaderUrl.clear();
+    m_lyricsDiscordName.clear();
+    m_lyricsDiscordUrl.clear();
+}
+
+void AndroidMediaBackend::onLyricsResolved(quint64 requestId,
+                                           const QVariantList &lines,
+                                           const QString &source,
+                                           const QString &communityAuthor,
+                                           const QString &communityAuthorUrl,
+                                           const QVariantMap &credits)
+{
+    if (requestId != m_lyricsRequestId)
+        return;
+
+    m_lyrics = lines;
+    m_lyricsSource = source;
+    m_lyricsLocal = false;
+    m_lyricsWriters = credits.value(QStringLiteral("writers")).toString();
+    m_lyricsSyncer = credits.value(QStringLiteral("syncer")).toString();
+    if (m_lyricsSyncer.isEmpty())
+        m_lyricsSyncer = communityAuthor;
+    m_lyricsSyncerUrl = credits.value(QStringLiteral("syncerUrl")).toString();
+    if (m_lyricsSyncerUrl.isEmpty())
+        m_lyricsSyncerUrl = communityAuthorUrl;
+    m_lyricsUploader = credits.value(QStringLiteral("uploader")).toString();
+    m_lyricsUploaderUrl = credits.value(QStringLiteral("uploaderUrl")).toString();
+
+    if (source == QLatin1String("LyricsFlow") || source == QLatin1String("LyricsFlow Community")) {
+        m_lyricsDiscordName = QStringLiteral("LyricsFlow");
+        m_lyricsDiscordUrl = QStringLiteral("https://discord.gg/zXb7sTJrrq");
+    } else if (source == QLatin1String("Unison (Better Lyrics)") || source == QLatin1String("Better Lyrics QQ")) {
+        m_lyricsDiscordName = QStringLiteral("Better Lyrics");
+        m_lyricsDiscordUrl = QStringLiteral("https://discord.gg/UsHE3d5fWF");
+    } else {
+        m_lyricsDiscordName.clear();
+        m_lyricsDiscordUrl.clear();
+    }
+
+    m_lyricsLoading = false;
+    emit lyricsChanged();
+}
+
+bool AndroidMediaBackend::loadLocalLyricsFile(const QUrl &fileUrl)
+{
+    const QString localPath = fileUrl.isLocalFile() ? fileUrl.toLocalFile() : fileUrl.toString();
+    if (localPath.isEmpty())
+        return false;
+    QFileInfo info(localPath);
+    if (!info.exists() || !info.isFile() || info.size() > 4 * 1024 * 1024)
+        return false;
+    QFile file(localPath);
+    if (!file.open(QIODevice::ReadOnly))
+        return false;
+    const QString text = QString::fromUtf8(file.readAll());
+    LyricsParser::LyricsCredits credits;
+    QVariantList lines = LyricsParser::parseLyrics(text, info.fileName(), &credits);
+    if (lines.isEmpty())
+        return false;
+    LyricsParser::appendCreditLines(lines, credits);
+
+    m_lyricsProvider.cancel();
+    m_lyricsRequestId = 0;
+    m_lyrics = lines;
+    clearLyricsMetadata();
+    m_lyricsLocal = true;
+    m_lyricsSource = info.fileName();
+    m_lyricsWriters = credits.writers.join(QStringLiteral(", "));
+    m_lyricsLoading = false;
+    emit lyricsChanged();
+    return true;
+}
+
+double AndroidMediaBackend::livePosition() const
+{
+    if (!m_playing || m_playbackRate <= 0.0)
+        return m_anchorPosition;
+    const double elapsed = static_cast<double>(m_clock.nsecsElapsed()) / 1e9;
+    const double p = m_anchorPosition + elapsed * m_playbackRate;
+    return m_duration > 0.0 ? std::min(m_duration, p) : p;
+}
+
+void AndroidMediaBackend::togglePlay()
+{
+    if (!m_hasPermission) {
+#ifdef Q_OS_ANDROID
+        QJniObject ctx = QNativeInterface::QAndroidApplication::context();
+        QJniObject::callStaticMethod<void>(
+            kBridgeClass,
+            "openNotificationAccessSettings",
+            "(Landroid/content/Context;)V",
+            ctx.object());
+#endif
+        return;
+    }
+    if (m_playing)
+        pause();
+    else
+        play();
+}
+
+void AndroidMediaBackend::play()
+{
+    if (!m_hasPermission) {
+        togglePlay();
+        return;
+    }
+    if (!m_controlsAvailable)
+        return;
+    if (!m_playing) {
+        m_position = livePosition();
+        m_anchorPosition = m_position;
+        m_playing = true;
+        m_playbackRate = m_playbackRate > 0.0 ? m_playbackRate : 1.0;
+        m_clock.restart();
+        emit playingChanged();
+    }
+#ifdef Q_OS_ANDROID
+    QJniObject::callStaticMethod<void>(kBridgeClass, "play", "()V");
+#endif
+}
+
+void AndroidMediaBackend::pause()
+{
+    if (!m_controlsAvailable || !m_hasPermission)
+        return;
+    if (m_playing) {
+        m_position = livePosition();
+        m_anchorPosition = m_position;
+        m_playing = false;
+        m_playbackRate = 0.0;
+        m_clock.restart();
+        emit positionChanged();
+        emit playingChanged();
+    }
+#ifdef Q_OS_ANDROID
+    QJniObject::callStaticMethod<void>(kBridgeClass, "pause", "()V");
+#endif
+}
+
+void AndroidMediaBackend::next()
+{
+    if (!m_controlsAvailable || !m_hasPermission)
+        return;
+#ifdef Q_OS_ANDROID
+    QJniObject::callStaticMethod<void>(kBridgeClass, "next", "()V");
+#endif
+}
+
+void AndroidMediaBackend::previous()
+{
+    if (!m_controlsAvailable || !m_hasPermission)
+        return;
+#ifdef Q_OS_ANDROID
+    QJniObject::callStaticMethod<void>(kBridgeClass, "previous", "()V");
+#endif
+}
+
+void AndroidMediaBackend::seek(double seconds)
+{
+    if (!std::isfinite(seconds) || !m_hasPermission)
+        return;
+    const double clamped = m_duration > 0.0 ? std::clamp(seconds, 0.0, m_duration) : std::max(0.0, seconds);
+    m_position = clamped;
+    m_anchorPosition = clamped;
+    m_clock.restart();
+    emit positionChanged();
+#ifdef Q_OS_ANDROID
+    const jlong posMs = static_cast<jlong>(std::llround(clamped * 1000.0));
+    QJniObject::callStaticMethod<void>(kBridgeClass, "seekTo", "(J)V", posMs);
+#endif
+}
+
+void AndroidMediaBackend::setVolume(double fraction)
+{
+    const double clamped = std::clamp(fraction, 0.0, 1.0);
+    if (!qFuzzyCompare(m_volume + 1.0, clamped + 1.0)) {
+        m_volume = clamped;
+        emit volumeChanged();
+    }
+#ifdef Q_OS_ANDROID
+    QJniObject::callStaticMethod<void>(kBridgeClass, "setVolume", "(D)V", static_cast<jdouble>(clamped));
+#endif
+}
+
+void AndroidMediaBackend::syncSystemVolume()
+{
+#ifdef Q_OS_ANDROID
+    const jdouble sysVol = QJniObject::callStaticMethod<jdouble>(kBridgeClass, "getVolume", "()D");
+    const double clamped = std::clamp(static_cast<double>(sysVol), 0.0, 1.0);
+    if (std::abs(clamped - m_volume) > 0.015) {
+        m_volume = clamped;
+        emit volumeChanged();
+    }
+#endif
+}
+
+QString AndroidMediaBackend::formatTime(double seconds) const
+{
+    const int whole = std::max(0, static_cast<int>(seconds));
+    return QStringLiteral("%1:%2").arg(whole / 60).arg(whole % 60, 2, 10, QLatin1Char('0'));
+}
+
+void AndroidMediaBackend::tick()
+{
+    pollBridge();
+
+    if (++m_volumePollCounter >= 5) {
+        m_volumePollCounter = 0;
+        syncSystemVolume();
+    }
+
+    if (!m_playing || m_playbackRate <= 0.0)
+        return;
+    m_position = livePosition();
+    emit positionChanged();
+}

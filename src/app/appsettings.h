@@ -1,0 +1,180 @@
+#pragma once
+
+#include <QObject>
+#include <QSettings>
+#include <QString>
+#include <QUrl>
+
+// Persistent user preferences backed by QSettings (~/Library/Preferences on macOS).
+class AppSettings : public QObject
+{
+    Q_OBJECT
+    // Platform
+    Q_PROPERTY(bool isAndroidTv READ isAndroidTv CONSTANT)
+    // Appearance
+    Q_PROPERTY(QString uiStyle READ uiStyle WRITE setUiStyle NOTIFY uiStyleChanged)
+    Q_PROPERTY(QString uiTheme READ uiTheme WRITE setUiTheme NOTIFY uiThemeChanged)
+    Q_PROPERTY(bool liquidGlass READ liquidGlass WRITE setLiquidGlass NOTIFY liquidGlassChanged)
+
+    // Typography
+    Q_PROPERTY(QString fontFamily READ fontFamily WRITE setFontFamily NOTIFY fontFamilyChanged)
+    Q_PROPERTY(int lyricsWeight READ lyricsWeight WRITE setLyricsWeight NOTIFY lyricsWeightChanged)
+    Q_PROPERTY(QString lyricsTextCase READ lyricsTextCase WRITE setLyricsTextCase NOTIFY lyricsTextCaseChanged)
+    Q_PROPERTY(double lyricsFontVh READ lyricsFontVh WRITE setLyricsFontVh NOTIFY lyricsFontVhChanged)
+    Q_PROPERTY(double lyricsSpacing READ lyricsSpacing WRITE setLyricsSpacing NOTIFY lyricsSpacingChanged)
+
+    // Window
+    Q_PROPERTY(bool pinned READ pinned WRITE setPinned NOTIFY pinnedChanged)
+
+    // Backdrop & Artwork
+    Q_PROPERTY(bool backdropPulse READ backdropPulse WRITE setBackdropPulse NOTIFY backdropPulseChanged)
+    Q_PROPERTY(double loudnessGain READ loudnessGain WRITE setLoudnessGain NOTIFY loudnessGainChanged)
+    Q_PROPERTY(bool animatedCovers READ animatedCovers WRITE setAnimatedCovers NOTIFY animatedCoversChanged)
+    Q_PROPERTY(bool bleedArtwork READ bleedArtwork WRITE setBleedArtwork NOTIFY bleedArtworkChanged)
+
+    // Lyrics
+    Q_PROPERTY(bool lineBlur READ lineBlur WRITE setLineBlur NOTIFY lineBlurChanged)
+    Q_PROPERTY(bool lineScale READ lineScale WRITE setLineScale NOTIFY lineScaleChanged)
+    Q_PROPERTY(bool lineFadeTransition READ lineFadeTransition WRITE setLineFadeTransition NOTIFY lineFadeTransitionChanged)
+    Q_PROPERTY(bool enhancedLineContrast READ enhancedLineContrast WRITE setEnhancedLineContrast NOTIFY enhancedLineContrastChanged)
+    Q_PROPERTY(bool fadeCompletedLines READ fadeCompletedLines WRITE setFadeCompletedLines NOTIFY fadeCompletedLinesChanged)
+    Q_PROPERTY(bool accelerateFill READ accelerateFill WRITE setAccelerateFill NOTIFY accelerateFillChanged)
+    Q_PROPERTY(int lyricsOffsetMs READ lyricsOffsetMs WRITE setLyricsOffsetMs NOTIFY lyricsOffsetMsChanged)
+    Q_PROPERTY(bool tapToSeek READ tapToSeek WRITE setTapToSeek NOTIFY tapToSeekChanged)
+    Q_PROPERTY(bool swapPronunciation READ swapPronunciation WRITE setSwapPronunciation NOTIFY swapPronunciationChanged)
+
+public:
+    explicit AppSettings(QObject *parent = nullptr);
+
+    bool isAndroidTv() const { return m_isAndroidTv; }
+
+    QString uiStyle() const { return m_uiStyle; }
+    void setUiStyle(const QString &style);
+
+    QString uiTheme() const { return m_uiTheme; }
+    void setUiTheme(const QString &theme);
+
+    bool liquidGlass() const { return m_liquidGlass; }
+    void setLiquidGlass(bool enabled);
+
+    QString fontFamily() const { return m_fontFamily; }
+    void setFontFamily(const QString &family);
+
+    int lyricsWeight() const { return m_lyricsWeight; }
+    void setLyricsWeight(int weight);
+
+    QString lyricsTextCase() const { return m_lyricsTextCase; }
+    void setLyricsTextCase(const QString &textCase);
+
+    double lyricsFontVh() const { return m_lyricsFontVh; }
+    void setLyricsFontVh(double vh);
+
+    double lyricsSpacing() const { return m_lyricsSpacing; }
+    void setLyricsSpacing(double spacing);
+
+    bool pinned() const { return m_pinned; }
+    void setPinned(bool enabled);
+
+    bool backdropPulse() const { return m_backdropPulse; }
+    void setBackdropPulse(bool enabled);
+
+    double loudnessGain() const { return m_loudnessGain; }
+    void setLoudnessGain(double gain);
+
+    bool animatedCovers() const { return m_animatedCovers; }
+    void setAnimatedCovers(bool enabled);
+
+    bool bleedArtwork() const { return m_bleedArtwork; }
+    void setBleedArtwork(bool enabled);
+
+    bool lineBlur() const { return m_lineBlur; }
+    void setLineBlur(bool enabled);
+
+    bool lineScale() const { return m_lineScale; }
+    void setLineScale(bool enabled);
+
+    bool lineFadeTransition() const { return m_lineFadeTransition; }
+    void setLineFadeTransition(bool enabled);
+
+    bool enhancedLineContrast() const { return m_enhancedLineContrast; }
+    void setEnhancedLineContrast(bool enabled);
+
+    bool fadeCompletedLines() const { return m_fadeCompletedLines; }
+    void setFadeCompletedLines(bool enabled);
+
+    bool accelerateFill() const { return m_accelerateFill; }
+    void setAccelerateFill(bool enabled);
+
+    int lyricsOffsetMs() const { return m_lyricsOffsetMs; }
+    void setLyricsOffsetMs(int ms);
+
+    bool tapToSeek() const { return m_tapToSeek; }
+    void setTapToSeek(bool enabled);
+
+    bool swapPronunciation() const { return m_swapPronunciation; }
+    void setSwapPronunciation(bool enabled);
+
+    Q_INVOKABLE void resetDefaults();
+    Q_INVOKABLE void openCacheFolder();
+    Q_INVOKABLE int clearCache();
+    Q_INVOKABLE void pickLyricsFile();
+
+signals:
+    void uiStyleChanged();
+    void uiThemeChanged();
+    void liquidGlassChanged();
+    void fontFamilyChanged();
+    void lyricsWeightChanged();
+    void lyricsTextCaseChanged();
+    void lyricsFontVhChanged();
+    void lyricsSpacingChanged();
+    void pinnedChanged();
+    void backdropPulseChanged();
+    void loudnessGainChanged();
+    void animatedCoversChanged();
+    void bleedArtworkChanged();
+    void lineBlurChanged();
+    void lineScaleChanged();
+    void lineFadeTransitionChanged();
+    void enhancedLineContrastChanged();
+    void fadeCompletedLinesChanged();
+    void accelerateFillChanged();
+    void lyricsOffsetMsChanged();
+    void tapToSeekChanged();
+    void swapPronunciationChanged();
+    void lyricsFilePicked(const QUrl &url);
+
+private:
+    bool isTvosStyle() const;
+    QString lyricsToggleKey(const QString &name) const;
+    void loadStyleLyricsSettings(bool emitSignals);
+
+    QSettings m_settings;
+    bool m_isAndroidTv = false;
+    QString m_uiStyle;
+    QString m_uiTheme = QStringLiteral("dark");
+    bool m_liquidGlass = true;
+
+    QString m_fontFamily = QStringLiteral("sf-pro");
+    int m_lyricsWeight = 700;
+    QString m_lyricsTextCase = QStringLiteral("original");
+    double m_lyricsFontVh = 5.0;
+    double m_lyricsSpacing = 1.0;
+
+    bool m_pinned = false;
+
+    bool m_backdropPulse = true;
+    double m_loudnessGain = 0.25;
+    bool m_animatedCovers = true;
+    bool m_bleedArtwork = false;
+
+    bool m_lineBlur = true;
+    bool m_lineScale = false;
+    bool m_lineFadeTransition = true;
+    bool m_enhancedLineContrast = true;
+    bool m_fadeCompletedLines = false;
+    bool m_accelerateFill = true;
+    int m_lyricsOffsetMs = 0;
+    bool m_tapToSeek = true;
+    bool m_swapPronunciation = false;
+};
