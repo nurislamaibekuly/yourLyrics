@@ -3553,9 +3553,24 @@ async function promptUpdate(info) {
   }
   updatePromptOpen = true;
   try {
-    // The card shows the notes in full, so there is nothing to flatten here:
-    // dismissing the sheet is the "later" answer.
-    const choice = await presentUpdate(info, { onLearnMore: openUpdatePage });
+    let choice;
+    if (info && info.qtUpgrade) {
+      choice = await iosAlert({
+        title: `Upgrade to yourLyrics ${info.version} (Qt 6)`,
+        message:
+          `The Electron version of yourLyrics is now deprecated and will no longer receive updates. ` +
+          `yourLyrics ${info.version} is a new native Qt 6 version with better performance and ongoing support.\n\n` +
+          `Would you like to upgrade to Qt 6 or stay on the deprecated Electron version?`,
+        actions: [
+          { text: 'Stay on Electron', style: 'cancel', value: 'later' },
+          { text: 'Upgrade to Qt 6', style: 'default', value: 'update' }
+        ]
+      });
+    } else {
+      // The card shows the notes in full, so there is nothing to flatten here:
+      // dismissing the sheet is the "later" answer.
+      choice = await presentUpdate(info, { onLearnMore: openUpdatePage });
+    }
     if (choice === 'update') {
       await startUpdate();
     } else {

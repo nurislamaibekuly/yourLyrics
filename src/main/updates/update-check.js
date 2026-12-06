@@ -72,17 +72,25 @@ async function fetchLatestRelease() {
   if (!body || typeof body.tag_name !== 'string') {
     return null;
   }
+  const version = body.tag_name.replace(/^v/, '');
+  const assets = Array.isArray(body.assets) ? body.assets : [];
+  // Releases starting at v0.6.0 (or any release without an electron-updater
+  // latest*.yml feed) are native Qt 6 builds that cannot be installed through
+  // electron-updater; the user must download them from the release page.
+  const hasElectronFeed = assets.some(
+    asset => typeof asset?.name === 'string' && /^latest.*\.yml$/i.test(asset.name)
+  );
+  const qtUpgrade = isNewerVersion(version, '0.5.99') || !hasElectronFeed;
   return {
-    version: body.tag_name.replace(/^v/, ''),
+    version,
     notes: typeof body.body === 'string' ? body.body : '',
     // The update card shows this where iOS Settings shows the download size;
     // the installer assets are the bulk of it, so their total is the honest
     // number to quote.
-    size: Array.isArray(body.assets)
-      ? body.assets.reduce((total, asset) =>
-          total + (Number.isFinite(asset && asset.size) ? asset.size : 0), 0)
-      : 0,
-    htmlUrl: typeof body.html_url === 'string' ? body.html_url : ''
+    size: assets.reduce((total, asset) =>
+      total + (Number.isFinite(asset && asset.size) ? asset.size : 0), 0),
+    htmlUrl: typeof body.html_url === 'string' ? body.html_url : '',
+    qtUpgrade
   };
 }
 
@@ -105,7 +113,8 @@ async function checkForUpdate() {
     version: release.version,
     notes: release.notes,
     size: release.size,
-    currentVersion
+    currentVersion,
+    qtUpgrade: Boolean(release.qtUpgrade)
   };
 }
 
@@ -129,7 +138,7 @@ function registerUpdateCheckIpc() {
     if (!release) {
       return { ok: false, mode: 'none' };
     }
-    if (!canAutoUpdate()) {
+    if (release.qtUpgrade || !canAutoUpdate()) {
       shell.openExternal(release.htmlUrl).catch(() => {});
       return { ok: true, mode: 'browser' };
     }
