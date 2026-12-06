@@ -1,0 +1,96 @@
+#pragma once
+
+#include <QElapsedTimer>
+#include <QObject>
+#if QT_CONFIG(process)
+#include <QProcess>
+#endif
+#include <QString>
+#include <QTimer>
+
+#include <array>
+
+// Native macOS CoreAudio loudness tap controller for the backdrop.
+// Spawns vendor/loudness-tap/build/loudness-tap <bundle-id> and runs amlbg's
+// SpectrumPower smoothing to drive backdrop zoom, contrast, and saturation.
+class LoudnessTap final : public QObject
+{
+    Q_OBJECT
+
+    Q_PROPERTY(bool enabled READ enabled WRITE setEnabled NOTIFY enabledChanged)
+    Q_PROPERTY(double gain READ gain WRITE setGain NOTIFY gainChanged)
+    Q_PROPERTY(bool active READ active NOTIFY reactiveChanged)
+    Q_PROPERTY(double spectrumScale READ spectrumScale NOTIFY reactiveChanged)
+    Q_PROPERTY(double contrastBoost READ contrastBoost NOTIFY reactiveChanged)
+    Q_PROPERTY(double saturationBoost READ saturationBoost NOTIFY reactiveChanged)
+
+public:
+    explicit LoudnessTap(QObject *parent = nullptr);
+    ~LoudnessTap() override;
+
+    static QString resolveHelperPath();
+
+    void start();
+    void stop();
+    void setTargetBundleId(const QString &bundleId);
+
+    bool enabled() const { return m_enabled; }
+    void setEnabled(bool enabled);
+
+    double gain() const { return m_gain; }
+    void setGain(double gain);
+
+    bool active() const { return m_active; }
+    double spectrumScale() const { return m_spectrumScale; }
+    double contrastBoost() const { return m_contrastBoost; }
+    double saturationBoost() const { return m_saturationBoost; }
+
+    // Advance amlbg's SpectrumPower filter by dt seconds (called from Backdrop FrameAnimation).
+    Q_INVOKABLE void step(double dt, bool exciting);
+
+signals:
+    void enabledChanged();
+    void gainChanged();
+    void reactiveChanged();
+
+private:
+    static bool isValidBundleId(const QString &source);
+    static double readDefaultPulseGain();
+
+    void startChild();
+    void stopChild();
+    void handleStdout();
+    void handleLine(const QByteArray &line);
+    double laneLevel(double raw) const;
+
+#if QT_CONFIG(process)
+    QProcess *m_process = nullptr;
+#endif
+    QByteArray m_stdoutBuffer;
+    QTimer m_restartTimer;
+
+    QString m_helperPath;
+    QString m_targetBundleId;
+    QString m_pendingBundleId;
+    quint64 m_generation = 0;
+    bool m_started = false;
+    bool m_stopping = false;
+    bool m_warnedMissing = false;
+
+    bool m_enabled = true;
+    double m_gain = 0.25;
+
+    // Raw 0..1 bands from loudness-tap + freshness timer (200 ms window).
+    std::array<double, 4> m_rawBands{0.0, 0.0, 0.0, 0.0}; // low, mid, high, overall
+    QElapsedTimer m_sampleAge;
+    bool m_hasSample = false;
+
+    // amlbg SpectrumPower state.
+    std::array<double, 4> m_levels{0.0, 0.0, 0.0, 0.0};
+    std::array<double, 4> m_smoothed{0.0, 0.0, 0.0, 0.0};
+
+    bool m_active = false;
+    double m_spectrumScale = 1.0;
+    double m_contrastBoost = 1.0;
+    double m_saturationBoost = 0.0;
+};

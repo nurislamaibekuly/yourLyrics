@@ -125,20 +125,13 @@ export function buildUpdateCard(info, handlers = {}) {
   meta.className = 'update-card__meta';
   const title = document.createElement('div');
   title.className = 'update-card__title';
-  title.textContent = info.qtUpgrade
-    ? `yourLyrics ${info.version} (Qt 6)`
-    : `yourLyrics ${info.version}`;
+  title.textContent = `yourLyrics ${info.version}`;
   const subtitle = document.createElement('div');
   subtitle.className = 'update-card__subtitle';
-  subtitle.textContent = info.qtUpgrade
-    ? 'Native Qt 6 · Electron deprecated'
-    : (downloadSize(info) || 'Version ' + info.version);
+  subtitle.textContent = downloadSize(info) || 'Version ' + info.version;
   meta.append(title, subtitle);
   header.append(icon, meta);
-  const cardNotes = info.qtUpgrade
-    ? `The Electron version of yourLyrics is deprecated. Upgrade to the new native Qt 6 release.\n\n${info.notes || ''}`.trim()
-    : info.notes;
-  card.append(header, notesElement(cardNotes));
+  card.append(header, notesElement(info.notes));
 
   const learn = document.createElement('button');
   learn.type = 'button';
@@ -154,7 +147,7 @@ export function buildUpdateCard(info, handlers = {}) {
   const update = document.createElement('button');
   update.type = 'button';
   update.className = 'update-action update-action--primary';
-  update.textContent = info.qtUpgrade ? 'Upgrade to Qt 6' : 'Update Now';
+  update.textContent = 'Update Now';
   update.addEventListener('click', () => handlers.onUpdate?.());
   actions.append(update);
 
@@ -162,7 +155,7 @@ export function buildUpdateCard(info, handlers = {}) {
     const later = document.createElement('button');
     later.type = 'button';
     later.className = 'update-action';
-    later.textContent = info.qtUpgrade ? 'Stay on Electron' : 'Remind Me Later';
+    later.textContent = 'Remind Me Later';
     later.addEventListener('click', () => handlers.onLater?.());
     actions.append(later);
   }

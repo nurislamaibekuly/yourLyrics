@@ -1,0 +1,22 @@
+<RCC>
+  <qresource prefix="/shared">
+    <file alias="fonts/SF-Pro-Display-Regular.otf">fonts/SF-Pro-Display-Regular.otf</file>
+    <file alias="fonts/SF-Pro-Display-Medium.otf">fonts/SF-Pro-Display-Medium.otf</file>
+    <file alias="fonts/SF-Pro-Display-Semibold.otf">fonts/SF-Pro-Display-Semibold.otf</file>
+    <file alias="fonts/SF-Pro-Display-Bold.otf">fonts/SF-Pro-Display-Bold.otf</file>
+    <file alias="fonts/SF-Pro-Display-Heavy.otf">fonts/SF-Pro-Display-Heavy.otf</file>
+    <file alias="fonts/SF-Arabic.ttf">fonts/SF-Arabic.ttf</file>
+    <file alias="icons/icon_speaker.svg">icons/icon_speaker.svg</file>
+    <file alias="fallback.png">fallback.png</file>
+    <file alias="icon.png">icon.png</file>
+    <file alias="icons/dots.svg">icons/dots.svg</file>
+    <file alias="icons/lyricson.svg">icons/lyricson.svg</file>
+    <file alias="icons/lyricsoff.svg">icons/lyricsoff.svg</file>
+    <file alias="icons/translation.svg">icons/translation.svg</file>
+    <file alias="icons/window-close.png">icons/window-close.png</file>
+    <file alias="icons/window-minimize.png">icons/window-minimize.png</file>
+    <file alias="icons/window-maximize.png">icons/window-maximize.png</file>
+    <file alias="icons/window-restore.png">icons/window-restore.png</file>
+    <file alias="icons/window-pin.png">icons/window-pin.png</file>
+  </qresource>
+</RCC>

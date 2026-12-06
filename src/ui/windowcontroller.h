@@ -1,0 +1,37 @@
+#pragma once
+
+#include <QObject>
+#include <QHash>
+#include <QPointer>
+#include <QRect>
+#include <QWindow>
+
+class WindowController final : public QObject {
+    Q_OBJECT
+public:
+    using QObject::QObject;
+    Q_INVOKABLE void applyStyle(QWindow *window, const QString &style);
+    Q_INVOKABLE bool beginResize(QWindow *window, int edges, const QPointF &globalPosition);
+    Q_INVOKABLE bool beginMove(QWindow *window, const QPointF &globalPosition);
+    Q_INVOKABLE void updateDrag(const QPointF &globalPosition);
+    Q_INVOKABLE void endDrag();
+    static QRect resizedGeometry(const QRect &start, Qt::Edges edges, const QPoint &delta,
+                                 const QSize &minimum, const QSize &maximum);
+protected:
+    bool eventFilter(QObject *object, QEvent *event) override;
+private:
+    struct State {
+        bool portrait = false;
+        bool restoring = false;
+        bool initialized = false;
+        QRect desktop;
+        Qt::WindowStates desktopState;
+        quint64 generation = 0;
+    };
+    void finishStyle(QWindow *window, const QString &style, quint64 generation);
+    QHash<QWindow *, State> m_states;
+    QPointer<QWindow> m_dragWindow;
+    QRect m_dragStart;
+    QPoint m_dragOrigin;
+    Qt::Edges m_dragEdges;
+};

@@ -1,0 +1,480 @@
+#include "app/appsettings.h"
+#include "lyrics/lyricsprovider.h"
+
+#include <QCoreApplication>
+#include <QDebug>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFileInfo>
+#if QT_CONFIG(process)
+#include <QProcess>
+#endif
+#include <QUrl>
+#ifdef Q_OS_ANDROID
+#include <QJniObject>
+#endif
+
+#include <algorithm>
+#include <cmath>
+
+namespace {
+
+bool detectAndroidTv()
+{
+#ifdef Q_OS_ANDROID
+    QJniObject ctx = QNativeInterface::QAndroidApplication::context();
+    if (!ctx.isValid())
+        return false;
+    return QJniObject::callStaticMethod<jboolean>(
+        "com/nurislamaibekuly/yourlyrics/ImmersiveHelper",
+        "isAndroidTv",
+        "(Landroid/content/Context;)Z",
+        ctx.object());
+#else
+    return false;
+#endif
+}
+
+QString defaultUiStyle()
+{
+#ifdef Q_OS_ANDROID
+    return QStringLiteral("auto");
+#else
+    return QStringLiteral("macos");
+#endif
+}
+
+QString normalizeUiStyle(const QString &value)
+{
+    static const QStringList kAllowed = {
+        QStringLiteral("auto"),
+        QStringLiteral("macos"),
+        QStringLiteral("ios"),
+        QStringLiteral("ipados"),
+        QStringLiteral("tvos"),
+    };
+    return kAllowed.contains(value) ? value : defaultUiStyle();
+}
+
+QString normalizeFontFamily(const QString &value)
+{
+    static const QStringList kAllowed = {
+        QStringLiteral("sf-pro"),
+        QStringLiteral("system"),
+        QStringLiteral("rounded"),
+        QStringLiteral("serif"),
+        QStringLiteral("mono"),
+    };
+    return kAllowed.contains(value) ? value : QStringLiteral("sf-pro");
+}
+
+int normalizeLyricsWeight(int weight)
+{
+    static constexpr int kWeights[] = {400, 500, 700, 800};
+    int best = 700;
+    int bestDist = 10000;
+    for (int w : kWeights) {
+        const int d = std::abs(w - weight);
+        if (d < bestDist) {
+            bestDist = d;
+            best = w;
+        }
+    }
+    return best;
+}
+
+QString normalizeTextCase(const QString &value)
+{
+    if (value == QLatin1String("uppercase") || value == QLatin1String("lowercase"))
+        return value;
+    return QStringLiteral("original");
+}
+
+} // namespace
+
+AppSettings::AppSettings(QObject *parent)
+    : QObject(parent)
+    , m_isAndroidTv(detectAndroidTv())
+    , m_uiStyle(normalizeUiStyle(m_settings.value(QStringLiteral("appearance/uiStyle"), defaultUiStyle()).toString()))
+    , m_uiTheme(m_settings.value(QStringLiteral("appearance/uiTheme"), QStringLiteral("dark")).toString())
+    , m_liquidGlass(m_settings.value(QStringLiteral("appearance/liquidGlass"), true).toBool())
+    , m_fontFamily(normalizeFontFamily(m_settings.value(QStringLiteral("typography/fontFamily"), QStringLiteral("sf-pro")).toString()))
+    , m_lyricsWeight(normalizeLyricsWeight(m_settings.value(QStringLiteral("typography/lyricsWeight"), 700).toInt()))
+    , m_lyricsTextCase(normalizeTextCase(m_settings.value(QStringLiteral("typography/lyricsTextCase"), QStringLiteral("original")).toString()))
+    , m_lyricsFontVh(std::clamp(m_settings.value(QStringLiteral("typography/lyricsFontVh"), 5.0).toDouble(), 3.5, 8.0))
+    , m_lyricsSpacing(std::clamp(m_settings.value(QStringLiteral("typography/lyricsSpacing"), 1.0).toDouble(), 0.5, 1.8))
+    , m_pinned(m_settings.value(QStringLiteral("window/pinned"), false).toBool())
+    , m_backdropPulse(m_settings.value(QStringLiteral("backdrop/pulse"), true).toBool())
+    , m_loudnessGain(std::clamp(m_settings.value(QStringLiteral("backdrop/loudnessGain"), 0.25).toDouble(), 0.0, 1.0))
+    , m_animatedCovers(m_settings.value(QStringLiteral("artwork/animatedCovers"), true).toBool())
+    , m_bleedArtwork(m_settings.value(QStringLiteral("artwork/bleedArtwork"), false).toBool())
+    , m_lineScale(m_settings.value(QStringLiteral("lyrics/lineScale"), false).toBool())
+    , m_enhancedLineContrast(m_settings.value(QStringLiteral("lyrics/enhancedLineContrast"), true).toBool())
+    , m_accelerateFill(m_settings.value(QStringLiteral("lyrics/accelerateFill"), true).toBool())
+    , m_lyricsOffsetMs(std::clamp(m_settings.value(QStringLiteral("lyrics/offsetMs"), 0).toInt(), -2000, 2000))
+    , m_tapToSeek(m_settings.value(QStringLiteral("lyrics/tapToSeek"), true).toBool())
+    , m_swapPronunciation(m_settings.value(QStringLiteral("lyrics/swapPronunciation"), false).toBool())
+{
+    if (m_uiTheme != QStringLiteral("dark") && m_uiTheme != QStringLiteral("light"))
+        m_uiTheme = QStringLiteral("dark");
+    loadStyleLyricsSettings(false);
+    qInfo() << "[settings] loaded style=" << m_uiStyle
+            << "theme=" << m_uiTheme
+            << "liquidGlass=" << m_liquidGlass
+            << "font=" << m_fontFamily
+            << "weight=" << m_lyricsWeight
+            << "bleed=" << m_bleedArtwork
+            << "blur=" << m_lineBlur;
+}
+
+bool AppSettings::isTvosStyle() const
+{
+    return m_uiStyle == QLatin1String("tvos")
+        || (m_uiStyle == QLatin1String("auto") && m_isAndroidTv);
+}
+
+QString AppSettings::lyricsToggleKey(const QString &name) const
+{
+    return isTvosStyle()
+        ? (QStringLiteral("lyrics/tvos/") + name)
+        : (QStringLiteral("lyrics/") + name);
+}
+
+void AppSettings::loadStyleLyricsSettings(bool emitSignals)
+{
+    const bool tvos = isTvosStyle();
+    const bool nextBlur = m_settings.value(lyricsToggleKey(QStringLiteral("lineBlur")), !tvos).toBool();
+    const bool nextFade = m_settings.value(lyricsToggleKey(QStringLiteral("lineFadeTransition")), true).toBool();
+    const bool nextFadeCompleted = m_settings.value(lyricsToggleKey(QStringLiteral("fadeCompletedLines")), tvos).toBool();
+
+    const bool blurChanged = (m_lineBlur != nextBlur);
+    const bool fadeChanged = (m_lineFadeTransition != nextFade);
+    const bool fadeCompletedChanged = (m_fadeCompletedLines != nextFadeCompleted);
+
+    m_lineBlur = nextBlur;
+    m_lineFadeTransition = nextFade;
+    m_fadeCompletedLines = nextFadeCompleted;
+
+    if (!emitSignals)
+        return;
+    if (blurChanged) emit lineBlurChanged();
+    if (fadeChanged) emit lineFadeTransitionChanged();
+    if (fadeCompletedChanged) emit fadeCompletedLinesChanged();
+}
+
+void AppSettings::setUiTheme(const QString &theme)
+{
+    const QString normalized = (theme == QStringLiteral("light"))
+        ? QStringLiteral("light")
+        : QStringLiteral("dark");
+    if (m_uiTheme == normalized)
+        return;
+    m_uiTheme = normalized;
+    m_settings.setValue(QStringLiteral("appearance/uiTheme"), m_uiTheme);
+    emit uiThemeChanged();
+}
+
+void AppSettings::setUiStyle(const QString &style)
+{
+    const QString normalized = normalizeUiStyle(style);
+    if (m_uiStyle == normalized)
+        return;
+    const bool wasTvos = isTvosStyle();
+    m_uiStyle = normalized;
+    m_settings.setValue(QStringLiteral("appearance/uiStyle"), m_uiStyle);
+    if (wasTvos != isTvosStyle())
+        loadStyleLyricsSettings(true);
+    emit uiStyleChanged();
+}
+
+void AppSettings::setLiquidGlass(bool enabled)
+{
+    if (m_liquidGlass == enabled)
+        return;
+    m_liquidGlass = enabled;
+    m_settings.setValue(QStringLiteral("appearance/liquidGlass"), m_liquidGlass);
+    emit liquidGlassChanged();
+}
+
+void AppSettings::setFontFamily(const QString &family)
+{
+    const QString normalized = normalizeFontFamily(family);
+    if (m_fontFamily == normalized)
+        return;
+    m_fontFamily = normalized;
+    m_settings.setValue(QStringLiteral("typography/fontFamily"), m_fontFamily);
+    emit fontFamilyChanged();
+}
+
+void AppSettings::setLyricsWeight(int weight)
+{
+    const int normalized = normalizeLyricsWeight(weight);
+    if (m_lyricsWeight == normalized)
+        return;
+    m_lyricsWeight = normalized;
+    m_settings.setValue(QStringLiteral("typography/lyricsWeight"), m_lyricsWeight);
+    emit lyricsWeightChanged();
+}
+
+void AppSettings::setLyricsTextCase(const QString &textCase)
+{
+    const QString normalized = normalizeTextCase(textCase);
+    if (m_lyricsTextCase == normalized)
+        return;
+    m_lyricsTextCase = normalized;
+    m_settings.setValue(QStringLiteral("typography/lyricsTextCase"), m_lyricsTextCase);
+    emit lyricsTextCaseChanged();
+}
+
+void AppSettings::setLyricsFontVh(double vh)
+{
+    const double clamped = std::clamp(std::isfinite(vh) ? vh : 5.0, 3.5, 8.0);
+    if (qFuzzyCompare(m_lyricsFontVh, clamped))
+        return;
+    m_lyricsFontVh = clamped;
+    m_settings.setValue(QStringLiteral("typography/lyricsFontVh"), m_lyricsFontVh);
+    emit lyricsFontVhChanged();
+}
+
+void AppSettings::setLyricsSpacing(double spacing)
+{
+    const double clamped = std::clamp(std::isfinite(spacing) ? spacing : 1.0, 0.5, 1.8);
+    if (qFuzzyCompare(m_lyricsSpacing, clamped))
+        return;
+    m_lyricsSpacing = clamped;
+    m_settings.setValue(QStringLiteral("typography/lyricsSpacing"), m_lyricsSpacing);
+    emit lyricsSpacingChanged();
+}
+
+void AppSettings::setPinned(bool enabled)
+{
+    if (m_pinned == enabled)
+        return;
+    m_pinned = enabled;
+    m_settings.setValue(QStringLiteral("window/pinned"), m_pinned);
+    emit pinnedChanged();
+}
+
+void AppSettings::setBackdropPulse(bool enabled)
+{
+    if (m_backdropPulse == enabled)
+        return;
+    m_backdropPulse = enabled;
+    m_settings.setValue(QStringLiteral("backdrop/pulse"), m_backdropPulse);
+    emit backdropPulseChanged();
+}
+
+void AppSettings::setLoudnessGain(double gain)
+{
+    const double clamped = std::clamp(std::isfinite(gain) ? gain : 0.25, 0.0, 1.0);
+    if (qFuzzyCompare(m_loudnessGain + 1.0, clamped + 1.0))
+        return;
+    m_loudnessGain = clamped;
+    m_settings.setValue(QStringLiteral("backdrop/loudnessGain"), m_loudnessGain);
+    emit loudnessGainChanged();
+}
+
+void AppSettings::setAnimatedCovers(bool enabled)
+{
+    if (m_animatedCovers == enabled)
+        return;
+    m_animatedCovers = enabled;
+    m_settings.setValue(QStringLiteral("artwork/animatedCovers"), m_animatedCovers);
+    emit animatedCoversChanged();
+}
+
+void AppSettings::setBleedArtwork(bool enabled)
+{
+    if (m_bleedArtwork == enabled)
+        return;
+    m_bleedArtwork = enabled;
+    m_settings.setValue(QStringLiteral("artwork/bleedArtwork"), m_bleedArtwork);
+    emit bleedArtworkChanged();
+}
+
+void AppSettings::setLineBlur(bool enabled)
+{
+    if (m_lineBlur == enabled)
+        return;
+    m_lineBlur = enabled;
+    m_settings.setValue(lyricsToggleKey(QStringLiteral("lineBlur")), m_lineBlur);
+    emit lineBlurChanged();
+}
+
+void AppSettings::setLineScale(bool enabled)
+{
+    if (m_lineScale == enabled)
+        return;
+    m_lineScale = enabled;
+    m_settings.setValue(QStringLiteral("lyrics/lineScale"), m_lineScale);
+    emit lineScaleChanged();
+}
+
+void AppSettings::setLineFadeTransition(bool enabled)
+{
+    if (m_lineFadeTransition == enabled)
+        return;
+    m_lineFadeTransition = enabled;
+    m_settings.setValue(lyricsToggleKey(QStringLiteral("lineFadeTransition")), m_lineFadeTransition);
+    emit lineFadeTransitionChanged();
+}
+
+void AppSettings::setEnhancedLineContrast(bool enabled)
+{
+    if (m_enhancedLineContrast == enabled)
+        return;
+    m_enhancedLineContrast = enabled;
+    m_settings.setValue(QStringLiteral("lyrics/enhancedLineContrast"), m_enhancedLineContrast);
+    emit enhancedLineContrastChanged();
+}
+
+void AppSettings::setFadeCompletedLines(bool enabled)
+{
+    if (m_fadeCompletedLines == enabled)
+        return;
+    m_fadeCompletedLines = enabled;
+    m_settings.setValue(lyricsToggleKey(QStringLiteral("fadeCompletedLines")), m_fadeCompletedLines);
+    emit fadeCompletedLinesChanged();
+}
+
+void AppSettings::setAccelerateFill(bool enabled)
+{
+    if (m_accelerateFill == enabled)
+        return;
+    m_accelerateFill = enabled;
+    m_settings.setValue(QStringLiteral("lyrics/accelerateFill"), m_accelerateFill);
+    emit accelerateFillChanged();
+}
+
+void AppSettings::setLyricsOffsetMs(int ms)
+{
+    const int clamped = std::clamp(ms, -2000, 2000);
+    if (m_lyricsOffsetMs == clamped)
+        return;
+    m_lyricsOffsetMs = clamped;
+    m_settings.setValue(QStringLiteral("lyrics/offsetMs"), m_lyricsOffsetMs);
+    emit lyricsOffsetMsChanged();
+}
+
+void AppSettings::setTapToSeek(bool enabled)
+{
+    if (m_tapToSeek == enabled)
+        return;
+    m_tapToSeek = enabled;
+    m_settings.setValue(QStringLiteral("lyrics/tapToSeek"), m_tapToSeek);
+    emit tapToSeekChanged();
+}
+
+void AppSettings::setSwapPronunciation(bool enabled)
+{
+    if (m_swapPronunciation == enabled)
+        return;
+    m_swapPronunciation = enabled;
+    m_settings.setValue(QStringLiteral("lyrics/swapPronunciation"), m_swapPronunciation);
+    emit swapPronunciationChanged();
+}
+
+void AppSettings::resetDefaults()
+{
+    setUiTheme(QStringLiteral("dark"));
+    setUiStyle(defaultUiStyle());
+    setLiquidGlass(true);
+    setFontFamily(QStringLiteral("sf-pro"));
+    setLyricsWeight(700);
+    setLyricsTextCase(QStringLiteral("original"));
+    setLyricsFontVh(5.0);
+    setLyricsSpacing(1.0);
+    setPinned(false);
+    setBackdropPulse(true);
+    setLoudnessGain(0.25);
+    setAnimatedCovers(true);
+    setBleedArtwork(false);
+    m_settings.remove(QStringLiteral("lyrics/tvos/lineBlur"));
+    m_settings.remove(QStringLiteral("lyrics/tvos/lineFadeTransition"));
+    m_settings.remove(QStringLiteral("lyrics/tvos/fadeCompletedLines"));
+    m_settings.remove(QStringLiteral("lyrics/tvos/accelerateFill"));
+    setLineBlur(true);
+    setLineScale(false);
+    setLineFadeTransition(true);
+    setEnhancedLineContrast(true);
+    setFadeCompletedLines(false);
+    setAccelerateFill(true);
+    setLyricsOffsetMs(0);
+    setTapToSeek(true);
+    setSwapPronunciation(false);
+    m_settings.sync();
+    qInfo() << "[settings] reset to defaults";
+}
+
+void AppSettings::openCacheFolder()
+{
+    const QString path = LyricsProvider::cacheDirectory();
+    QDir().mkpath(path);
+    QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+}
+
+int AppSettings::clearCache()
+{
+    const QString path = LyricsProvider::cacheDirectory();
+    QDir dir(path);
+    if (!dir.exists())
+        return 0;
+    int removed = 0;
+    const QFileInfoList entries = dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot);
+    for (const QFileInfo &fi : entries) {
+        if (dir.remove(fi.fileName()))
+            ++removed;
+    }
+    qInfo() << "[settings] cleared cache files:" << removed;
+    return removed;
+}
+
+void AppSettings::pickLyricsFile()
+{
+#if defined(Q_OS_MACOS) && QT_CONFIG(process)
+    auto *proc = new QProcess(this);
+    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+        [this, proc](int exitCode, QProcess::ExitStatus status) {
+            const QString path = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
+            proc->deleteLater();
+            if (status == QProcess::NormalExit && exitCode == 0 && !path.isEmpty())
+                emit lyricsFilePicked(QUrl::fromLocalFile(path));
+        });
+    proc->start(QStringLiteral("/usr/bin/osascript"), {
+        QStringLiteral("-e"),
+        QStringLiteral("POSIX path of (choose file with prompt \"Open Lyrics File\")"),
+    });
+#elif defined(Q_OS_WIN) && QT_CONFIG(process)
+    auto *proc = new QProcess(this);
+    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+        [this, proc](int exitCode, QProcess::ExitStatus status) {
+            const QString path = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
+            proc->deleteLater();
+            if (status == QProcess::NormalExit && exitCode == 0 && !path.isEmpty())
+                emit lyricsFilePicked(QUrl::fromLocalFile(path));
+        });
+    proc->start(QStringLiteral("powershell"), {
+        QStringLiteral("-NoProfile"), QStringLiteral("-STA"), QStringLiteral("-Command"),
+        QStringLiteral("Add-Type -AssemblyName System.Windows.Forms;"
+                       "$d=New-Object System.Windows.Forms.OpenFileDialog;"
+                       "$d.Title='Open Lyrics File';"
+                       "$d.Filter='Lyrics files (*.ttml;*.xml;*.lrc;*.qrc)|*.ttml;*.xml;*.lrc;*.qrc|All files (*.*)|*.*';"
+                       "if($d.ShowDialog() -eq 'OK'){Write-Output $d.FileName}"),
+    });
+#elif defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID) && QT_CONFIG(process)
+    auto *proc = new QProcess(this);
+    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+        [this, proc](int exitCode, QProcess::ExitStatus status) {
+            const QString path = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
+            proc->deleteLater();
+            if (status == QProcess::NormalExit && exitCode == 0 && !path.isEmpty())
+                emit lyricsFilePicked(QUrl::fromLocalFile(path));
+        });
+    proc->start(QStringLiteral("zenity"), {
+        QStringLiteral("--file-selection"),
+        QStringLiteral("--title=Open Lyrics File"),
+        QStringLiteral("--file-filter=Lyrics files | *.ttml *.xml *.lrc *.qrc"),
+        QStringLiteral("--file-filter=All files | *"),
+    });
+#endif
+}

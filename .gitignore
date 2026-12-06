@@ -1,13 +1,10 @@
-node_modules/
-dist/
-out/
 build/
-models/
+build-*/
+out/
+.idea/
 ignore/
 .DS_Store
 *.log
 
 # JVM crash dumps
 hs_err_pid*.log
-
-ignore/
