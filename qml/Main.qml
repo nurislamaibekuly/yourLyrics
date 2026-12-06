@@ -113,7 +113,7 @@ Window {
         : appTheme.windowRadius
     readonly property bool remoteNavigation: isAndroidTv || effectiveUiStyle === "tvos"
     property bool remoteFocusVisible: isAndroidTv
-    property string remotePlayerTarget: "menu"
+    property string remotePlayerTarget: "progress"
     property string remoteBottomTarget: "menu"
     property bool backHandled: false
     readonly property bool tvSettingsOpen: (settingsSheet.visible && settingsSheet.fullScreen)
@@ -199,7 +199,7 @@ Window {
     }
 
     onEffectiveUiStyleChanged: {
-        remotePlayerTarget = "menu"
+        remotePlayerTarget = "progress"
         remoteBottomTarget = "menu"
     }
 
@@ -401,6 +401,64 @@ Window {
         }
 
         Keys.onPressed: function (event) {
+            const wasIdle = mainWindow.controlsIdle
+            const accept = mainWindow.isRemoteSelectKey(event.key)
+            const direction = event.key === Qt.Key_Up || event.key === Qt.Key_Down
+                || event.key === Qt.Key_Left || event.key === Qt.Key_Right
+            const onPlayer = !mainWindow.anySheetOpen && !appAlertView.visible && !appMenuView.visible
+
+            // Hardware media keys on TV / Bluetooth remotes
+            if (event.key === Qt.Key_MediaTogglePlayPause && !event.isAutoRepeat) {
+                if (playerBackend.controlsAvailable) playerBackend.togglePlay()
+                event.accepted = true
+                return
+            }
+            if (event.key === Qt.Key_MediaPlay && !event.isAutoRepeat) {
+                if (playerBackend.controlsAvailable) playerBackend.play()
+                event.accepted = true
+                return
+            }
+            if (event.key === Qt.Key_MediaPause && !event.isAutoRepeat) {
+                if (playerBackend.controlsAvailable) playerBackend.pause()
+                event.accepted = true
+                return
+            }
+            if (event.key === Qt.Key_MediaPrevious && !event.isAutoRepeat) {
+                if (playerBackend.controlsAvailable) playerBackend.previous()
+                event.accepted = true
+                return
+            }
+            if (event.key === Qt.Key_MediaNext && !event.isAutoRepeat) {
+                if (playerBackend.controlsAvailable) playerBackend.next()
+                event.accepted = true
+                return
+            }
+
+            // Inactive TV remote shortcuts:
+            // - Left / Right skip previous / next track WITHOUT waking controls from inactive.
+            // - Center button toggles play/pause, wakes controls, and focuses the playback slider.
+            if (mainWindow.remoteNavigation && onPlayer && wasIdle) {
+                if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
+                    if (!event.isAutoRepeat && playerBackend.controlsAvailable) {
+                        if (event.key === Qt.Key_Left) playerBackend.previous()
+                        else playerBackend.next()
+                    }
+                    event.accepted = true
+                    return
+                }
+                if (accept) {
+                    if (!event.isAutoRepeat) {
+                        mainWindow.remoteFocusVisible = true
+                        mainWindow.remotePlayerTarget = "progress"
+                        mainWindow.wakeIosControls()
+                        if (playerBackend.controlsAvailable)
+                            playerBackend.togglePlay()
+                    }
+                    event.accepted = true
+                    return
+                }
+            }
+
             mainWindow.wakeIosControls()
             if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
                 event.accepted = true
@@ -417,9 +475,6 @@ Window {
                     return
                 }
             }
-            const accept = mainWindow.isRemoteSelectKey(event.key)
-            const direction = event.key === Qt.Key_Up || event.key === Qt.Key_Down
-                || event.key === Qt.Key_Left || event.key === Qt.Key_Right
             if (mainWindow.remoteNavigation && (accept || direction)) {
                 event.accepted = true
                 mainWindow.remoteFocusVisible = true

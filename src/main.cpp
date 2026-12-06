@@ -111,7 +111,7 @@ int main(int argc, char *argv[])
     qInfo() << "[app] Starting yourLyrics" << "Qt" << qVersion();
     QGuiApplication::setApplicationName(QStringLiteral("yourLyrics"));
     QGuiApplication::setApplicationDisplayName(QStringLiteral("yourLyrics"));
-    QGuiApplication::setApplicationVersion(QStringLiteral("0.6.0"));
+    QGuiApplication::setApplicationVersion(QStringLiteral("0.6.1"));
     QGuiApplication::setOrganizationName(QStringLiteral("yourLyrics"));
     QGuiApplication::setOrganizationDomain(QStringLiteral("yourlyrics.necois.fun"));
     QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/shared/icon.png")));
