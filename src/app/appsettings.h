@@ -42,6 +42,7 @@ class AppSettings : public QObject
     Q_PROPERTY(int lyricsOffsetMs READ lyricsOffsetMs WRITE setLyricsOffsetMs NOTIFY lyricsOffsetMsChanged)
     Q_PROPERTY(bool tapToSeek READ tapToSeek WRITE setTapToSeek NOTIFY tapToSeekChanged)
     Q_PROPERTY(bool swapPronunciation READ swapPronunciation WRITE setSwapPronunciation NOTIFY swapPronunciationChanged)
+    Q_PROPERTY(bool animatePronunciation READ animatePronunciation WRITE setAnimatePronunciation NOTIFY animatePronunciationChanged)
 
 public:
     explicit AppSettings(QObject *parent = nullptr);
@@ -114,6 +115,9 @@ public:
     bool swapPronunciation() const { return m_swapPronunciation; }
     void setSwapPronunciation(bool enabled);
 
+    bool animatePronunciation() const { return m_animatePronunciation; }
+    void setAnimatePronunciation(bool enabled);
+
     Q_INVOKABLE void resetDefaults();
     Q_INVOKABLE void openCacheFolder();
     Q_INVOKABLE int clearCache();
@@ -142,6 +146,7 @@ signals:
     void lyricsOffsetMsChanged();
     void tapToSeekChanged();
     void swapPronunciationChanged();
+    void animatePronunciationChanged();
     void lyricsFilePicked(const QUrl &url);
 
 private:
@@ -177,4 +182,5 @@ private:
     int m_lyricsOffsetMs = 0;
     bool m_tapToSeek = true;
     bool m_swapPronunciation = false;
+    bool m_animatePronunciation = false;
 };

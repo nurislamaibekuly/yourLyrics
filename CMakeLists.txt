@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(yourLyrics VERSION 0.6.1 LANGUAGES CXX)
+project(yourLyrics VERSION 0.6.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -41,6 +41,8 @@ qt_add_executable(yourLyrics
     src/media/loudnesstap.h
     src/ui/motioncurves.cpp
     src/ui/motioncurves.h
+    src/ui/numerictextitem.cpp
+    src/ui/numerictextitem.h
     src/ui/windowcontroller.cpp
     src/ui/windowcontroller.h
 )
@@ -127,6 +129,8 @@ qt_add_shaders(yourLyrics "amlbg_shaders"
         assets/shaders/solarium_glass.frag
         assets/shaders/artwork_mask.frag
         assets/shaders/extended_artwork.frag
+        assets/shaders/numeric_text.vert
+        assets/shaders/numeric_text.frag
         assets/shaders/share_pill.frag
         assets/shaders/share_stage_mask.frag
         assets/shaders/soft_shadow.frag
@@ -270,6 +274,7 @@ if(TARGET Qt6::Multimedia)
 endif()
 
 if(ANDROID)
+    math(EXPR ANDROID_VERSION_CODE "${PROJECT_VERSION_MAJOR} * 10000 + ${PROJECT_VERSION_MINOR} * 100 + ${PROJECT_VERSION_PATCH}")
     set_target_properties(yourLyrics PROPERTIES
         QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/android"
         QT_ANDROID_PACKAGE_NAME "com.nurislamaibekuly.yourlyrics"
@@ -278,7 +283,7 @@ if(ANDROID)
         QT_ANDROID_TARGET_SDK_VERSION 36
         QT_ANDROID_COMPILE_SDK_VERSION 36
         QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
-        QT_ANDROID_VERSION_CODE 2
+        QT_ANDROID_VERSION_CODE "${ANDROID_VERSION_CODE}"
     )
 endif()
 

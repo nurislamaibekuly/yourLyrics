@@ -114,6 +114,7 @@ AppSettings::AppSettings(QObject *parent)
     , m_lyricsOffsetMs(std::clamp(m_settings.value(QStringLiteral("lyrics/offsetMs"), 0).toInt(), -2000, 2000))
     , m_tapToSeek(m_settings.value(QStringLiteral("lyrics/tapToSeek"), true).toBool())
     , m_swapPronunciation(m_settings.value(QStringLiteral("lyrics/swapPronunciation"), false).toBool())
+    , m_animatePronunciation(m_settings.value(QStringLiteral("lyrics/animatePronunciation"), false).toBool())
 {
     if (m_uiTheme != QStringLiteral("dark") && m_uiTheme != QStringLiteral("light"))
         m_uiTheme = QStringLiteral("dark");
@@ -374,6 +375,15 @@ void AppSettings::setSwapPronunciation(bool enabled)
     emit swapPronunciationChanged();
 }
 
+void AppSettings::setAnimatePronunciation(bool enabled)
+{
+    if (m_animatePronunciation == enabled)
+        return;
+    m_animatePronunciation = enabled;
+    m_settings.setValue(QStringLiteral("lyrics/animatePronunciation"), m_animatePronunciation);
+    emit animatePronunciationChanged();
+}
+
 void AppSettings::resetDefaults()
 {
     setUiTheme(QStringLiteral("dark"));
@@ -402,6 +412,7 @@ void AppSettings::resetDefaults()
     setLyricsOffsetMs(0);
     setTapToSeek(true);
     setSwapPronunciation(false);
+    setAnimatePronunciation(false);
     m_settings.sync();
     qInfo() << "[settings] reset to defaults";
 }

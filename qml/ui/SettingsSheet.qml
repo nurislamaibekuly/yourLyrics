@@ -812,6 +812,14 @@ SheetView {
                 Divider {}
 
                 SwitchRow {
+                    label: "Animate pronunciation"
+                    checked: appSettings.animatePronunciation
+                    onToggled: function (next) { appSettings.animatePronunciation = next }
+                }
+
+                Divider {}
+
+                SwitchRow {
                     label: "Accelerate fill"
                     checked: appSettings.accelerateFill
                     onToggled: function (next) { appSettings.accelerateFill = next }

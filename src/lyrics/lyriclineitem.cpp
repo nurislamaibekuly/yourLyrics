@@ -588,6 +588,26 @@ void LyricLineItem::setSwapPronunciation(bool s)
     markLayoutDirty();
 }
 
+void LyricLineItem::setAnimateMotion(bool a)
+{
+    if (m_animateMotion == a)
+        return;
+    m_animateMotion = a;
+    emit animateMotionChanged();
+    m_geomDirty = true;
+    update();
+}
+
+void LyricLineItem::setAnimatePronunciation(bool a)
+{
+    if (m_animatePronunciation == a)
+        return;
+    m_animatePronunciation = a;
+    emit animatePronunciationChanged();
+    m_geomDirty = true;
+    update();
+}
+
 void LyricLineItem::setDpr(qreal d)
 {
     const qreal clamped = std::clamp<qreal>(d, 1.0, 3.0);
@@ -1647,10 +1667,27 @@ double LyricLineItem::updatePlayback(double position,
             const double dur = std::max(0.001, p.pronEnd - p.pronStart);
             const double prog = std::clamp((effPos - p.pronStart) / dur, 0.0, 1.0);
             const double fill = -m_fadeWidth + prog * (p.width + m_fadeWidth);
-            if (std::abs(p.fillStart - fill) > 0.02 || p.dx != 0.0 || p.dy != 0.0 || p.scale != 1.0) {
+            double dy = 0.0;
+            if (m_animatePronunciation) {
+                if (active) {
+                    const double elapsedMs = (effPos - p.pronStart) * 1000.0;
+                    dy = elapsedMs <= 0.0 ? 0.0 : wordRiseOffset(elapsedMs);
+                } else {
+                    dy = p.dy * settleDecay;
+                    if (std::abs(dy) < 0.015)
+                        dy = 0.0;
+                    if (dy != 0.0)
+                        m_hasSettlingMotion = true;
+                }
+            }
+            if (std::abs(p.fillStart - fill) > 0.02
+                || p.dx != 0.0
+                || std::abs(p.dy - dy) > 0.01
+                || p.scale != 1.0
+                || p.glowOpacity != 0.0) {
                 p.fillStart = fill;
                 p.dx = 0.0;
-                p.dy = 0.0;
+                p.dy = dy;
                 p.scale = 1.0;
                 p.glowOpacity = 0.0;
                 changed = true;
@@ -1665,7 +1702,12 @@ double LyricLineItem::updatePlayback(double position,
         double scale = p.scale;
         double glowOp = p.glowOpacity;
 
-        if (active) {
+        if (!m_animateMotion) {
+            dx = 0.0;
+            dy = 0.0;
+            scale = 1.0;
+            glowOp = 0.0;
+        } else if (active) {
             dx = 0.0;
             dy = 0.0;
             scale = 1.0;

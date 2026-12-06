@@ -38,6 +38,8 @@ class LyricLineItem : public QQuickItem
     Q_PROPERTY(qreal pronunciationProgress READ pronunciationProgress WRITE setPronunciationProgress NOTIFY pronunciationProgressChanged)
     Q_PROPERTY(qreal pronunciationAlpha READ pronunciationAlpha WRITE setPronunciationAlpha NOTIFY pronunciationAlphaChanged)
     Q_PROPERTY(bool swapPronunciation READ swapPronunciation WRITE setSwapPronunciation NOTIFY layoutChanged)
+    Q_PROPERTY(bool animateMotion READ animateMotion WRITE setAnimateMotion NOTIFY animateMotionChanged)
+    Q_PROPERTY(bool animatePronunciation READ animatePronunciation WRITE setAnimatePronunciation NOTIFY animatePronunciationChanged)
     Q_PROPERTY(bool wordPronunciationActive READ wordPronunciationActive NOTIFY wordPronunciationActiveChanged)
 
 public:
@@ -100,6 +102,12 @@ public:
     bool swapPronunciation() const { return m_swapPronunciation; }
     void setSwapPronunciation(bool s);
 
+    bool animateMotion() const { return m_animateMotion; }
+    void setAnimateMotion(bool a);
+
+    bool animatePronunciation() const { return m_animatePronunciation; }
+    void setAnimatePronunciation(bool a);
+
     bool wordPronunciationActive() const { return m_hasWordPronunciation; }
 
     // Called by LyricsSpringEngine every animation frame (pure C++, zero JS).
@@ -119,6 +127,8 @@ signals:
     void contentHeightChanged();
     void pronunciationProgressChanged();
     void pronunciationAlphaChanged();
+    void animateMotionChanged();
+    void animatePronunciationChanged();
     void wordPronunciationActiveChanged();
 
 protected:
@@ -225,6 +235,8 @@ private:
     qreal m_pronunciationProgress = 0.0;
     qreal m_pronunciationAlpha = 0.0;
     bool m_swapPronunciation = false;
+    bool m_animateMotion = true;
+    bool m_animatePronunciation = false;
     bool m_hasWordPronunciation = false;
     double m_pronBaselineInRow = 0.0;
     double m_pronFontSize = 0.0;

@@ -1,6 +1,8 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Window
+import YourLyrics 1.0
 import "../solarium"
 import "PlaybackMotion.js" as Motion
 
@@ -627,6 +629,10 @@ Item {
         onSeekRequested: function (fraction) {
             root.nowPlaying.seek(fraction * root.nowPlaying.duration)
         }
+        onDraggingChanged: {
+            elapsedClock.animate = dragging
+            remainingClock.animate = dragging
+        }
         z: 17
     }
 
@@ -642,14 +648,17 @@ Item {
         return Math.max(progressTopY + progressHeight + 6, timeBaseline - timeSize * 0.8554)
     }
 
-    Text {
+    NumericTextItem {
+        id: elapsedClock
         x: root.isTvos
             ? root.theme.clamp(
                 progressBar.x,
-                progressBar.x + progressBar.width * progressBar.progress - implicitWidth / 2,
-                progressBar.x + progressBar.width - implicitWidth - 60)
+                progressBar.x + progressBar.width * progressBar.progress - contentWidth / 2,
+                progressBar.x + progressBar.width - contentWidth - 60)
             : progressBar.x
-        y: root.timeY
+        y: root.timeY - verticalPad
+        width: Math.max(96, Math.ceil(root.timeSize * 6.5))
+        height: implicitHeight
         opacity: root.phoneControlsAlpha
         visible: opacity > 0.001
         transform: Translate {
@@ -660,27 +669,27 @@ Item {
             }
         }
         text: root.theme.formatTime(root.displayedPosition)
+        animate: false
+        countsDown: false
+        trailingAnchor: false
         color: progressBar.elasticActive ? "#ffffff" : (progressBar.isAndroid ? "#7affffff" : "#3effffff")
         Behavior on color { ColorAnimation { duration: 220 } }
-        font.family: root.theme.fontFamily
-        font.pixelSize: root.timeSize
-        font.weight: Font.Normal
-        font.hintingPreference: Font.PreferNoHinting
-        smooth: true
-        layer.enabled: true
-        layer.smooth: true
-        layer.textureSize: Qt.size(
-            Math.max(1, Math.ceil(width * Screen.devicePixelRatio)),
-            Math.max(1, Math.ceil(height * Screen.devicePixelRatio)))
-        layer.effect: ShaderEffect {
-            vertexShader: "qrc:/shaders/default_300es.vert.qsb"
-            fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
-        }
+        fontFamily: root.theme.fontFamily
+        fontSize: root.timeSize
+        fontWeight: Font.Normal
+        plusLighter: true
+        stiffness: 210
+        damping: 20.8
+        staggerMs: 10
+        dpr: Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 2.0
     }
 
-    Text {
-        x: progressBar.x + progressBar.width - implicitWidth
-        y: root.timeY
+    NumericTextItem {
+        id: remainingClock
+        x: progressBar.x + progressBar.width - width
+        y: root.timeY - verticalPad
+        width: Math.max(96, Math.ceil(root.timeSize * 6.5))
+        height: implicitHeight
         opacity: root.phoneControlsAlpha
         visible: opacity > 0.001
         transform: Translate {
@@ -691,21 +700,27 @@ Item {
             }
         }
         text: "-" + root.theme.formatTime(Math.max(0, root.nowPlaying.duration - root.displayedPosition))
+        animate: false
+        countsDown: false
+        trailingAnchor: true
         color: progressBar.elasticActive ? "#ffffff" : (progressBar.isAndroid ? "#7affffff" : "#3effffff")
         Behavior on color { ColorAnimation { duration: 220 } }
-        font.family: root.theme.fontFamily
-        font.pixelSize: root.timeSize
-        font.weight: Font.Normal
-        font.hintingPreference: Font.PreferNoHinting
-        smooth: true
-        layer.enabled: true
-        layer.smooth: true
-        layer.textureSize: Qt.size(
-            Math.max(1, Math.ceil(width * Screen.devicePixelRatio)),
-            Math.max(1, Math.ceil(height * Screen.devicePixelRatio)))
-        layer.effect: ShaderEffect {
-            vertexShader: "qrc:/shaders/default_300es.vert.qsb"
-            fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
+        fontFamily: root.theme.fontFamily
+        fontSize: root.timeSize
+        fontWeight: Font.Normal
+        plusLighter: true
+        stiffness: 210
+        damping: 20.8
+        staggerMs: 10
+        dpr: Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 2.0
+    }
+
+    Connections {
+        target: root.nowPlaying
+        function onTrackChanged() {
+            elapsedClock.snapText(root.theme.formatTime(root.displayedPosition), root.displayedPosition)
+            const rem = Math.max(0, root.nowPlaying.duration - root.displayedPosition)
+            remainingClock.snapText("-" + root.theme.formatTime(rem), -rem)
         }
     }
 

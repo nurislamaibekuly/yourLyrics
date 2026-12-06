@@ -560,6 +560,7 @@ Item {
                             pronunciationProgress: lineItem.pronProgress
                             pronunciationAlpha: lineItem.pronAlpha
                             swapPronunciation: lineItem.swapped
+                            animatePronunciation: appSettings.animatePronunciation
                             fontFamily: root.theme.fontFamily
                             arabicFontFamily: root.theme.arabicFontFamily
                             fontSize: root.fontSize
@@ -603,6 +604,7 @@ Item {
                                     lineWidth: lineItem.width
                                     rightAligned: lineItem.rightAligned
                                     rtl: lineItem.pronIsRtl
+                                    animateMotion: appSettings.animatePronunciation
                                     dpr: Screen.devicePixelRatio
                                     opacity: lineItem.pronAlpha
                                     Component.onCompleted: lyricsEngine.bindPronunciation(lineItem.index, this)

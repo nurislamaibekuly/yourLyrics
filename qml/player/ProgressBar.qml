@@ -139,7 +139,6 @@ Item {
         }
 
         onPressed: function (mouse) {
-            root.dragging = true
             if (root.isAndroid) {
                 dragStartX = mouse.x
                 dragStartValue = Math.max(0, Math.min(1, root.progress))
@@ -147,6 +146,7 @@ Item {
             } else {
                 root.dragFraction = fractionAt(mouse.x)
             }
+            root.dragging = true
         }
         onPositionChanged: function (mouse) {
             if (!pressed)
@@ -164,8 +164,8 @@ Item {
                 return
             if (!root.isAndroid)
                 root.dragFraction = fractionAt(mouse.x)
-            root.dragging = false
             root.seekRequested(root.dragFraction)
+            root.dragging = false
         }
         onCanceled: root.dragging = false
     }
