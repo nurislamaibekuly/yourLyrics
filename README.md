@@ -1,89 +1,83 @@
 # yourLyrics
 
-An Apple Music-inspired desktop now-playing panel and word-synced lyrics overlay for macOS, Windows, and Linux, built with Electron.
+Native Qt 6 / QML / C++ lyrics player for macOS and Android (phones, tablets, car head units, and Android TV).
 
-## Showcase
-
-![Desktop Showcase](images/showcase.png)
-
-<p align="center">
-  <img src="images/showcaseiosplayer.png" width="320" alt="iOS Player Showcase" />
-  <img src="images/showcaseioslyrics.png" width="320" alt="iOS Lyrics Showcase" />
-</p>
-
-## Download
-
-Download the latest build from [yourlyrics.necois.fun](https://yourlyrics.necois.fun) or the [releases page](https://github.com/nurislamaibekuly/yourLyrics/releases/latest).
-
-> [!WARNING]
-> Windows and Linux builds are untested and may not work as expected.
+> The legacy Electron version is preserved on the `master` branch.
 
 ## Features
 
-- System now-playing support via MediaRemote (macOS), SMTC (Windows), and MPRIS (Linux)
-- Word-synced karaoke lyrics, backing vocals, instrumental interludes, and TTML / QRC / ELRC / LRC parsing
-- Artwork-driven mesh backdrop reacting to live audio energy
-- Switchable macOS, iOS portrait, iPadOS, and tvOS layouts
-- Discord Rich Presence and GitHub auto-updates
+- **Adaptive UI styles**: `macOS`, `iOS`, `iPadOS`, `tvOS`, and `Auto` (automatically picks `tvOS` on Android TV, `iPadOS` on landscape Android tablets, phone landscape on landscape phones, and `iOS` on portrait devices).
+- **Live media integration**:
+  - **macOS**: native MediaRemote streaming (`vendor/mediaremote-adapter`) for metadata, artwork, high-resolution playback clock, transport controls, and seeking, plus CoreAudio process loudness tap (`vendor/loudness-tap`) for audio-reactive backdrop pulse.
+  - **Android**: `MediaSessionManager` + `NotificationListenerService` bridge (`MediaSessionBridge.java`) with system volume sync and audio loudness capture (`LoudnessBridge.java`).
+  - **Mock mode**: set `YOURLYRICS_QT_MOCK=1` to test with built-in word-timed sample tracks.
+- **Word-by-word GPU lyrics engine**:
+  - Native C++20 TTML, QRC, and LRC/Enhanced LRC parsers with duet alignment, RTL support, and folded background vocals.
+  - Multi-provider lyrics waterfall (LyricsFlow, Unison / Better Lyrics, Paxsenix, LiriQo, AMLL TTML DB, LRCLIB) with in-memory and 30-day SHA-256 disk caching, plus local `.lrc`/`.ttml` file loading.
+  - Custom `LyricLineItem` Retina glyph atlas renderer with single-draw-call karaoke sweep (`word_sweep`), emphasis glow/stagger/lift, viewport culling, optional 2-pass Gaussian line blur, fade completed lines, fill acceleration, and instrumental interlude dots.
+- **Animated backdrop & covers**:
+  - Hardware-accelerated `amlbg` shader pipeline (3 rotating artwork layers, 2-pass separable Gaussian blur, subdivided pinch meshes, color grading, and dithering) with smooth crossfades.
+  - Motion artwork playback (`QtMultimedia` FFmpeg backend) with extended portrait/wide artwork composition.
+- **Liquid Glass (Solarium) & frosted UI**: morphing pull-down menus, settings and lyrics sheets, volume pill, and lyrics/translation toggle.
 
-## Project Layout
+## Requirements
 
-```
-assets/       App icons, bundled fonts, and fallback artwork
-images/       Showcase screenshots
-scripts/      Build, native helper compilation, and packaging hooks
-src/
-  main/       Main process (audio, discord, lyrics, media, updates, window)
-  preload/    Sandboxed IPC bridge
-  renderer/   Renderer UI (lyrics, player, solarium, styles, ui, vendor)
-tests/        Unit and Electron integration tests
-vendor/       Native audio/media capture helpers
-website/      Project website deployed via GitHub Pages
-```
+### macOS (host)
+- macOS on Apple Silicon or Intel
+- Qt 6.8+ (developed against Qt 6.12) with `Quick`, `QuickEffects`, `Svg`, `ShaderTools`, `Network`, and `Multimedia`
+- CMake 3.21+, C++20 compiler, Ninja
 
-## Development
-
-```bash
-npm install
-npm start
+```sh
+brew install qt cmake ninja
 ```
 
-### Build
+### Android
+- Qt 6.8+ Android kit (`android_arm64_v8a`) and matching host Qt tools
+- Android SDK (API 36), Android NDK, and JDK 17+
 
-```bash
-npm run build:loudness       # macOS CoreAudio tap helper
-npm run build:loudness:win   # Windows WASAPI helper
-npm run dist:mac             # Package macOS (.zip + latest-mac.yml)
-npm run dist:win             # Package Windows (.exe + latest.yml)
-npm run dist:linux           # Package Linux (.AppImage + latest-linux.yml)
+## Build and run
+
+Use [`scripts/build.sh`](scripts/build.sh) for both host and Android builds:
+
+```sh
+# macOS host build (Debug)
+./scripts/build.sh host
+./scripts/build.sh host --run          # build and launch
+./scripts/build.sh host --release      # Release build
+
+# Android APK build (arm64-v8a)
+./scripts/build.sh android
+./scripts/build.sh android --install   # build and install via adb install -r
+./scripts/build.sh android --release   # Release APK
 ```
 
-### Tests
+Common flags: `--clean`, `--reconfigure`, `--abi <abi>`.
+Environment overrides: `QT_HOST_DIR`, `QT_ANDROID_DIR`, `ANDROID_SDK_ROOT`, `ANDROID_NDK_ROOT`, `JAVA_HOME`.
 
-```bash
-npm run test:lyrics-layout
-npm run test:lyrics-compositing
-npm run test:playback
-npm run test:ios
-npm run test:loudness
-npm run test:updates
+### Headless screenshot aid (macOS)
+
+```sh
+YOURLYRICS_QT_SCREENSHOT=/tmp/yourlyrics.png \
+  ./build/yourLyricsQt.app/Contents/MacOS/yourLyricsQt
 ```
 
-## Lyrics Providers & Credits
+Set `YOURLYRICS_QT_PAUSED=1` or `YOURLYRICS_QT_SEEK=<seconds>` to inspect specific playback states.
 
-Thanks to the lyric databases and communities that power yourLyrics:
+## Source map
 
-- [LyricsFlow](https://trylyricsflow.com) — catalog & community TTML lyrics ([Discord](https://discord.gg/zXb7sTJrrq))
-- [Unison (Better Lyrics)](https://unison.betterlyrics.org) — community-synced lyrics & curator attribution ([Discord](https://discord.gg/UsHE3d5fWF))
-- [Spicy Lyrics](https://spicylyrics.org) — syllable-synced lyrics, backing vocals, and maker/uploader credits ([API docs](https://developers.spicylyrics.org/docs), [Discord](https://discord.gg/lyrc))
-- [Better Lyrics](https://betterlyrics.org) — cached TTML & QQ Music lyrics
-- [Paxsenix](https://lyrics.paxsenix.org) — Apple Music & Musixmatch lyrics API
-- [LiriQo](https://api.liriqo-alfarrizi.my.id) — multi-provider lyrics aggregator
-- [AMLL TTML DB](https://github.com/amll-dev/amll-ttml-db) — open-source TTML lyrics repository
-- [LRCLIB](https://lrclib.net) — open-source synced & plain lyrics database
+- `CMakeLists.txt` — Qt 6 build, shader compilation (`.qsb`), resource bundling, and macOS/Android packaging.
+- `scripts/build.sh` — unified host and Android build script.
+- `src/main.cpp` — app entry point, graphics backend setup (Metal on macOS, Vulkan on Android), QML context wiring.
+- `src/app/` — persistent `AppSettings` (with per-style tvOS defaults & Android TV detection) and shared asset registration.
+- `src/lyrics/` — `LyricsParser` (TTML/QRC/LRC), `LyricsProvider` (network waterfall & cache), `LyricLineItem` (GPU word renderer), `LyricsSpringEngine` & `LyricsSprings` (timeline, springs, stagger, culling).
+- `src/media/` — `MediaRemoteBackend` (macOS), `AndroidMediaBackend` (Android), `MockNowPlaying`, `ArtworkImageProvider`, `AnimatedArtProvider`, and `LoudnessTap`.
+- `src/ui/` — `MotionCurves` (`QEasingCurve` springs) and `WindowController` (frameless macOS window handling).
+- `qml/` — `Main.qml`, `Theme.qml`, `chrome/` (`Backdrop`, `LyricsPill`, `VolumePill`, `IosBottomBar`, `WindowChrome`), `lyrics/` (`LyricsColumn`, `LyricsSpinner`), `player/` (`PlayerColumn`, `ProgressBar`, `TransportControls`, `MetadataMenu`, `AnimatedArtworkLayer`, `ExtendedArtwork`, `InlineVolumeBar`, `MarqueeLabel`), `solarium/` (Liquid Glass surfaces & controls), and `ui/` (`SettingsSheet`, `LyricsSheet`, `MenuView`, `SheetView`, `AlertView`).
+- `android/` — `AndroidManifest.xml` and Java bridges (`MediaSessionBridge`, `MediaNotificationListener`, `LoudnessBridge`, `ImmersiveHelper`, `HttpBridge`).
+- `assets/` — GLSL shaders (`assets/shaders/`), `amlbg` pinch meshes (`assets/amlbg/`), SF Pro / SF Arabic fonts, and SVG/PNG icons.
 
-Spicy Lyrics runs when LyricsFlow Community fails, before Unison, and only accepts community submissions. Maker and uploader profile links appear with the lyrics when provided.
+### Regenerating `amlbg` meshes
 
-## License
-
-[GNU General Public License v3.0](LICENSE)
+```sh
+node scripts/generate-amlbg.mjs
+```

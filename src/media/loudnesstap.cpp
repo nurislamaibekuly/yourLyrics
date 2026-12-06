@@ -1,0 +1,389 @@
+#include "loudnesstap.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
+
+#ifdef Q_OS_ANDROID
+#include <QJniEnvironment>
+#include <QJniObject>
+#endif
+
+#include <algorithm>
+#include <cmath>
+
+namespace {
+
+// Loudness tap timing and default pulse gain constants.
+constexpr qint64 kMaxSampleAgeMs = 200;
+constexpr double kDefaultPulseGain = 0.25;
+constexpr int kRestartDelayMs = 2000;
+
+inline double clamp01(double v)
+{
+    if (!std::isfinite(v) || v <= 0.0)
+        return 0.0;
+    return v >= 1.0 ? 1.0 : v;
+}
+
+inline double jsonBand(const QJsonObject &obj, const QString &key, double fallback)
+{
+    const QJsonValue v = obj.value(key);
+    if (!v.isDouble())
+        return fallback;
+    const double d = v.toDouble();
+    return std::isfinite(d) ? clamp01(d) : fallback;
+}
+
+} // namespace
+
+QString LoudnessTap::resolveHelperPath()
+{
+#ifndef Q_OS_MACOS
+    return {};
+#else
+    const QString appDir = QCoreApplication::applicationDirPath();
+    const QStringList candidates = {
+        // Bundled inside yourLyricsQt.app/Contents/Resources/vendor/loudness-tap/loudness-tap
+        QDir::cleanPath(appDir + QStringLiteral("/../Resources/vendor/loudness-tap/loudness-tap")),
+        // Build directory inside build/yourLyricsQt.app/Contents/MacOS -> repo root vendor/
+        QDir::cleanPath(appDir + QStringLiteral("/../../../../vendor/loudness-tap/build/loudness-tap")),
+        // Running directly from repo root
+        QDir::cleanPath(QDir::currentPath() + QStringLiteral("/vendor/loudness-tap/build/loudness-tap")),
+    };
+
+    for (const QString &path : candidates) {
+        const QFileInfo fi(path);
+        if (fi.exists() && fi.isExecutable())
+            return path;
+    }
+    return {};
+#endif
+}
+
+bool LoudnessTap::isValidBundleId(const QString &source)
+{
+    if (source.isEmpty())
+        return false;
+    static const QRegularExpression re(QStringLiteral(R"(^[^\s.]+(\.[^\s.]+)+$)"));
+    return re.match(source).hasMatch();
+}
+
+double LoudnessTap::readDefaultPulseGain()
+{
+    const QString raw = qEnvironmentVariable("YOURLYRICS_PULSE_GAIN");
+    if (raw.isEmpty())
+        return kDefaultPulseGain;
+    bool ok = false;
+    const double v = raw.toDouble(&ok);
+    return (ok && std::isfinite(v) && v >= 0.0) ? v : kDefaultPulseGain;
+}
+
+LoudnessTap::LoudnessTap(QObject *parent)
+    : QObject(parent)
+    , m_helperPath(resolveHelperPath())
+    , m_gain(readDefaultPulseGain())
+{
+    m_restartTimer.setSingleShot(true);
+    m_restartTimer.setInterval(kRestartDelayMs);
+    connect(&m_restartTimer, &QTimer::timeout, this, [this]() {
+#if QT_CONFIG(process)
+        if (m_started && !m_stopping && !m_pendingBundleId.isEmpty() && !m_process) {
+            m_targetBundleId = m_pendingBundleId;
+            startChild();
+        }
+#endif
+    });
+}
+
+LoudnessTap::~LoudnessTap()
+{
+    stop();
+}
+
+void LoudnessTap::start()
+{
+#ifdef Q_OS_ANDROID
+    m_started = true;
+    m_stopping = false;
+    QJniObject ctx = QNativeInterface::QAndroidApplication::context();
+    if (ctx.isValid()) {
+        QJniObject::callStaticMethod<void>(
+            "com/nurislamaibekuly/yourlyrics/LoudnessBridge",
+            "start",
+            "(Landroid/content/Context;)V",
+            ctx.object());
+    }
+    return;
+#endif
+    if (m_started)
+        return;
+    m_started = true;
+    m_stopping = false;
+    if (!m_pendingBundleId.isEmpty() && m_pendingBundleId != m_targetBundleId) {
+        m_targetBundleId = m_pendingBundleId;
+        startChild();
+    }
+}
+
+void LoudnessTap::stop()
+{
+    m_stopping = true;
+    m_started = false;
+    m_restartTimer.stop();
+#ifdef Q_OS_ANDROID
+    QJniObject::callStaticMethod<void>(
+        "com/nurislamaibekuly/yourlyrics/LoudnessBridge",
+        "stop",
+        "()V");
+#endif
+    stopChild();
+    m_targetBundleId.clear();
+}
+
+void LoudnessTap::setTargetBundleId(const QString &bundleId)
+{
+    // Match loudness.js syncTarget(): ignore empty/non-bundle sources so the
+    // existing tap stays warm across pause/resume cycles instead of cold-starting.
+    if (!isValidBundleId(bundleId))
+        return;
+    m_pendingBundleId = bundleId;
+    if (!m_started || m_stopping)
+        return;
+#if QT_CONFIG(process)
+    if (bundleId == m_targetBundleId && m_process)
+        return;
+#endif
+
+    m_restartTimer.stop();
+    stopChild();
+    m_targetBundleId = bundleId;
+    startChild();
+}
+
+void LoudnessTap::setEnabled(bool enabled)
+{
+    if (m_enabled == enabled)
+        return;
+    m_enabled = enabled;
+    emit enabledChanged();
+}
+
+void LoudnessTap::setGain(double gain)
+{
+    const double clamped = std::clamp(std::isfinite(gain) ? gain : kDefaultPulseGain, 0.0, 1.0);
+    if (qFuzzyCompare(m_gain + 1.0, clamped + 1.0))
+        return;
+    m_gain = clamped;
+    emit gainChanged();
+}
+
+void LoudnessTap::stopChild()
+{
+    ++m_generation;
+    m_stdoutBuffer.clear();
+    m_hasSample = false;
+    m_rawBands = {0.0, 0.0, 0.0, 0.0};
+
+#if QT_CONFIG(process)
+    if (!m_process)
+        return;
+    QProcess *doomed = m_process;
+    m_process = nullptr;
+    doomed->disconnect();
+    if (doomed->state() != QProcess::NotRunning) {
+        doomed->terminate();
+        if (!doomed->waitForFinished(400))
+            doomed->kill();
+    }
+    doomed->deleteLater();
+#endif
+}
+
+void LoudnessTap::startChild()
+{
+#if QT_CONFIG(process)
+    if (m_targetBundleId.isEmpty() || m_stopping)
+        return;
+    if (m_helperPath.isEmpty())
+        m_helperPath = resolveHelperPath();
+    if (m_helperPath.isEmpty()) {
+        if (!m_warnedMissing) {
+            m_warnedMissing = true;
+            qWarning("[loudness] Helper binary not found; backdrop pulse disabled");
+        }
+        return;
+    }
+
+    const quint64 spawnGen = ++m_generation;
+    auto *proc = new QProcess(this);
+    m_process = proc;
+    proc->setProgram(m_helperPath);
+    proc->setArguments({m_targetBundleId});
+
+    connect(proc, &QProcess::readyReadStandardOutput, this, &LoudnessTap::handleStdout);
+    connect(proc, &QProcess::errorOccurred, this, [this, proc, spawnGen](QProcess::ProcessError) {
+        if (spawnGen != m_generation)
+            return;
+        if (m_process == proc)
+            m_process = nullptr;
+        proc->deleteLater();
+    });
+    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+            this, [this, proc, spawnGen](int exitCode, QProcess::ExitStatus status) {
+        if (spawnGen != m_generation)
+            return;
+        if (m_process == proc)
+            m_process = nullptr;
+        proc->deleteLater();
+        m_hasSample = false;
+        m_rawBands = {0.0, 0.0, 0.0, 0.0};
+        if (m_stopping || !m_started)
+            return;
+        if (status == QProcess::CrashExit || exitCode != 0) {
+            m_targetBundleId.clear();
+            m_restartTimer.start();
+        }
+    });
+
+    proc->start(QIODevice::ReadOnly);
+#endif
+}
+
+void LoudnessTap::handleStdout()
+{
+#if QT_CONFIG(process)
+    if (!m_process)
+        return;
+    m_stdoutBuffer.append(m_process->readAllStandardOutput());
+    int nl = -1;
+    while ((nl = m_stdoutBuffer.indexOf('\n')) >= 0) {
+        const QByteArray line = m_stdoutBuffer.left(nl);
+        m_stdoutBuffer.remove(0, nl + 1);
+        handleLine(line);
+    }
+#endif
+}
+
+void LoudnessTap::handleLine(const QByteArray &line)
+{
+    const QByteArray trimmed = line.trimmed();
+    if (trimmed.isEmpty())
+        return;
+    QJsonParseError err;
+    const QJsonDocument doc = QJsonDocument::fromJson(trimmed, &err);
+    if (err.error != QJsonParseError::NoError || !doc.isObject())
+        return;
+
+    const QJsonObject obj = doc.object();
+    if (obj.value(QStringLiteral("type")).toString() != QLatin1String("sample"))
+        return;
+
+    const double overall = jsonBand(obj, QStringLiteral("overall"),
+                                    jsonBand(obj, QStringLiteral("band"), -1.0));
+    if (overall < 0.0)
+        return;
+
+    m_rawBands[0] = jsonBand(obj, QStringLiteral("low"), overall);
+    m_rawBands[1] = jsonBand(obj, QStringLiteral("mid"), overall);
+    m_rawBands[2] = jsonBand(obj, QStringLiteral("high"), overall);
+    m_rawBands[3] = overall;
+    m_sampleAge.restart();
+    m_hasSample = true;
+}
+
+double LoudnessTap::laneLevel(double raw) const
+{
+    if (!m_enabled || !(raw > 0.0))
+        return 0.0;
+    const double energy = (raw * m_gain) / kDefaultPulseGain;
+    return energy > 1.0 ? 1.0 : energy;
+}
+
+void LoudnessTap::step(double dt, bool exciting)
+{
+#ifdef Q_OS_ANDROID
+    if (m_started) {
+        const QJniObject arrObj = QJniObject::callStaticObjectMethod(
+            "com/nurislamaibekuly/yourlyrics/LoudnessBridge",
+            "getBands",
+            "()[F");
+        if (arrObj.isValid()) {
+            QJniEnvironment env;
+            auto jfloats = arrObj.object<jfloatArray>();
+            if (env->GetArrayLength(jfloats) >= 5) {
+                jfloat vals[5] = {0, 0, 0, 0, 0};
+                env->GetFloatArrayRegion(jfloats, 0, 5, vals);
+                if (vals[4] > 0.5f) {
+                    m_rawBands[0] = clamp01(vals[0]);
+                    m_rawBands[1] = clamp01(vals[1]);
+                    m_rawBands[2] = clamp01(vals[2]);
+                    m_rawBands[3] = clamp01(vals[3]);
+                    m_sampleAge.restart();
+                    m_hasSample = true;
+                }
+            }
+        }
+    }
+#endif
+    const bool fresh = m_hasSample && m_sampleAge.elapsed() <= kMaxSampleAgeMs;
+    const double eLow = fresh ? laneLevel(m_rawBands[0]) : 0.0;
+    const double eMid = fresh ? laneLevel(m_rawBands[1]) : 0.0;
+    const double eHigh = fresh ? laneLevel(m_rawBands[2]) : 0.0;
+    const double eOverall = fresh ? laneLevel(m_rawBands[3]) : 0.0;
+
+    // amlbg lane mapping: [low, mid, overall, high]
+    const std::array<double, 4> input{eLow, eMid, eOverall, eHigh};
+
+    // amlbg SpectrumPower smoothing
+    const double frames = std::max(0.0, std::isfinite(dt) ? dt : 0.0) * 60.0;
+    const std::array<double, 4> decay{
+        std::pow(1.0 - 1.0 / 50.0, frames),
+        std::pow(1.0 - 1.0 / 100.0, frames),
+        std::pow(1.0 - 1.0 / 1000.0, frames),
+        0.0,
+    };
+    for (int i = 0; i < 4; ++i)
+        m_levels[i] = std::max(m_levels[i] * decay[i], clamp01(input[i]));
+
+    const double k = 1.0 - std::pow(0.5, frames);
+    double maxSmoothed = 0.0;
+    for (int i = 0; i < 4; ++i) {
+        m_smoothed[i] += (m_levels[i] - m_smoothed[i]) * k;
+        if (m_smoothed[i] < 1e-5 && m_levels[i] < 1e-5) {
+            m_smoothed[i] = 0.0;
+            m_levels[i] = 0.0;
+        }
+        maxSmoothed = std::max(maxSmoothed, m_smoothed[i]);
+    }
+
+    // Exact SpectrumPower.power(exciting ? 1 : 0.2) quintic smoothstep
+    const double intensity = exciting ? 1.0 : 0.2;
+    std::array<double, 4> power{};
+    for (int i = 0; i < 4; ++i) {
+        const double x = clamp01(m_smoothed[i] * intensity);
+        power[i] = x * x * x * (x * (x * 6.0 - 15.0) + 10.0);
+    }
+
+    // Exact amlbg reactive outputs (models.js spectrumScale + backdrop.js _drawRotate)
+    const double m = power[0] + (power[1] - power[0]) * 0.1;
+    const double nextScale = 1.0 + m * m * 0.33;
+    const double nextContrast = 1.0 + power[0] * 0.076;
+    const double nextSatBoost = power[2] * 0.166;
+    const bool nextActive = fresh || maxSmoothed > 1e-4;
+
+    if (nextActive != m_active
+        || std::abs(nextScale - m_spectrumScale) > 1e-4
+        || std::abs(nextContrast - m_contrastBoost) > 1e-4
+        || std::abs(nextSatBoost - m_saturationBoost) > 1e-4) {
+        m_active = nextActive;
+        m_spectrumScale = nextScale;
+        m_contrastBoost = nextContrast;
+        m_saturationBoost = nextSatBoost;
+        emit reactiveChanged();
+    }
+
+}
