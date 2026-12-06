@@ -35,8 +35,6 @@ qt_add_executable(yourLyricsQt
     src/media/artworkprovider.h
     src/media/loudnesstap.cpp
     src/media/loudnesstap.h
-    src/media/mocknowplaying.cpp
-    src/media/mocknowplaying.h
     src/ui/motioncurves.cpp
     src/ui/motioncurves.h
     src/ui/windowcontroller.cpp
@@ -150,6 +148,8 @@ qt_add_resources(yourLyricsQt "qt_assets"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/repeat.svg"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/shuffle.svg"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/speaker.svg"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/pronunciation.svg"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/translation.svg"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/translate.svg"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/volume-min.svg"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/volume-max.svg"

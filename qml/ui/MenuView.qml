@@ -16,7 +16,7 @@ Item {
     property Item backdropSource: null
     property bool liquidGlass: true
     property string menuTheme: "dark" // "dark" | "light"
-    property real menuWidth: liquidGlass ? 200 : 150
+    property real menuWidth: liquidGlass ? 228 : 200
     property real gap: liquidGlass ? 0 : 8
     property real edge: liquidGlass ? 12 : 8
     property real menuRadius: liquidGlass ? 32 : 14
@@ -629,6 +629,12 @@ Item {
                                 source: rowItem.modelData.icon || ""
                                 fillMode: Image.PreserveAspectFit
                                 smooth: true
+                                layer.enabled: visible
+                                layer.smooth: true
+                                layer.effect: MultiEffect {
+                                    colorization: 1.0
+                                    colorizationColor: rowItem.isDestructive ? root.dangerColor : root.inkColor
+                                }
                             }
                         }
 

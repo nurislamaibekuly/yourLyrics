@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>yourLyrics — Word-Synced Lyrics Stage</title>
-  <meta name="description" content="An Apple Music-inspired desktop now-playing panel and word-synced lyrics overlay for macOS, Windows, and Linux.">
+  <meta name="description" content="A native Qt 6 Apple Music-inspired now-playing stage and word-synced lyrics overlay for macOS, Android, Windows, and Linux.">
   <link rel="canonical" href="https://yourlyrics.necois.fun/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="yourLyrics">
@@ -21,9 +21,9 @@
       "@context": "https://schema.org",
       "@type": "SoftwareApplication",
       "name": "yourLyrics",
-      "operatingSystem": "macOS, Windows, Linux",
+      "operatingSystem": "macOS, Android, Windows, Linux",
       "applicationCategory": "MultimediaApplication",
-      "description": "Apple Music-inspired now-playing panel and word-synced lyrics overlay for macOS, Windows, and Linux.",
+      "description": "Native Qt 6 Apple Music-inspired now-playing stage and word-synced lyrics overlay for macOS, Android, Windows, and Linux.",
       "url": "https://yourlyrics.necois.fun/",
       "downloadUrl": "https://github.com/nurislamaibekuly/yourLyrics/releases/latest",
       "license": "https://www.gnu.org/licenses/gpl-3.0.html",
@@ -549,7 +549,7 @@
     <header class="hero">
       <div id="scribble-box" aria-hidden="true"></div>
       <h1>Lyrics that move with the music.</h1>
-      <p class="hero-sub">A desktop now-playing panel and word-synced karaoke overlay for Spotify, Apple Music, YouTube Music, and local players.</p>
+      <p class="hero-sub">A native Qt 6 now-playing stage and word-synced karaoke overlay for macOS, Android, Android TV, Windows, and Linux.</p>
       <div class="hero-actions">
         <a href="https://github.com/nurislamaibekuly/yourLyrics/releases/latest" class="btn btn-primary" id="dl-primary">Download for macOS</a>
         <a href="https://github.com/nurislamaibekuly/yourLyrics" class="btn btn-glass" target="_blank" rel="noopener">View Source</a>
@@ -588,7 +588,7 @@
     <section id="details">
       <div class="section-head">
         <h2>Built around listening.</h2>
-        <p>Reads MediaRemote on macOS, SMTC on Windows, and MPRIS on Linux with zero setup.</p>
+        <p>Reads MediaRemote on macOS, MediaSession on Android, SMTC on Windows, and MPRIS on Linux with zero setup.</p>
       </div>
 
       <div class="bento">
@@ -598,20 +598,19 @@
           <p>Parses TTML, QRC, ELRC, and LRC with backing vocals, RTL/CJK support, sustained-word lift and glow, and instrumental interludes.</p>
         </article>
         <article class="bento-card narrow">
-          <span class="bento-kicker">Share Lyrics</span>
-          <h3>Export verse cards</h3>
-          <p>Long-press any lyric line to select verses and copy a styled PNG card to your clipboard or save it to disk.</p>
+          <span class="bento-kicker">Pronunciation &amp; Translation</span>
+          <h3>Native TTML ruby &amp; translations</h3>
+          <p>Displays per-word pronunciation directly under non-Latin lyrics (line-level for Arabic) and timed translations with smooth Apple Music reveals.</p>
         </article>
         <article class="bento-card narrow">
           <span class="bento-kicker">Backdrop &amp; Motion</span>
-          <h3>Audio-reactive mesh &amp; live covers</h3>
-          <p>Streams animated motion covers and drives a 30 fps WebGL2 mesh from live system audio energy.</p>
+          <h3>GPU-accelerated mesh &amp; live covers</h3>
+          <p>Streams animated motion covers and drives a native Metal / Vulkan mesh backdrop from live system audio energy.</p>
         </article>
         <article class="bento-card wide">
           <span class="bento-kicker">Providers &amp; Credits</span>
           <h3>Community-synced attribution</h3>
-          <p>Resolves lyrics across LyricsFlow, Unison (Better Lyrics), <a href="https://spicylyrics.org" target="_blank" rel="noopener">Spicy Lyrics</a>, Better Lyrics, Paxsenix, LiriQo, AMLL TTML DB, and LRCLIB — with linked sync maker and uploader credits when provided.</p>
-          <p>Spicy Lyrics runs when LyricsFlow Community fails, before Unison, with native syllable timing and backing vocals from community submissions. <a href="https://developers.spicylyrics.org/docs" target="_blank" rel="noopener">API docs</a> · <a href="https://discord.gg/lyrc" target="_blank" rel="noopener">Spicy Lyrics Discord</a></p>
+          <p>Resolves lyrics across LyricsFlow, Unison (Better Lyrics), Better Lyrics, Paxsenix, LiriQo, AMLL TTML DB, and LRCLIB — with linked sync maker and uploader credits when provided.</p>
         </article>
       </div>
     </section>
@@ -619,20 +618,22 @@
     <section id="download">
       <div class="download-box">
         <h2>Get yourLyrics.</h2>
-        <p>Available for macOS, Windows, and Linux with built-in GitHub auto-updates.</p>
+        <p>Native Qt 6 builds for macOS (Apple Silicon &amp; Intel), Android (arm64, armeabi-v7a, x86_64), Windows, and Linux.</p>
         <div class="download-grid">
-          <a class="btn btn-primary" id="dl-mac" href="https://github.com/nurislamaibekuly/yourLyrics/releases/latest" target="_blank" rel="noopener">macOS</a>
-          <a class="btn btn-glass" id="dl-win" href="https://github.com/nurislamaibekuly/yourLyrics/releases/latest" target="_blank" rel="noopener">Windows (.exe)</a>
-          <a class="btn btn-glass" id="dl-linux" href="https://github.com/nurislamaibekuly/yourLyrics/releases/latest" target="_blank" rel="noopener">Linux (.AppImage)</a>
+          <a class="btn btn-primary" id="dl-mac" href="https://github.com/nurislamaibekuly/yourLyrics/releases/latest" target="_blank" rel="noopener">macOS (Apple Silicon)</a>
+          <a class="btn btn-glass" id="dl-mac-x64" href="https://github.com/nurislamaibekuly/yourLyrics/releases/latest" target="_blank" rel="noopener">macOS (Intel)</a>
+          <a class="btn btn-glass" id="dl-android" href="https://github.com/nurislamaibekuly/yourLyrics/releases/latest" target="_blank" rel="noopener">Android (.apk)</a>
+          <a class="btn btn-glass" id="dl-win" href="https://github.com/nurislamaibekuly/yourLyrics/releases/latest" target="_blank" rel="noopener">Windows</a>
+          <a class="btn btn-glass" id="dl-linux" href="https://github.com/nurislamaibekuly/yourLyrics/releases/latest" target="_blank" rel="noopener">Linux</a>
           <a class="btn btn-glass" href="https://github.com/nurislamaibekuly/yourLyrics/releases" target="_blank" rel="noopener">All Releases</a>
         </div>
-        <p class="download-note">macOS is the primary tested platform. Windows and Linux builds are experimental.</p>
+        <p class="download-note">macOS and Android (phone, tablet, and TV) are the primary tested platforms. Windows and Linux builds are experimental.</p>
       </div>
     </section>
   </main>
 
   <footer>
-    <span>yourLyrics · Built with Electron</span>
+    <span>yourLyrics · Built with Qt 6</span>
     <div class="foot-links">
       <a href="https://github.com/nurislamaibekuly/yourLyrics" target="_blank" rel="noopener">GitHub</a>
       <a href="https://github.com/nurislamaibekuly/yourLyrics/releases" target="_blank" rel="noopener">Releases</a>
@@ -771,15 +772,19 @@
 
     const primaryBtn = document.getElementById('dl-primary');
     const macBtn = document.getElementById('dl-mac');
+    const macX64Btn = document.getElementById('dl-mac-x64');
+    const androidBtn = document.getElementById('dl-android');
     const winBtn = document.getElementById('dl-win');
     const linuxBtn = document.getElementById('dl-linux');
     const badge = document.getElementById('version-badge');
 
     const ua = navigator.userAgent || '';
+    const isAndroid = /Android/i.test(ua);
     const isWin = /Windows/i.test(ua);
-    const isLinux = /Linux/i.test(ua) && !/Android/i.test(ua);
+    const isLinux = /Linux/i.test(ua) && !isAndroid;
     const isArm = /arm64|aarch64|Apple/i.test(ua);
-    if (isWin) primaryBtn.textContent = 'Download for Windows';
+    if (isAndroid) primaryBtn.textContent = 'Download for Android';
+    else if (isWin) primaryBtn.textContent = 'Download for Windows';
     else if (isLinux) primaryBtn.textContent = 'Download for Linux';
 
     fetch('https://api.github.com/repos/nurislamaibekuly/yourLyrics/releases/latest')
@@ -790,16 +795,28 @@
         }
         const assets = rel.assets || [];
         const macArm = assets.find(a => /macos-arm64.*\.zip$/i.test(a.name));
+        const macX64 = assets.find(a => /macos-x64.*\.zip$/i.test(a.name));
         const macAny = assets.find(a => /macos|dmg|darwin/i.test(a.name));
-        const mac = isArm && macArm ? macArm : (macArm || macAny);
-        const win = assets.find(a => /windows|win|\.exe$/i.test(a.name));
-        const linux = assets.find(a => /linux|\.appimage$/i.test(a.name));
-        if (mac) macBtn.href = mac.browser_download_url;
+        const androidArm64 = assets.find(a => /android-arm64.*\.apk$/i.test(a.name));
+        const androidAny = assets.find(a => /\.apk$/i.test(a.name));
+        const android = androidArm64 || androidAny;
+        const win = assets.find(a => /windows-x64\.(zip|exe)$/i.test(a.name))
+          || assets.find(a => /windows|win|\.exe$/i.test(a.name));
+        const linux = assets.find(a => /linux-x64\.(tar\.gz|AppImage)$/i.test(a.name))
+          || assets.find(a => /linux|\.appimage$/i.test(a.name));
+
+        if (macArm || macAny) macBtn.href = (macArm || macAny).browser_download_url;
+        if (macX64 || macAny) macX64Btn.href = (macX64 || macAny).browser_download_url;
+        if (android) androidBtn.href = android.browser_download_url;
         if (win) winBtn.href = win.browser_download_url;
         if (linux) linuxBtn.href = linux.browser_download_url;
-        if (isWin && win) primaryBtn.href = win.browser_download_url;
+
+        if (isAndroid && android) primaryBtn.href = android.browser_download_url;
+        else if (isWin && win) primaryBtn.href = win.browser_download_url;
         else if (isLinux && linux) primaryBtn.href = linux.browser_download_url;
-        else if (mac) primaryBtn.href = mac.browser_download_url;
+        else if (isArm && macArm) primaryBtn.href = macArm.browser_download_url;
+        else if (macX64) primaryBtn.href = macX64.browser_download_url;
+        else if (macArm || macAny) primaryBtn.href = (macArm || macAny).browser_download_url;
       })
       .catch(() => {});
   </script>

@@ -141,10 +141,20 @@ jobs:
             --clobber
 
   build-android:
-    name: Build Android arm64
+    name: Build Android ${{ matrix.abi }}
     needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            qt_arch: android_arm64_v8a
+          - abi: armeabi-v7a
+            qt_arch: android_armv7
+          - abi: x86_64
+            qt_arch: android_x86_64
     env:
       ANDROID_NDK_VERSION: 26.1.10909125
       ANDROID_API_LEVEL: 36
@@ -185,14 +195,14 @@ jobs:
           dir: ${{ runner.temp }}/qt-host
           cache: true
 
-      - name: Install Qt ${{ env.QT_VERSION }} (Android arm64-v8a)
+      - name: Install Qt ${{ env.QT_VERSION }} (Android ${{ matrix.abi }})
         id: qt-android
         uses: jurplel/install-qt-action@v4
         with:
           version: ${{ env.QT_VERSION }}
           host: linux
           target: android
-          arch: android_arm64_v8a
+          arch: ${{ matrix.qt_arch }}
           modules: qtshadertools qtmultimedia
           dir: ${{ runner.temp }}/qt-android
           cache: true
@@ -211,12 +221,12 @@ jobs:
             -DQT_HOST_PATH="${{ steps.qt-host.outputs.qt6_dir }}" \
             -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
             -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" \
-            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_ABI="${{ matrix.abi }}" \
             -DANDROID_PLATFORM="android-28"
           cmake --build build-android --target apk --parallel
           mkdir -p dist
           cp build-android/android-build/yourLyricsQt.apk \
-            "dist/yourLyrics-${VERSION}-android-arm64.apk"
+            "dist/yourLyrics-${VERSION}-android-${{ matrix.abi }}.apk"
           ls -lh dist/
 
       - name: Publish to release

@@ -17,6 +17,7 @@ Item {
     property real barX: 0
     property real barWidth: windowWidth
     property real barCenterY: windowHeight * 0.922
+    property real progressTop: windowHeight * 0.72
     property real windowWidth: 430
     property real windowHeight: 932
     property string deviceLabel: isAndroid ? "Android" : "Mac"
@@ -38,33 +39,34 @@ Item {
     readonly property real lyricsIconSize: phoneLandscape ? 32 : Math.min(36, iosCluster * 0.092)
     readonly property real auxIconSize: phoneLandscape ? 20 : (iosCluster * 0.056)
 
-    // Floating TTML translation / pronunciation toggle (visible on iOS/Android
-    // when lyrics are open and the TTML provides pronunciation or translation).
+    // Standalone TTML translation / pronunciation toggle above the progress bar
+    // (matching Electron ios.css .ios-translate-toggle: transparent background,
+    // left-aligned with the progress bar / lyrics inset).
     Item {
         id: iosTranslateButton
         visible: root.lyricsVisible && root.translationAvailable
         x: root.phoneLandscape
-            ? Math.round(root.barX + root.barWidth / 6 - 20)
+            ? Math.round(root.barX)
             : Math.round(root.windowWidth * 0.085)
-        y: Math.round(root.buttonY - 54)
-        width: 40
-        height: 40
-
-        Rectangle {
-            anchors.fill: parent
-            radius: 20
-            color: root.translationEnabled ? "#d9ffffff" : "#26ffffff"
-            Behavior on color { ColorAnimation { duration: 180 } }
-        }
+        y: Math.round(root.progressTop - (root.phoneLandscape ? 44 : 52))
+        width: 38
+        height: 38
 
         Image {
             anchors.centerIn: parent
-            width: 22
+            width: parent.width * 0.56
             height: width * (45.626 / 63.414)
             source: "qrc:/icons/translate.svg"
             fillMode: Image.PreserveAspectFit
             smooth: true
-            opacity: root.translationEnabled ? 1.0 : 0.9
+            opacity: root.translationEnabled ? 1.0 : 0.86
+            Behavior on opacity { NumberAnimation { duration: 180 } }
+            layer.enabled: true
+            layer.smooth: true
+            layer.effect: ShaderEffect {
+                vertexShader: "qrc:/shaders/default_300es.vert.qsb"
+                fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
+            }
         }
 
         MouseArea {

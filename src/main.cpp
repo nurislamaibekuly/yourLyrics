@@ -13,7 +13,6 @@
 #else
 #include "media/mediaremotebackend.h"
 #endif
-#include "media/mocknowplaying.h"
 #include "ui/motioncurves.h"
 #include "ui/windowcontroller.h"
 
@@ -118,50 +117,23 @@ int main(int argc, char *argv[])
 
     auto *artworkProvider = new ArtworkImageProvider();
 
-    const bool forceMock = qEnvironmentVariableIsSet("YOURLYRICS_QT_MOCK")
-        || qEnvironmentVariableIsSet("YOURLYRICS_QT_SEEK")
-        || qEnvironmentVariableIsSet("YOURLYRICS_QT_PAUSED");
-#ifdef Q_OS_ANDROID
-    const bool useAndroidMedia = !forceMock;
-    std::unique_ptr<AndroidMediaBackend> androidMedia;
-#else
-    const bool useMediaRemote = !forceMock && MediaRemoteBackend::isAdapterAvailable();
-    std::unique_ptr<MediaRemoteBackend> mediaRemote;
-#endif
-    std::unique_ptr<MockNowPlaying> mockNowPlaying;
-    QObject *backend = nullptr;
     LoudnessTap loudnessTap;
-
 #ifdef Q_OS_ANDROID
-    if (useAndroidMedia) {
-        androidMedia = std::make_unique<AndroidMediaBackend>(artworkProvider);
-        androidMedia->start();
-        loudnessTap.start();
-        backend = androidMedia.get();
-    } else {
+    auto androidMedia = std::make_unique<AndroidMediaBackend>(artworkProvider);
+    androidMedia->start();
+    loudnessTap.start();
+    QObject *backend = androidMedia.get();
 #else
-    if (useMediaRemote) {
-        mediaRemote = std::make_unique<MediaRemoteBackend>(artworkProvider);
-        QObject::connect(mediaRemote.get(), &MediaRemoteBackend::trackChanged, &loudnessTap, [&mediaRemote, &loudnessTap]() {
-            loudnessTap.setTargetBundleId(mediaRemote->source());
-        });
+    auto mediaRemote = std::make_unique<MediaRemoteBackend>(artworkProvider);
+    QObject::connect(mediaRemote.get(), &MediaRemoteBackend::trackChanged, &loudnessTap, [&mediaRemote, &loudnessTap]() {
+        loudnessTap.setTargetBundleId(mediaRemote->source());
+    });
+    if (MediaRemoteBackend::isAdapterAvailable()) {
         mediaRemote->start();
         loudnessTap.start();
-        backend = mediaRemote.get();
-    } else {
-#endif
-        mockNowPlaying = std::make_unique<MockNowPlaying>();
-        const QString seekEnv = qEnvironmentVariable("YOURLYRICS_QT_SEEK");
-        if (!seekEnv.isEmpty()) {
-            bool ok = false;
-            const double sec = seekEnv.toDouble(&ok);
-            if (ok)
-                mockNowPlaying->seek(sec);
-        }
-        if (qEnvironmentVariableIsSet("YOURLYRICS_QT_PAUSED"))
-            mockNowPlaying->pause();
-        backend = mockNowPlaying.get();
     }
+    QObject *backend = mediaRemote.get();
+#endif
 
     AppSettings appSettings;
     MotionCurves motionCurves;

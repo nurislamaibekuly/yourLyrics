@@ -9,15 +9,109 @@ SheetView {
     id: root
 
     required property var nowPlaying
+    required property var appWindow
 
     title: "Lyrics"
     maxWidth: 420
     grabber: true
+    property bool tvPresentation: false
+    fullScreenContent: tvPresentation ? televisionLyrics : null
 
     property var remoteRow: null
-    onDismissed: remoteRow = null
 
-    function navigate(key, accept) {
+    onSheetStateChanged: {
+        if (sheetState === "open") {
+            tvPresentation = appWindow.effectiveUiStyle === "tvos"
+        } else if (sheetState === "closed") {
+            tvPresentation = false
+            remoteRow = null
+        }
+    }
+
+    Connections {
+        target: root.appWindow
+        function onActiveChanged() {
+            const tvView = root.fullScreenItem
+            if (!root.appWindow.active && tvView)
+                tvView.cancelPress()
+        }
+        function onEffectiveUiStyleChanged() {
+            if (root.isOpen && root.tvPresentation !== (root.appWindow.effectiveUiStyle === "tvos"))
+                root.dismiss(0)
+        }
+    }
+
+    readonly property var tvSections: {
+        const sections = [
+            {
+                title: "Source",
+                rows: [
+                    {
+                        label: isLocal ? "Lyrics file" : "Lyrics from",
+                        tvValue: sourceLabel
+                    }
+                ]
+            }
+        ]
+        if (creditItems.length > 0) {
+            const creditRows = []
+            for (let i = 0; i < creditItems.length; ++i) {
+                const c = creditItems[i]
+                const linkUrl = c.url || ""
+                creditRows.push({
+                    label: c.role,
+                    tvValue: c.name,
+                    remoteAction: linkUrl.length > 0 ? (function (u) {
+                        return function () {
+                            root.dismiss(0)
+                            Qt.openUrlExternally(u)
+                        }
+                    })(linkUrl) : null
+                })
+            }
+            sections.push({ title: "Credits", rows: creditRows })
+        }
+        const actionRows = [
+            {
+                label: "Open lyrics file…",
+                tvValue: "",
+                remoteAction: function () {
+                    root.dismiss(0)
+                    appSettings.pickLyricsFile()
+                }
+            }
+        ]
+        if (discordName.length > 0) {
+            actionRows.push({
+                label: discordName + " community",
+                tvValue: "Join on Discord",
+                remoteAction: function () {
+                    root.dismiss(0)
+                    if (root.discordUrl.length > 0)
+                        Qt.openUrlExternally(root.discordUrl)
+                }
+            })
+        }
+        sections.push({ title: "Actions", rows: actionRows })
+        return sections
+    }
+
+    Component {
+        id: televisionLyrics
+        TvSettingsView {
+            theme: root.theme
+            headingTitle: "Lyrics"
+            sections: root.tvSections
+            onCloseRequested: root.dismiss(0)
+        }
+    }
+
+    function navigate(key, accept, repeat) {
+        const tvView = fullScreenItem
+        if (tvView) {
+            tvView.navigate(key, accept, Boolean(repeat))
+            return
+        }
         const rows = []
         for (let i = 0; i < creditsCol.children.length; ++i) {
             const row = creditsCol.children[i]
@@ -33,9 +127,21 @@ SheetView {
             const next = index < 0 ? 0 : clamp(index + (key === Qt.Key_Up ? -1 : 1), 0, rows.length - 1)
             remoteRow = rows[next]
             revealRow(remoteRow)
-        } else if (accept && rows.indexOf(remoteRow) >= 0) {
+        } else if (accept && !repeat && rows.indexOf(remoteRow) >= 0) {
             remoteRow.activate()
         }
+    }
+
+    function releaseRemotePress() {
+        const tvView = fullScreenItem
+        if (tvView)
+            tvView.releaseRemotePress()
+    }
+
+    function back() {
+        const tvView = fullScreenItem
+        if (!tvView || !tvView.back())
+            dismiss(0)
     }
 
     component RemoteOutline: Rectangle {

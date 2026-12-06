@@ -52,7 +52,7 @@ Window {
         if (hasTtmlPronunciation) {
             items.push({
                 label: showPronunciation ? "Hide Pronunciation" : "Show Pronunciation",
-                icon: "qrc:/shared/icons/translation.svg",
+                icon: "qrc:/icons/pronunciation.svg",
                 onSelect: function () {
                     mainWindow.showPronunciation = !mainWindow.showPronunciation
                 }
@@ -61,7 +61,7 @@ Window {
         if (hasTtmlTranslation) {
             items.push({
                 label: showTranslation ? "Hide Translation" : "Show Translation",
-                icon: "qrc:/icons/translate.svg",
+                icon: "qrc:/icons/translation.svg",
                 onSelect: function () {
                     mainWindow.showTranslation = !mainWindow.showTranslation
                 }
@@ -116,7 +116,8 @@ Window {
     property string remotePlayerTarget: "menu"
     property string remoteBottomTarget: "menu"
     property bool backHandled: false
-    readonly property bool tvSettingsOpen: settingsSheet.visible && settingsSheet.fullScreen
+    readonly property bool tvSettingsOpen: (settingsSheet.visible && settingsSheet.fullScreen)
+        || (lyricsSheet.visible && lyricsSheet.fullScreen)
     readonly property bool showPlayerRemoteFocus: remoteNavigation && remoteFocusVisible
         && !controlsIdle && !anySheetOpen && !appAlertView.visible && !appMenuView.visible
 
@@ -132,7 +133,7 @@ Window {
         else if (settingsSheet.isOpen)
             settingsSheet.back()
         else if (lyricsSheet.isOpen)
-            lyricsSheet.dismiss(0)
+            lyricsSheet.back()
         else
             return false
         return true
@@ -375,7 +376,7 @@ Window {
                 } else if (settingsSheet.isOpen) {
                     settingsSheet.navigate(event.key, accept, event.isAutoRepeat)
                 } else if (lyricsSheet.isOpen) {
-                    lyricsSheet.navigate(event.key, accept && !event.isAutoRepeat)
+                    lyricsSheet.navigate(event.key, accept, event.isAutoRepeat)
                 } else if (!mainWindow.anySheetOpen && !appMenuView.visible) {
                     mainWindow.navigatePlayer(event.key, accept, event.isAutoRepeat)
                 }
@@ -397,6 +398,12 @@ Window {
             if (settingsSheet.isOpen && settingsSheet.fullScreenItem && mainWindow.isRemoteSelectKey(event.key)) {
                 if (!event.isAutoRepeat)
                     settingsSheet.releaseRemotePress()
+                event.accepted = true
+                return
+            }
+            if (lyricsSheet.isOpen && lyricsSheet.fullScreenItem && mainWindow.isRemoteSelectKey(event.key)) {
+                if (!event.isAutoRepeat)
+                    lyricsSheet.releaseRemotePress()
                 event.accepted = true
                 return
             }
@@ -444,7 +451,7 @@ Window {
                     blurEnabled: mainWindow.tvSettingsOpen
                     blurMax: 64
                     blurMultiplier: 1.8
-                    blur: settingsSheet.fullScreenOpacity
+                    blur: Math.max(settingsSheet.fullScreenOpacity, lyricsSheet.fullScreenOpacity)
                     autoPaddingEnabled: false
                     maskSource: pageMask
                     maskThresholdMin: 0.5
@@ -712,6 +719,7 @@ Window {
                     barX: playerColumn.phoneRightX
                     barWidth: playerColumn.phoneRightW
                     barCenterY: playerColumn.phoneActionsY
+                    progressTop: playerColumn.remoteProgressBar.y
                     windowWidth: mainWindow.width
                     windowHeight: mainWindow.height
                     onToggleLyrics: mainWindow.lyricsVisible = !mainWindow.lyricsVisible
@@ -798,6 +806,7 @@ Window {
                 id: lyricsSheet
                 objectName: "lyricsSheet"
                 theme: appTheme
+                appWindow: mainWindow
                 nowPlaying: playerBackend
                 sheetTheme: mainWindow.uiTheme
                 liquidGlass: mainWindow.liquidGlass

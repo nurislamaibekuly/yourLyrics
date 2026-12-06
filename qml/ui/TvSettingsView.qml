@@ -2,12 +2,14 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Effects
+import QtQuick.Window
 
 Item {
     id: root
 
     required property var theme
     required property var sections
+    property string headingTitle: "Settings"
     property string status: ""
     signal closeRequested()
 
@@ -160,7 +162,10 @@ Item {
         }
     }
 
-    Component.onCompleted: select(settingsList, 1)
+    Component.onCompleted: {
+        const first = settingsEntries.findIndex(entry => isActionable(entry))
+        select(settingsList, first >= 0 ? first : 1)
+    }
 
     Rectangle {
         anchors.fill: parent
@@ -195,7 +200,7 @@ Item {
                 anchors.top: parent.bottom
                 anchors.topMargin: 22 * root.unit
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: "Settings"
+                text: root.headingTitle
                 color: "#ffffff"
                 font.family: root.theme.fontFamily
                 font.pixelSize: 38 * root.unit
@@ -221,6 +226,15 @@ Item {
                 font.family: root.theme.fontFamily
                 font.pixelSize: 16 * root.unit
                 font.weight: Font.Medium
+                layer.enabled: true
+                layer.smooth: true
+                layer.textureSize: Qt.size(
+                    Math.max(1, Math.ceil(width * Screen.devicePixelRatio)),
+                    Math.max(1, Math.ceil(height * Screen.devicePixelRatio)))
+                layer.effect: ShaderEffect {
+                    vertexShader: "qrc:/shaders/default_300es.vert.qsb"
+                    fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
+                }
             }
 
             MouseArea {
@@ -452,6 +466,15 @@ Item {
                     font.pixelSize: (rowItem.heading ? 14 : 21) * root.unit
                     font.weight: rowItem.heading || rowItem.highlighted ? Font.DemiBold : Font.Medium
                     elide: Text.ElideRight
+                    layer.enabled: rowItem.heading
+                    layer.smooth: true
+                    layer.textureSize: Qt.size(
+                        Math.max(1, Math.ceil(width * Screen.devicePixelRatio)),
+                        Math.max(1, Math.ceil(height * Screen.devicePixelRatio)))
+                    layer.effect: ShaderEffect {
+                        vertexShader: "qrc:/shaders/default_300es.vert.qsb"
+                        fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
+                    }
                 }
 
                 Text {
@@ -466,6 +489,15 @@ Item {
                     opacity: 0.76
                     font.family: root.theme.fontFamily
                     font.pixelSize: 22 * root.unit
+                    layer.enabled: rowItem.focusAmount < 0.48 && text.length > 0
+                    layer.smooth: true
+                    layer.textureSize: Qt.size(
+                        Math.max(1, Math.ceil(width * Screen.devicePixelRatio)),
+                        Math.max(1, Math.ceil(height * Screen.devicePixelRatio)))
+                    layer.effect: ShaderEffect {
+                        vertexShader: "qrc:/shaders/default_300es.vert.qsb"
+                        fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
+                    }
                 }
 
                 Text {
@@ -481,6 +513,15 @@ Item {
                     font.family: root.theme.fontFamily
                     font.pixelSize: 19 * root.unit
                     elide: Text.ElideRight
+                    layer.enabled: rowItem.focusAmount < 0.48 && text.length > 0
+                    layer.smooth: true
+                    layer.textureSize: Qt.size(
+                        Math.max(1, Math.ceil(width * Screen.devicePixelRatio)),
+                        Math.max(1, Math.ceil(height * Screen.devicePixelRatio)))
+                    layer.effect: ShaderEffect {
+                        vertexShader: "qrc:/shaders/default_300es.vert.qsb"
+                        fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
+                    }
                 }
 
                 Text {
@@ -493,6 +534,15 @@ Item {
                     opacity: 0.76
                     font.family: root.theme.fontFamily
                     font.pixelSize: 22 * root.unit
+                    layer.enabled: rowItem.focusAmount < 0.48 && visible
+                    layer.smooth: true
+                    layer.textureSize: Qt.size(
+                        Math.max(1, Math.ceil(width * Screen.devicePixelRatio)),
+                        Math.max(1, Math.ceil(height * Screen.devicePixelRatio)))
+                    layer.effect: ShaderEffect {
+                        vertexShader: "qrc:/shaders/default_300es.vert.qsb"
+                        fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
+                    }
                 }
             }
 
@@ -545,5 +595,14 @@ Item {
         font.family: root.theme.fontFamily
         font.pixelSize: 17 * root.unit
         elide: Text.ElideRight
+        layer.enabled: text.length > 0
+        layer.smooth: true
+        layer.textureSize: Qt.size(
+            Math.max(1, Math.ceil(width * Screen.devicePixelRatio)),
+            Math.max(1, Math.ceil(height * Screen.devicePixelRatio)))
+        layer.effect: ShaderEffect {
+            vertexShader: "qrc:/shaders/default_300es.vert.qsb"
+            fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
+        }
     }
 }
