@@ -1,0 +1,262 @@
+#include "windowsmediasession.h"
+
+#include <QDebug>
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <utility>
+
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+
+namespace {
+constexpr auto kScriptResource = ":/windows-media/smtc.ps1";
+constexpr qsizetype kMaxFrameSize = 8 * 1024 * 1024;
+constexpr qsizetype kMaxQueuedCommands = 16;
+}
+
+WindowsMediaSession::WindowsMediaSession(QObject *parent)
+    : QObject(parent)
+    , m_script(QDir::temp().filePath(QStringLiteral("yourlyrics-smtc-XXXXXX.ps1")))
+{
+#ifdef Q_OS_WIN
+    m_process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *args) {
+        args->flags |= CREATE_NO_WINDOW;
+    });
+#endif
+    m_pollTimer.setInterval(600);
+    m_timeout.setInterval(20'000);
+    m_timeout.setSingleShot(true);
+    m_restartTimer.setInterval(3'000);
+    m_restartTimer.setSingleShot(true);
+
+    connect(&m_process, &QProcess::started, this, &WindowsMediaSession::refresh);
+    connect(&m_process, &QProcess::readyReadStandardOutput, this, &WindowsMediaSession::readOutput);
+    connect(&m_process, &QProcess::readyReadStandardError, this, [this]() {
+        const QByteArray error = m_process.readAllStandardError().trimmed();
+        if (!error.isEmpty())
+            qWarning().noquote() << "[windows-media]" << QString::fromUtf8(error.left(4096));
+    });
+    connect(&m_process, &QProcess::finished, this, &WindowsMediaSession::reconnect);
+    connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            qWarning() << "[windows-media] Could not start helper:" << m_process.errorString();
+            reconnect();
+        }
+    });
+    connect(&m_pollTimer, &QTimer::timeout, this, &WindowsMediaSession::refresh);
+    connect(&m_restartTimer, &QTimer::timeout, this, &WindowsMediaSession::launch);
+    connect(&m_timeout, &QTimer::timeout, this, [this]() {
+        qWarning() << "[windows-media] Helper timed out";
+        m_process.kill();
+    });
+}
+
+WindowsMediaSession::~WindowsMediaSession()
+{
+    stop();
+}
+
+void WindowsMediaSession::start()
+{
+    if (m_running)
+        return;
+
+    if (!QFile::exists(m_script.fileName())) {
+        QFile bundled(QString::fromLatin1(kScriptResource));
+        if (!bundled.open(QIODevice::ReadOnly)) {
+            qWarning() << "[windows-media] Bundled helper is unavailable";
+            return;
+        }
+        const QByteArray script = bundled.readAll();
+        if (script.isEmpty() || !m_script.open() || m_script.write(script) != script.size() || !m_script.flush()) {
+            qWarning() << "[windows-media] Could not extract helper:" << m_script.errorString();
+            m_script.remove();
+            return;
+        }
+        m_script.close();
+    }
+
+    m_running = true;
+    launch();
+}
+
+void WindowsMediaSession::stop()
+{
+    m_running = false;
+    m_restartTimer.stop();
+    reconnect();
+    if (m_process.state() != QProcess::NotRunning) {
+        m_process.kill();
+        m_process.waitForFinished(1000);
+    }
+}
+
+void WindowsMediaSession::launch()
+{
+    const QDir windows(qEnvironmentVariable("SystemRoot", QStringLiteral("C:/Windows")));
+    m_pollTimer.start();
+    m_process.start(windows.filePath(QStringLiteral("System32/WindowsPowerShell/v1.0/powershell.exe")),
+                    {QStringLiteral("-NoLogo"), QStringLiteral("-NoProfile"),
+                     QStringLiteral("-NonInteractive"), QStringLiteral("-ExecutionPolicy"),
+                     QStringLiteral("Bypass"), QStringLiteral("-File"),
+                     QDir::toNativeSeparators(m_script.fileName()), QStringLiteral("-Serve")});
+}
+
+void WindowsMediaSession::reconnect()
+{
+    m_timeout.stop();
+    m_pollTimer.stop();
+    m_pendingAction.clear();
+    m_infoRequested = false;
+    m_output.clear();
+    m_commands.clear();
+    m_snapshot = {};
+    m_infoError.clear();
+    m_infoFailures = 0;
+    if (m_running) {
+        emit snapshotReceived({{QStringLiteral("title"), QString()}});
+        m_restartTimer.start();
+    }
+}
+
+void WindowsMediaSession::refresh()
+{
+    if (m_pendingAction == QLatin1String("info"))
+        return;
+    m_infoRequested = true;
+    sendNext();
+}
+
+void WindowsMediaSession::command(const QString &action)
+{
+    enqueue({{QStringLiteral("action"), action}});
+}
+
+void WindowsMediaSession::seek(double seconds)
+{
+    const auto actionKey = QStringLiteral("action");
+    const auto seekAction = QStringLiteral("seek");
+    if (!m_commands.isEmpty() && m_commands.back().value(actionKey).toString() == seekAction)
+        m_commands.removeLast();
+    enqueue({{actionKey, seekAction}, {QStringLiteral("position"), seconds}});
+}
+
+void WindowsMediaSession::enqueue(QJsonObject request)
+{
+    if (m_process.state() != QProcess::Running || m_commands.size() >= kMaxQueuedCommands)
+        return;
+    m_commands.enqueue(std::move(request));
+    sendNext();
+}
+
+void WindowsMediaSession::sendNext()
+{
+    if (!m_running || m_process.state() != QProcess::Running || !m_pendingAction.isEmpty())
+        return;
+
+    QJsonObject request;
+    if (!m_commands.isEmpty()) {
+        request = m_commands.dequeue();
+    } else if (m_infoRequested) {
+        m_infoRequested = false;
+        request.insert(QStringLiteral("action"), QStringLiteral("info"));
+    } else {
+        return;
+    }
+
+    m_pendingAction = request.value(QStringLiteral("action")).toString();
+    request.insert(QStringLiteral("id"), ++m_requestId);
+    QByteArray line = QJsonDocument(request).toJson(QJsonDocument::Compact);
+    line.append('\n');
+    if (m_process.write(line) != line.size()) {
+        m_process.kill();
+        return;
+    }
+    m_timeout.start();
+}
+
+void WindowsMediaSession::readOutput()
+{
+    m_output.append(m_process.readAllStandardOutput());
+    for (qsizetype end = m_output.indexOf('\n'); end >= 0; end = m_output.indexOf('\n')) {
+        if (end > kMaxFrameSize) {
+            m_process.kill();
+            return;
+        }
+        const QByteArray line = m_output.first(end).trimmed();
+        m_output.remove(0, end + 1);
+        if (!line.startsWith("SMTC "))
+            continue;
+        const auto response = QJsonDocument::fromJson(line.sliced(5));
+        if (response.isObject())
+            receive(response.object());
+    }
+    if (m_output.size() > kMaxFrameSize)
+        m_process.kill();
+}
+
+void WindowsMediaSession::receive(const QJsonObject &frame)
+{
+    const QString action = frame.value(QStringLiteral("action")).toString();
+    if (m_pendingAction.isEmpty() || action != m_pendingAction
+        || frame.value(QStringLiteral("id")).toInteger() != m_requestId)
+        return;
+
+    m_pendingAction.clear();
+    m_timeout.stop();
+    if (action != QLatin1String("info")) {
+        if (!frame.value(QStringLiteral("ok")).toBool())
+            qWarning() << "[windows-media]" << action << frame.value(QStringLiteral("error")).toString();
+        m_infoRequested = true;
+        sendNext();
+        return;
+    }
+    if (!frame.value(QStringLiteral("ok")).toBool()) {
+        const QString error = frame.value(QStringLiteral("error")).toString();
+        if (m_infoError != error)
+            qWarning() << "[windows-media] Could not read session:" << error;
+        m_infoError = error;
+        if (++m_infoFailures == 3)
+            emit snapshotReceived({{QStringLiteral("title"), QString()}});
+        sendNext();
+        return;
+    }
+
+    m_infoError.clear();
+    m_infoFailures = 0;
+    QJsonObject payload;
+    const QString title = frame.value(QStringLiteral("title")).toString().trimmed();
+    if (frame.value(QStringLiteral("active")).toBool() && !title.isEmpty()) {
+        payload.insert(QStringLiteral("title"), title);
+        payload.insert(QStringLiteral("artist"), frame.value(QStringLiteral("artist")).toString());
+        payload.insert(QStringLiteral("album"), frame.value(QStringLiteral("album")).toString());
+        payload.insert(QStringLiteral("bundleIdentifier"), frame.value(QStringLiteral("source")).toString());
+        payload.insert(QStringLiteral("elapsedTime"), frame.value(QStringLiteral("position")).toDouble());
+        payload.insert(QStringLiteral("duration"), frame.value(QStringLiteral("duration")).toDouble());
+        payload.insert(QStringLiteral("playing"), frame.value(QStringLiteral("playing")).toBool());
+        payload.insert(QStringLiteral("playbackRate"), frame.value(QStringLiteral("playbackRate")).toDouble(1));
+
+        const QString thumbnail = frame.value(QStringLiteral("thumbnail")).toString();
+        const qsizetype separator = thumbnail.indexOf(QLatin1String(";base64,"));
+        const bool sameTrack = payload.value(QStringLiteral("title")) == m_snapshot.value(QStringLiteral("title"))
+            && payload.value(QStringLiteral("artist")) == m_snapshot.value(QStringLiteral("artist"))
+            && payload.value(QStringLiteral("album")) == m_snapshot.value(QStringLiteral("album"))
+            && payload.value(QStringLiteral("bundleIdentifier")) == m_snapshot.value(QStringLiteral("bundleIdentifier"));
+        // Commands queued during a poll belong to the previously displayed track.
+        if (!sameTrack)
+            m_commands.clear();
+        if (thumbnail.startsWith(QLatin1String("data:image/")) && separator >= 0) {
+            payload.insert(QStringLiteral("artworkData"), thumbnail.sliced(separator + 8));
+        } else if (sameTrack && m_snapshot.contains(QStringLiteral("artworkData"))) {
+            payload.insert(QStringLiteral("artworkData"), m_snapshot.value(QStringLiteral("artworkData")));
+        }
+    } else {
+        payload.insert(QStringLiteral("title"), QString());
+        m_commands.clear();
+    }
+    m_snapshot = payload;
+    emit snapshotReceived(payload);
+    sendNext();
+}

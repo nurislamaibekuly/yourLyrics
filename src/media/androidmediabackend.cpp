@@ -92,6 +92,14 @@ void AndroidMediaBackend::setBackgrounded(bool backgrounded)
     }
 }
 
+void AndroidMediaBackend::reloadProviderLyrics()
+{
+    if (m_lyricsLocal || m_lyricsTrackIdentity.isEmpty())
+        return;
+    m_lyricsTrackIdentity.clear();
+    requestLyricsIfNeeded(m_title, m_artist, m_album, m_duration);
+}
+
 void AndroidMediaBackend::refresh()
 {
 #ifdef Q_OS_ANDROID

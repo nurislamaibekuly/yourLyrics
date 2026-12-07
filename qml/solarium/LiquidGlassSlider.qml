@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Effects
+import QtQuick.Window
 import "SolariumSprings.js" as Springs
 
 // Qt 6 QML port of src/renderer/solarium/slider.js + thumb.js:
@@ -90,6 +91,30 @@ Item {
         morphResponse = 0.6
         morphDamping = 0.7
         morphSpringing = true
+    }
+
+    function cancelDrag() {
+        if (!dragging && morphTarget <= 0.0 && Math.abs(rubberBandOffset) <= 0.05)
+            return
+        dragging = false
+        contractThumb()
+        posTarget = targetCenterX
+        posSpringing = true
+        if (Math.abs(rubberBandOffset) > 0.05) {
+            rubberBandVel = 0.0
+            rubberBandSpringing = true
+        } else {
+            rubberBandOffset = 0.0
+        }
+    }
+
+    onVisibleChanged: if (!visible) cancelDrag()
+    Connections {
+        target: root.Window.window
+        function onActiveChanged() {
+            if (root.Window.window && !root.Window.window.active)
+                root.cancelDrag()
+        }
     }
 
     // Rubber-band track geometry (matching slider.js updateTrackLayout + updateTrackFill)
@@ -360,7 +385,6 @@ Item {
             bgSlice.sync()
             root.expandThumb()
             glassThumb.syncSourceRect()
-            console.log("[slider] pressed x=" + Math.round(root.dragStartX) + " val=" + root.value.toFixed(2))
         }
 
         onPositionChanged: function (mouse) {
@@ -409,14 +433,12 @@ Item {
                 const lx = mouse.x - 6
                 const clamped = Math.max(root.minCenterX, Math.min(root.maxCenterX, lx))
                 const next = root.centerRange > 0 ? (clamped - root.minCenterX) / root.centerRange : 0.0
-                console.log("[slider] tap-jump val=" + next.toFixed(2))
                 root.moved(next)
                 root.posTarget = clamped
                 root.posSpringing = true
                 tapContractTimer.restart()
                 return
             }
-            console.log("[slider] drag-end val=" + root.value.toFixed(2) + " rb=" + root.rubberBandOffset.toFixed(1))
             root.dragging = false
             root.contractThumb()
             root.posTarget = root.targetCenterX

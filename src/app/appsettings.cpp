@@ -94,6 +94,8 @@ QString normalizeTextCase(const QString &value)
 
 AppSettings::AppSettings(QObject *parent)
     : QObject(parent)
+    , m_lyricsProviderPreferences(LyricsProvider::normalizeSourcePreferences(
+          m_settings.value(QString::fromLatin1(LyricsProvider::preferencesKey)).toStringList()))
     , m_isAndroidTv(detectAndroidTv())
     , m_uiStyle(normalizeUiStyle(m_settings.value(QStringLiteral("appearance/uiStyle"), defaultUiStyle()).toString()))
     , m_uiTheme(m_settings.value(QStringLiteral("appearance/uiTheme"), QStringLiteral("dark")).toString())
@@ -384,6 +386,67 @@ void AppSettings::setAnimatePronunciation(bool enabled)
     emit animatePronunciationChanged();
 }
 
+QVariantList AppSettings::lyricsProviders() const
+{
+    QVariantList result;
+    const auto &sources = LyricsProvider::sources();
+    for (const QString &preference : m_lyricsProviderPreferences) {
+        const bool enabled = !preference.startsWith(QLatin1Char('!'));
+        const QString id = enabled ? preference : preference.mid(1);
+        const auto source = std::find_if(sources.cbegin(), sources.cend(),
+                                         [&id](const auto &entry) { return entry.id == id; });
+        result.append(QVariantMap{{QStringLiteral("id"), id},
+                                  {QStringLiteral("label"), source->label},
+                                  {QStringLiteral("enabled"), enabled}});
+    }
+    return result;
+}
+
+qsizetype AppSettings::lyricsProviderIndex(const QString &id) const
+{
+    if (id.startsWith(QLatin1Char('!')))
+        return -1;
+    const auto enabled = m_lyricsProviderPreferences.indexOf(id);
+    return enabled >= 0 ? enabled : m_lyricsProviderPreferences.indexOf(QLatin1Char('!') + id);
+}
+
+void AppSettings::setLyricsProviderEnabled(const QString &id, bool enabled)
+{
+    const auto index = lyricsProviderIndex(id);
+    if (index < 0)
+        return;
+    auto next = m_lyricsProviderPreferences;
+    next[index] = enabled ? id : QLatin1Char('!') + id;
+    saveLyricsProviders(next);
+}
+
+void AppSettings::moveLyricsProvider(const QString &id, int direction)
+{
+    if (direction != -1 && direction != 1)
+        return;
+    const auto index = lyricsProviderIndex(id);
+    const auto target = index + direction;
+    if (index < 0 || target < 0 || target >= m_lyricsProviderPreferences.size())
+        return;
+    auto next = m_lyricsProviderPreferences;
+    next.swapItemsAt(index, target);
+    saveLyricsProviders(next);
+}
+
+void AppSettings::resetLyricsProviders()
+{
+    saveLyricsProviders(LyricsProvider::normalizeSourcePreferences({}));
+}
+
+void AppSettings::saveLyricsProviders(const QStringList &preferences)
+{
+    if (preferences == m_lyricsProviderPreferences)
+        return;
+    m_lyricsProviderPreferences = preferences;
+    m_settings.setValue(QString::fromLatin1(LyricsProvider::preferencesKey), preferences);
+    emit lyricsProvidersChanged();
+}
+
 void AppSettings::resetDefaults()
 {
     setUiTheme(QStringLiteral("dark"));
@@ -413,6 +476,7 @@ void AppSettings::resetDefaults()
     setTapToSeek(true);
     setSwapPronunciation(false);
     setAnimatePronunciation(false);
+    resetLyricsProviders();
     m_settings.sync();
     qInfo() << "[settings] reset to defaults";
 }

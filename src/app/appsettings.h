@@ -4,6 +4,7 @@
 #include <QSettings>
 #include <QString>
 #include <QUrl>
+#include <QVariantList>
 
 // Persistent user preferences backed by QSettings (~/Library/Preferences on macOS).
 class AppSettings : public QObject
@@ -33,6 +34,7 @@ class AppSettings : public QObject
     Q_PROPERTY(bool bleedArtwork READ bleedArtwork WRITE setBleedArtwork NOTIFY bleedArtworkChanged)
 
     // Lyrics
+    Q_PROPERTY(QVariantList lyricsProviders READ lyricsProviders NOTIFY lyricsProvidersChanged)
     Q_PROPERTY(bool lineBlur READ lineBlur WRITE setLineBlur NOTIFY lineBlurChanged)
     Q_PROPERTY(bool lineScale READ lineScale WRITE setLineScale NOTIFY lineScaleChanged)
     Q_PROPERTY(bool lineFadeTransition READ lineFadeTransition WRITE setLineFadeTransition NOTIFY lineFadeTransitionChanged)
@@ -118,6 +120,11 @@ public:
     bool animatePronunciation() const { return m_animatePronunciation; }
     void setAnimatePronunciation(bool enabled);
 
+    QVariantList lyricsProviders() const;
+    Q_INVOKABLE void setLyricsProviderEnabled(const QString &id, bool enabled);
+    Q_INVOKABLE void moveLyricsProvider(const QString &id, int direction);
+    Q_INVOKABLE void resetLyricsProviders();
+
     Q_INVOKABLE void resetDefaults();
     Q_INVOKABLE void openCacheFolder();
     Q_INVOKABLE int clearCache();
@@ -147,14 +154,18 @@ signals:
     void tapToSeekChanged();
     void swapPronunciationChanged();
     void animatePronunciationChanged();
+    void lyricsProvidersChanged();
     void lyricsFilePicked(const QUrl &url);
 
 private:
+    void saveLyricsProviders(const QStringList &preferences);
+    qsizetype lyricsProviderIndex(const QString &id) const;
     bool isTvosStyle() const;
     QString lyricsToggleKey(const QString &name) const;
     void loadStyleLyricsSettings(bool emitSignals);
 
     QSettings m_settings;
+    QStringList m_lyricsProviderPreferences;
     bool m_isAndroidTv = false;
     QString m_uiStyle;
     QString m_uiTheme = QStringLiteral("dark");

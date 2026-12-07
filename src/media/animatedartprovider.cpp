@@ -33,7 +33,7 @@
 namespace {
 
 constexpr const char *kLyricsFlowRoot = "https://api.trylyricsflow.com";
-constexpr const char *kUserAgent = "yourLyrics/0.6.3";
+constexpr const char *kUserAgent = "yourLyrics/0.6.4";
 constexpr int kRequestTimeoutMs = 15000;
 constexpr qint64 kCacheTtlMs = 14LL * 24 * 60 * 60 * 1000;
 constexpr qint64 kNegativeCacheTtlMs = 24LL * 60 * 60 * 1000;
@@ -71,6 +71,9 @@ QString normalizeName(const QString &value)
             stripped.append(ch);
     }
     QString out = stripped.toLower();
+    // Normalize Persian/Arabic Yeh & Kaf variants for search matching only.
+    out.replace(QChar(0x06CC), QChar(0x064A));
+    out.replace(QChar(0x06A9), QChar(0x0643));
     out.replace(QLatin1Char('&'), QStringLiteral(" and "));
     static const QRegularExpression nonWordRe(QStringLiteral("[^\\p{L}\\p{N}]+"),
         QRegularExpression::UseUnicodePropertiesOption);

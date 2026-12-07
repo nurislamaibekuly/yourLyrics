@@ -1,14 +1,18 @@
-## yourLyrics v0.6.3
+## yourLyrics v0.6.4
 
-### Fixes & Improvements
-- **Animated Artwork Caching & Instant Resume**: Animated artworks are now cached locally on disk across all platforms (macOS, Windows, Linux, and Android) with a persistent index and 250 MB LRU cap. Toggling lyrics on/off in iOS mode now pauses and resumes the loaded video instead of refetching it, with a smooth synchronized cover morph.
-- **Swapped Lyrics & Pronunciation**: Fixed swapped lyrics (such as Arabic/RTL) falling back to static text — the secondary original lyric line now keeps full word-by-word karaoke sweep.
-- **Android Security & Compatibility**: Removed `RECORD_AUDIO` permission and `Visualizer` bridge on Android (reducing false-positive security scanner warnings), set `allowBackup="false"`, and ensured APKs are signed with v1 + v2 + v3 schemes for broad Android / MIUI compatibility.
+### New & Improved
+- **Configurable Lyrics Providers**: Added a **Lyrics Providers** section in Settings (desktop, mobile, and tvOS) to enable, disable, reorder priority, and reset lyrics providers with automatic reload.
+- **Native Windows & Linux Media Sessions**: Added native Windows SMTC (`windowsmediasession`) and Linux MPRIS (`linuxmediasession`) media session backends for smoother now-playing detection and playback controls on Windows and Linux.
+- **Backdrop Loudness Pulse**: Fixed audio loudness wake-up when resuming or hiding lyrics, kept the backdrop smoothly animating while playing even without lyrics, restored full desktop `renderScale: 0.5` blur softness, and re-attached the loudness tap on playback state changes.
+- **Landscape iOS Layout Scaling**: Updated `phone_landscape` metrics so title, artist, lyrics, artwork corner radius, timestamps, and bottom action icons scale proportionally on larger landscape windows while keeping exact phone proportions on mobile.
+- **UI Polish, Copy & Hardening**:
+  - Replaced Unicode arrows/checkmarks in Settings and tvOS Settings with crisp vector chevrons and checkmarks, improved secondary label contrast, and hid the macOS-only Backdrop section on Android.
+  - Added interrupted-gesture cancellation guards across `ProgressBar`, `InlineVolumeBar`, and `LiquidGlassSlider`, `H:MM:SS` formatting for tracks over 1 hour, empty-state tvOS equalizer/progress bar cleanup, Arabic/Persian Yeh & Kaf search normalization, and clearer settings & error copy.
 
-> **Android sideloading note:** Because the APK is distributed outside Google Play, Play Protect may show an *"Unrecognized developer"* prompt — tap **More details → Install anyway** to install. Future updates signed with the same key will install cleanly in place.
+> **Android sideloading note:** Because the APK is distributed outside Google Play, Play Protect may show an *"Unrecognized developer"* prompt — tap **More details → Install anyway** to install. Signed updates from v0.6.2+ install cleanly in place.
 
 ### Platforms
 - **macOS**: Apple Silicon (`arm64`) & Intel (`x64`) standalone `.app` bundles
 - **Android**: Signed `arm64-v8a`, `armeabi-v7a`, and `x86_64` APKs (phones, tablets & Android TV)
-- **Windows**: `x64` (experimental)
-- **Linux**: `x64` (experimental)
+- **Windows**: `x64`
+- **Linux**: `x64`

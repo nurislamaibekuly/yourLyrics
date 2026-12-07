@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Window
 
 Item {
     id: root
@@ -14,6 +15,21 @@ Item {
     property real dragFraction: 0
 
     signal seekRequested(real fraction)
+
+    function cancelDrag() {
+        if (dragging)
+            dragging = false
+    }
+
+    onVisibleChanged: if (!visible) cancelDrag()
+    onEnabledChanged: if (!enabled) cancelDrag()
+    Connections {
+        target: root.Window.window
+        function onActiveChanged() {
+            if (root.Window.window && !root.Window.window.active)
+                root.cancelDrag()
+        }
+    }
 
     readonly property bool isAndroid: Qt.platform.os === "android"
     readonly property bool active: mouseArea.containsMouse || root.dragging

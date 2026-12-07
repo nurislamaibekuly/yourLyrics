@@ -22,6 +22,7 @@
 #include <QColorSpace>
 #include <QDateTime>
 #include <QDebug>
+#include <QDir>
 #include <QFile>
 #include <QGuiApplication>
 #include <QIcon>
@@ -82,7 +83,11 @@ int main(int argc, char *argv[])
     surfaceFormat.setAlphaBufferSize(8);
     QSurfaceFormat::setDefaultFormat(surfaceFormat);
 
+#ifdef Q_OS_WIN
+    g_logFile.setFileName(QDir::temp().filePath(QStringLiteral("yourlyrics.log")));
+#else
     g_logFile.setFileName(QStringLiteral("/tmp/yourlyrics.log"));
+#endif
     g_logFile.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text);
     qInstallMessageHandler(appMessageHandler);
 #else
@@ -112,7 +117,7 @@ int main(int argc, char *argv[])
     qInfo() << "[app] Starting yourLyrics" << "Qt" << qVersion();
     QGuiApplication::setApplicationName(QStringLiteral("yourLyrics"));
     QGuiApplication::setApplicationDisplayName(QStringLiteral("yourLyrics"));
-    QGuiApplication::setApplicationVersion(QStringLiteral("0.6.3"));
+    QGuiApplication::setApplicationVersion(QStringLiteral("0.6.4"));
     QGuiApplication::setOrganizationName(QStringLiteral("yourLyrics"));
     QGuiApplication::setOrganizationDomain(QStringLiteral("yourlyrics.necois.fun"));
     QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/shared/icon.png")));
@@ -127,20 +132,35 @@ int main(int argc, char *argv[])
     auto androidMedia = std::make_unique<AndroidMediaBackend>(artworkProvider);
     androidMedia->start();
     loudnessTap.start();
-    QObject *backend = androidMedia.get();
+    auto *backend = androidMedia.get();
 #else
     auto mediaRemote = std::make_unique<MediaRemoteBackend>(artworkProvider);
+#ifdef Q_OS_MACOS
     QObject::connect(mediaRemote.get(), &MediaRemoteBackend::trackChanged, &loudnessTap, [&mediaRemote, &loudnessTap]() {
         loudnessTap.setTargetBundleId(mediaRemote->source());
     });
+    QObject::connect(mediaRemote.get(), &MediaRemoteBackend::playingChanged, &loudnessTap, [&mediaRemote, &loudnessTap]() {
+        loudnessTap.setTargetBundleId(mediaRemote->source());
+    });
+#endif
     if (MediaRemoteBackend::isAdapterAvailable()) {
         mediaRemote->start();
+#ifdef Q_OS_MACOS
         loudnessTap.start();
+#endif
     }
-    QObject *backend = mediaRemote.get();
+    auto *backend = mediaRemote.get();
 #endif
 
     AppSettings appSettings;
+    QTimer providerReloadTimer;
+    providerReloadTimer.setSingleShot(true);
+    providerReloadTimer.setInterval(200);
+    QObject::connect(&appSettings, &AppSettings::lyricsProvidersChanged,
+                     &providerReloadTimer, QOverload<>::of(&QTimer::start));
+    QObject::connect(&providerReloadTimer, &QTimer::timeout, backend, [backend]() {
+        backend->reloadProviderLyrics();
+    });
     MotionCurves motionCurves;
     WindowController windowController;
     LyricsSpringEngine lyricsEngine;

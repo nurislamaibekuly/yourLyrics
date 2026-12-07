@@ -12,11 +12,19 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#if defined(Q_OS_WIN)
+#include <memory>
+class WindowsMediaSession;
+using DesktopMediaSession = WindowsMediaSession;
+#elif defined(Q_OS_LINUX)
+#include <memory>
+class LinuxMediaSession;
+using DesktopMediaSession = LinuxMediaSession;
+#endif
+
 class ArtworkImageProvider;
 
-// Native macOS MediaRemote backend: streams live now-playing metadata, artwork,
-// position/rate, sends play/pause/next/previous/seek commands via
-// vendor/mediaremote-adapter, and fetches synced lyrics via LyricsProvider.
+// Desktop player state and lyrics shared by the platform media adapters.
 class MediaRemoteBackend final : public QObject
 {
     Q_OBJECT
@@ -50,6 +58,7 @@ public:
     static bool isAdapterAvailable(QString *scriptOut = nullptr, QString *frameworkOut = nullptr);
 
     void start();
+    void reloadProviderLyrics();
     void stop();
 
     QString title() const { return m_title; }
@@ -131,6 +140,9 @@ private:
 
     ArtworkImageProvider *m_artworkProvider = nullptr;
     LyricsProvider m_lyricsProvider;
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+    std::unique_ptr<DesktopMediaSession> m_desktopMedia;
+#endif
     QString m_scriptPath;
     QString m_frameworkPath;
 

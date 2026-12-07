@@ -1,6 +1,7 @@
 #include "lyricsprovider.h"
 #include "lyricsparser.h"
 
+#include <QSettings>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
@@ -1671,6 +1672,42 @@ LyricsProvider::~LyricsProvider()
     cancelActiveJob(true);
 }
 
+const QList<LyricsProvider::Source> &LyricsProvider::sources()
+{
+    static const QList<Source> sources{
+        {Resolver::FlowCommunity, QStringLiteral("lyricsflow-community"), QStringLiteral("LyricsFlow Community")},
+        {Resolver::Unison, QStringLiteral("unison"), QStringLiteral("Unison (Better Lyrics)")},
+        {Resolver::FlowCatalog, QStringLiteral("lyricsflow-catalog"), QStringLiteral("LyricsFlow Catalog")},
+        {Resolver::Paxsenix, QStringLiteral("paxsenix"), QStringLiteral("Paxsenix")},
+        {Resolver::BetterLyrics, QStringLiteral("better-lyrics"), QStringLiteral("Better Lyrics TTML")},
+        {Resolver::BetterLyricsQq, QStringLiteral("better-lyrics-qq"), QStringLiteral("Better Lyrics QQ")},
+        {Resolver::Liriqo, QStringLiteral("liriqo"), QStringLiteral("LiriQo")},
+        {Resolver::Amll, QStringLiteral("amll-ttml-db"), QStringLiteral("AMLL TTML DB")},
+        {Resolver::LrcLib, QStringLiteral("lrclib"), QStringLiteral("LRCLIB")},
+    };
+    return sources;
+}
+
+QStringList LyricsProvider::normalizeSourcePreferences(const QStringList &saved)
+{
+    // Persist one ordered list, with a leading ! for disabled sources.
+    QSet<QString> known;
+    for (const auto &source : sources())
+        known.insert(source.id);
+
+    QStringList result;
+    for (const QString &entry : saved) {
+        const QString id = entry.startsWith(QLatin1Char('!')) ? entry.mid(1) : entry;
+        if (known.remove(id))
+            result.append(entry);
+    }
+    for (const auto &source : sources()) {
+        if (known.contains(source.id))
+            result.append(source.id);
+    }
+    return result;
+}
+
 QString LyricsProvider::cacheDirectory()
 {
     return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
@@ -1744,7 +1781,22 @@ quint64 LyricsProvider::fetch(const TrackQuery &rawTrack)
         return lines;
     };
 
-    if (track.title.isEmpty()) {
+    static const QStringList defaultOrder = normalizeSourcePreferences({});
+    const auto preferences = normalizeSourcePreferences(
+        QSettings().value(QString::fromLatin1(preferencesKey)).toStringList());
+    QStringList enabled;
+    QList<Resolver> order;
+    const auto &available = sources();
+    for (const QString &id : preferences) {
+        if (id.startsWith(QLatin1Char('!')))
+            continue;
+        const auto source = std::find_if(available.cbegin(), available.cend(),
+                                         [&id](const Source &entry) { return entry.id == id; });
+        enabled.append(id);
+        order.append(source->resolver);
+    }
+
+    if (track.title.isEmpty() || order.isEmpty()) {
         QMetaObject::invokeMethod(this, [this, reqId]() {
             if (reqId == m_nextRequestId)
                 emit lyricsResolved(reqId, {}, QString(), QString(), QString(), {});
@@ -1753,17 +1805,21 @@ quint64 LyricsProvider::fetch(const TrackQuery &rawTrack)
     }
 
     const QString exactKey = trackKey(track);
+    // Keep legacy cache entries for the default waterfall. A different order
+    // or enabled set must resolve against its own cached results.
+    const QString cacheKey = enabled == defaultOrder ? exactKey
+        : QLatin1Char('\x1e') + enabled.join(QLatin1Char(',')) + QLatin1Char('\x1e') + exactKey;
 
     // Check in-memory cache (exact or within ±2s duration tolerance).
     {
         QMutexLocker lock(&m_caches->mutex);
         QString hitKey;
-        if (m_caches->memoryCache.contains(exactKey)) {
-            hitKey = exactKey;
+        if (m_caches->memoryCache.contains(cacheKey)) {
+            hitKey = cacheKey;
         } else {
             const int targetDur = static_cast<int>(std::llround(track.durationSeconds));
             if (targetDur > 0) {
-                const QString id = trackIdentity(track);
+                const QString id = trackKeyIdentity(cacheKey);
                 int bestDelta = kTrackDurationToleranceSeconds + 1;
                 for (auto it = m_caches->memoryCache.constBegin(); it != m_caches->memoryCache.constEnd(); ++it) {
                     if (trackKeyIdentity(it.key()) != id)
@@ -1798,7 +1854,7 @@ quint64 LyricsProvider::fetch(const TrackQuery &rawTrack)
     auto caches = m_caches;
     QPointer<LyricsProvider> self(this);
 
-    QThread *worker = QThread::create([self, reqId, track, exactKey, cancelled, abortChannel, caches, buildParsedBundle]() {
+    QThread *worker = QThread::create([self, reqId, track, exactKey, cacheKey, order, cancelled, abortChannel, caches, buildParsedBundle]() {
         WorkerHttp http(cancelled);
         abortChannel->set(&http);
 
@@ -1817,11 +1873,11 @@ quint64 LyricsProvider::fetch(const TrackQuery &rawTrack)
         };
 
         // 1. Persistent disk cache check.
-        const auto persisted = readPersistedLyrics(exactKey);
+        const auto persisted = readPersistedLyrics(cacheKey);
         if (persisted.has_value() && persisted->fresh) {
             {
                 QMutexLocker lock(&caches->mutex);
-                caches->memoryCache.insert(exactKey, persisted->value);
+                caches->memoryCache.insert(cacheKey, persisted->value);
             }
             QVariantMap creditsMap;
             const QVariantList lines = buildParsedBundle(persisted->value, creditsMap);
@@ -1862,97 +1918,45 @@ quint64 LyricsProvider::fetch(const TrackQuery &rawTrack)
         };
 
         std::optional<LyricsAsset> winner;
-        const auto flowTrack = resolveFlowTrackCached();
-
-        // Provider 1: LyricsFlow Community
-        if (!http.isCancelled() && flowTrack.has_value())
-            winner = acceptSynced(fetchLyricsFlowCommunityLyrics(http, flowTrack->candidate.id));
-
-        // Provider 2: Unison (Better Lyrics)
-        if (!http.isCancelled() && !winner.has_value())
-            winner = acceptSynced(resolveUnisonLyrics(http, track));
-
-        // Provider 3: LyricsFlow Catalog (+ explicit/word-level edition fallback)
-        if (!http.isCancelled() && !winner.has_value() && flowTrack.has_value())
-            winner = acceptSynced(resolveLyricsFlowCatalogLyrics(http, track, *flowTrack));
-
-        // Provider 4: Paxsenix
-        if (!http.isCancelled() && !winner.has_value())
-            winner = acceptSynced(resolvePaxsenixLyrics(http, flowTrack));
-
-        // Provider 5: Better Lyrics TTML
-        if (!http.isCancelled() && !winner.has_value())
-            winner = acceptSynced(resolveBetterLyrics(http, track));
-
-        // Provider 6: Better Lyrics QQ (QRC)
-        if (!http.isCancelled() && !winner.has_value())
-            winner = resolveBetterLyricsQq(http, track);
-
-        // Provider 7: LiriQo
-        if (!http.isCancelled() && !winner.has_value())
-            winner = acceptSynced(resolveLiriqoLyrics(http, track));
-
-        // Provider 8: AMLL TTML DB (catalog songId, then raw-lyrics-index.jsonl)
-        if (!http.isCancelled() && !winner.has_value()) {
-            if (flowTrack.has_value()) {
-                static const QRegularExpression digitsRe(QStringLiteral("^\\d+$"));
-                const QString songId = flowTrack->candidate.id;
-                if (digitsRe.match(songId).hasMatch()) {
-                    const QUrl url(QString::fromLatin1(kAmllRoot)
-                                   + QStringLiteral("/am-lyrics/%1.ttml").arg(songId));
-                    const auto raw = http.getRaw(url,
-                        QByteArrayLiteral("application/ttml+xml, application/xml, text/xml;q=0.9"));
-                    if (raw.ok() && !raw.body.isEmpty()) {
-                        const QString text = QString::fromUtf8(raw.body).trimmed();
-                        if (!text.isEmpty() && looksLikeTtml(text)) {
-                            LyricsAsset a;
-                            a.text = text;
-                            a.format = QStringLiteral("ttml");
-                            a.source = QStringLiteral("amll-ttml-db");
-                            a.timed = LyricsParser::isTimedTtml(text);
-                            winner = acceptSynced(std::move(a));
-                        }
-                    }
-                }
-            }
-            if (!http.isCancelled() && !winner.has_value()) {
-                QVector<AmllIndexEntry> index;
-                bool loaded = false;
-                {
-                    QMutexLocker lock(&caches->mutex);
-                    loaded = caches->amllIndexLoaded;
-                    if (loaded)
-                        index = caches->amllIndex;
-                }
-                if (!loaded) {
-                    const auto rawIdx = http.getRaw(
-                        QUrl(QString::fromLatin1(kAmllRoot) + QStringLiteral("/metadata/raw-lyrics-index.jsonl")),
-                        QByteArrayLiteral("text/plain"));
-                    if (rawIdx.ok() && !rawIdx.body.isEmpty()) {
-                        index = parseAmllIndex(rawIdx.body);
-                        QMutexLocker lock(&caches->mutex);
-                        caches->amllIndex = index;
-                        caches->amllIndexLoaded = true;
-                    }
-                }
-                if (!http.isCancelled() && !index.isEmpty()) {
-                    const AmllIndexEntry *bestEntry = nullptr;
-                    double bestScore = 0.0;
-                    for (const auto &entry : index) {
-                        const auto sc = scoreAmllRawEntry(entry, track);
-                        if (sc.has_value() && *sc >= bestScore) {
-                            bestScore = *sc;
-                            bestEntry = &entry;
-                        }
-                    }
-                    if (bestEntry) {
-                        const QUrl rawUrl(QString::fromLatin1(kAmllRoot)
-                                          + QStringLiteral("/raw-lyrics/")
-                                          + QString::fromUtf8(QUrl::toPercentEncoding(bestEntry->rawLyricFile)));
-                        const auto rawTtml = http.getRaw(rawUrl,
+        for (const Resolver resolver : order) {
+            if (http.isCancelled() || winner.has_value())
+                break;
+            switch (resolver) {
+            case Resolver::FlowCommunity:
+                if (const auto flowTrack = resolveFlowTrackCached())
+                    winner = acceptSynced(fetchLyricsFlowCommunityLyrics(http, flowTrack->candidate.id));
+                break;
+            case Resolver::Unison:
+                winner = acceptSynced(resolveUnisonLyrics(http, track));
+                break;
+            case Resolver::FlowCatalog:
+                if (const auto flowTrack = resolveFlowTrackCached())
+                    winner = acceptSynced(resolveLyricsFlowCatalogLyrics(http, track, *flowTrack));
+                break;
+            case Resolver::Paxsenix:
+                winner = acceptSynced(resolvePaxsenixLyrics(http, resolveFlowTrackCached()));
+                break;
+            case Resolver::BetterLyrics:
+                winner = acceptSynced(resolveBetterLyrics(http, track));
+                break;
+            case Resolver::BetterLyricsQq:
+                winner = resolveBetterLyricsQq(http, track);
+                break;
+            case Resolver::Liriqo:
+                winner = acceptSynced(resolveLiriqoLyrics(http, track));
+                break;
+            case Resolver::Amll: {
+                const auto flowTrack = resolveFlowTrackCached();
+                if (flowTrack.has_value()) {
+                    static const QRegularExpression digitsRe(QStringLiteral("^\\d+$"));
+                    const QString songId = flowTrack->candidate.id;
+                    if (digitsRe.match(songId).hasMatch()) {
+                        const QUrl url(QString::fromLatin1(kAmllRoot)
+                                       + QStringLiteral("/am-lyrics/%1.ttml").arg(songId));
+                        const auto raw = http.getRaw(url,
                             QByteArrayLiteral("application/ttml+xml, application/xml, text/xml;q=0.9"));
-                        if (rawTtml.ok() && !rawTtml.body.isEmpty()) {
-                            const QString text = QString::fromUtf8(rawTtml.body).trimmed();
+                        if (raw.ok() && !raw.body.isEmpty()) {
+                            const QString text = QString::fromUtf8(raw.body).trimmed();
                             if (!text.isEmpty() && looksLikeTtml(text)) {
                                 LyricsAsset a;
                                 a.text = text;
@@ -1964,12 +1968,63 @@ quint64 LyricsProvider::fetch(const TrackQuery &rawTrack)
                         }
                     }
                 }
+                if (!http.isCancelled() && !winner.has_value()) {
+                    QVector<AmllIndexEntry> index;
+                    bool loaded = false;
+                    {
+                        QMutexLocker lock(&caches->mutex);
+                        loaded = caches->amllIndexLoaded;
+                        if (loaded)
+                            index = caches->amllIndex;
+                    }
+                    if (!loaded) {
+                        const auto rawIdx = http.getRaw(
+                            QUrl(QString::fromLatin1(kAmllRoot) + QStringLiteral("/metadata/raw-lyrics-index.jsonl")),
+                            QByteArrayLiteral("text/plain"));
+                        if (rawIdx.ok() && !rawIdx.body.isEmpty()) {
+                            index = parseAmllIndex(rawIdx.body);
+                            QMutexLocker lock(&caches->mutex);
+                            caches->amllIndex = index;
+                            caches->amllIndexLoaded = true;
+                        }
+                    }
+                    if (!http.isCancelled() && !index.isEmpty()) {
+                        const AmllIndexEntry *bestEntry = nullptr;
+                        double bestScore = 0.0;
+                        for (const auto &entry : index) {
+                            const auto sc = scoreAmllRawEntry(entry, track);
+                            if (sc.has_value() && *sc >= bestScore) {
+                                bestScore = *sc;
+                                bestEntry = &entry;
+                            }
+                        }
+                        if (bestEntry) {
+                            const QUrl rawUrl(QString::fromLatin1(kAmllRoot)
+                                              + QStringLiteral("/raw-lyrics/")
+                                              + QString::fromUtf8(QUrl::toPercentEncoding(bestEntry->rawLyricFile)));
+                            const auto rawTtml = http.getRaw(rawUrl,
+                                QByteArrayLiteral("application/ttml+xml, application/xml, text/xml;q=0.9"));
+                            if (rawTtml.ok() && !rawTtml.body.isEmpty()) {
+                                const QString text = QString::fromUtf8(rawTtml.body).trimmed();
+                                if (!text.isEmpty() && looksLikeTtml(text)) {
+                                    LyricsAsset a;
+                                    a.text = text;
+                                    a.format = QStringLiteral("ttml");
+                                    a.source = QStringLiteral("amll-ttml-db");
+                                    a.timed = LyricsParser::isTimedTtml(text);
+                                    winner = acceptSynced(std::move(a));
+                                }
+                            }
+                        }
+                    }
+                }
+                break;
+            }
+            case Resolver::LrcLib:
+                winner = acceptSynced(resolveLrcLibLyrics(http, track));
+                break;
             }
         }
-
-        // Provider 9: LRCLIB
-        if (!http.isCancelled() && !winner.has_value())
-            winner = acceptSynced(resolveLrcLibLyrics(http, track));
 
         if (!http.isCancelled() && !winner.has_value() && unsyncedFallback.has_value())
             winner = std::move(unsyncedFallback);
@@ -1981,14 +2036,14 @@ quint64 LyricsProvider::fetch(const TrackQuery &rawTrack)
         if (winner.has_value() && !winner->text.isEmpty()) {
             finalAsset = std::move(*winner);
             if (finalAsset.timed)
-                writePersistedLyrics(exactKey, finalAsset);
+                writePersistedLyrics(cacheKey, finalAsset);
         } else if (persisted.has_value()) {
             finalAsset = persisted->value;
         }
 
         {
             QMutexLocker lock(&caches->mutex);
-            caches->memoryCache.insert(exactKey, finalAsset);
+            caches->memoryCache.insert(cacheKey, finalAsset);
         }
 
         QVariantMap creditsMap;

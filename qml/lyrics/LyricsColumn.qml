@@ -32,7 +32,7 @@ Item {
         if (uiStyle === "ios")
             return Math.max(18, Math.min(34, width * 0.094) * (appSettings.lyricsFontVh / 5.0))
         if (uiStyle === "phone_landscape")
-            return Math.max(18, Math.min(29, Math.max(22, width * 0.074)) * (appSettings.lyricsFontVh / 5.0))
+            return Math.max(18, Math.min(windowHeight * vh * 1.15, Math.max(22, width * 0.074) * (appSettings.lyricsFontVh / 5.0)))
         if (uiStyle === "ipados")
             return Math.max(18, Math.min(windowHeight * vh * 1.242, width * 0.095))
         if (uiStyle === "tvos")

@@ -29,6 +29,18 @@ class LyricsProvider final : public QObject
     Q_OBJECT
 
 public:
+    enum class Resolver { FlowCommunity, Unison, FlowCatalog, Paxsenix, BetterLyrics, BetterLyricsQq, Liriqo, Amll, LrcLib };
+
+    struct Source {
+        Resolver resolver;
+        QString id;
+        QString label;
+    };
+
+    static constexpr auto preferencesKey = "lyrics/providers";
+    static const QList<Source> &sources();
+    static QStringList normalizeSourcePreferences(const QStringList &saved);
+
     struct TrackQuery {
         QString title;
         QString artist;

@@ -1,6 +1,11 @@
 #include "mediaremotebackend.h"
 #include "artworkprovider.h"
 #include "lyrics/lyricsparser.h"
+#if defined(Q_OS_WIN)
+#include "windowsmediasession.h"
+#elif defined(Q_OS_LINUX)
+#include "linuxmediasession.h"
+#endif
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -102,7 +107,15 @@ bool payloadHasMedia(const QJsonObject &payload)
 
 bool MediaRemoteBackend::isAdapterAvailable(QString *scriptOut, QString *frameworkOut)
 {
-#ifndef Q_OS_MACOS
+#if defined(Q_OS_WIN)
+    Q_UNUSED(scriptOut);
+    Q_UNUSED(frameworkOut);
+    return QFile::exists(QStringLiteral(":/windows-media/smtc.ps1"));
+#elif defined(Q_OS_LINUX)
+    Q_UNUSED(scriptOut);
+    Q_UNUSED(frameworkOut);
+    return true;
+#elif !defined(Q_OS_MACOS)
     Q_UNUSED(scriptOut);
     Q_UNUSED(frameworkOut);
     return false;
@@ -137,7 +150,20 @@ MediaRemoteBackend::MediaRemoteBackend(ArtworkImageProvider *artworkProvider, QO
     , m_artworkProvider(artworkProvider)
     , m_lyricsProvider(this)
 {
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+    m_desktopMedia = std::make_unique<DesktopMediaSession>();
+    connect(m_desktopMedia.get(), &DesktopMediaSession::snapshotReceived, this, [this](const QJsonObject &payload) {
+        const bool available = payloadHasMedia(payload) && payload.value(QStringLiteral("canControl")).toBool(true);
+        const bool changed = available != m_controlsAvailable;
+        m_controlsAvailable = available;
+        handleStreamEvent({{QStringLiteral("type"), QStringLiteral("data")},
+                           {QStringLiteral("payload"), payload}});
+        if (changed)
+            emit controlsChanged();
+    });
+#else
     isAdapterAvailable(&m_scriptPath, &m_frameworkPath);
+#endif
     m_clock.start();
 
     connect(&m_lyricsProvider, &LyricsProvider::lyricsResolved,
@@ -156,6 +182,11 @@ MediaRemoteBackend::~MediaRemoteBackend()
 
 void MediaRemoteBackend::start()
 {
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+    m_stopping = false;
+    m_desktopMedia->start();
+    return;
+#endif
     if (m_streamProcess || m_scriptPath.isEmpty() || m_frameworkPath.isEmpty())
         return;
 
@@ -206,6 +237,10 @@ void MediaRemoteBackend::stop()
     m_lyricsRequestId = 0;
     m_lyricsLoading = false;
 
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+    m_desktopMedia->stop();
+    m_controlsAvailable = false;
+#endif
     auto killProc = [](QProcess *&proc) {
         if (!proc)
             return;
@@ -224,8 +259,21 @@ void MediaRemoteBackend::stop()
     killProc(m_seekProcess);
 }
 
+void MediaRemoteBackend::reloadProviderLyrics()
+{
+    if (m_lyricsLocal || m_lyricsTrackIdentity.isEmpty())
+        return;
+    m_lyricsTrackIdentity.clear();
+    requestLyricsIfNeeded(m_title, m_artist, m_album, m_duration);
+}
+
 void MediaRemoteBackend::refresh()
 {
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+    if (!m_stopping)
+        m_desktopMedia->refresh();
+    return;
+#endif
     if (m_stopping || m_scriptPath.isEmpty() || m_frameworkPath.isEmpty())
         return;
 
@@ -714,6 +762,10 @@ void MediaRemoteBackend::play()
 {
     if (!m_controlsAvailable)
         return;
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+    m_desktopMedia->command(QStringLiteral("play"));
+    return;
+#endif
     // Optimistic UI update on the same frame; MediaRemote stream confirms shortly after.
     if (!m_playing) {
         m_position = livePosition();
@@ -730,6 +782,10 @@ void MediaRemoteBackend::pause()
 {
     if (!m_controlsAvailable)
         return;
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+    m_desktopMedia->command(QStringLiteral("pause"));
+    return;
+#endif
     if (m_playing) {
         m_position = livePosition();
         m_anchorPosition = m_position;
@@ -746,14 +802,22 @@ void MediaRemoteBackend::next()
 {
     if (!m_controlsAvailable)
         return;
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+    m_desktopMedia->command(QStringLiteral("next"));
+#else
     sendCommand(QStringLiteral("4"));
+#endif
 }
 
 void MediaRemoteBackend::previous()
 {
     if (!m_controlsAvailable)
         return;
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+    m_desktopMedia->command(QStringLiteral("previous"));
+#else
     sendCommand(QStringLiteral("5"));
+#endif
 }
 
 void MediaRemoteBackend::sendCommand(const QString &mrCommand)
@@ -778,6 +842,11 @@ void MediaRemoteBackend::seek(double seconds)
     if (!std::isfinite(seconds) || m_stopping)
         return;
     const double clamped = m_duration > 0.0 ? std::clamp(seconds, 0.0, m_duration) : std::max(0.0, seconds);
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+    if (m_controlsAvailable)
+        m_desktopMedia->seek(clamped);
+    return;
+#endif
     m_position = clamped;
     m_anchorPosition = clamped;
     m_clock.restart();

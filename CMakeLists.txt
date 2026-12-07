@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(yourLyrics VERSION 0.6.3 LANGUAGES CXX)
+project(yourLyrics VERSION 0.6.4 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -225,6 +225,25 @@ else()
         src/media/mediaremotebackend.cpp
         src/media/mediaremotebackend.h
     )
+endif()
+
+if(WIN32)
+    target_sources(yourLyrics PRIVATE
+        src/media/windowsmediasession.cpp
+        src/media/windowsmediasession.h
+    )
+    qt_add_resources(yourLyrics "windows_media_helper"
+        PREFIX "/windows-media"
+        BASE "${CMAKE_CURRENT_SOURCE_DIR}/vendor/windows-media"
+        FILES "${CMAKE_CURRENT_SOURCE_DIR}/vendor/windows-media/smtc.ps1"
+    )
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(Qt6 REQUIRED COMPONENTS DBus)
+    target_sources(yourLyrics PRIVATE
+        src/media/linuxmediasession.cpp
+        src/media/linuxmediasession.h
+    )
+    target_link_libraries(yourLyrics PRIVATE Qt6::DBus)
 endif()
 
 target_link_libraries(yourLyrics PRIVATE

@@ -19,17 +19,24 @@ SheetView {
     property bool tvPresentation: false
     fullScreenContent: tvPresentation ? televisionSettings : null
 
-    readonly property var sections: [
-        { title: "Appearance", rows: appearanceCol.children },
-        { title: "Typography", rows: typoCol.children },
-        { title: "Window", rows: windowCol.children },
-        { title: "Backdrop", rows: backdropCol.children },
-        { title: "Artwork", rows: artworkCol.children },
-        { title: "Lyrics", rows: lyricsCol.children },
-        { title: "Cache", rows: cacheCol.children },
-        { title: "About", rows: aboutSectionRows },
-        { title: "Reset", rows: resetCol.children }
-    ]
+    readonly property var sections: {
+        const list = [
+            { title: "Appearance", rows: appearanceCol.children },
+            { title: "Typography", rows: typoCol.children },
+            { title: "Window", rows: windowCol.children }
+        ]
+        if (Qt.platform.os !== "android")
+            list.push({ title: "Backdrop", rows: backdropCol.children })
+        list.push(
+            { title: "Artwork", rows: artworkCol.children },
+            { title: "Lyrics", rows: lyricsCol.children },
+            { title: "Lyrics Providers", rows: providerCol.children },
+            { title: "Cache", rows: cacheCol.children },
+            { title: "About", rows: aboutSectionRows },
+            { title: "Reset", rows: resetCol.children }
+        )
+        return list
+    }
     readonly property var remoteRows: {
         const result = []
         for (const section of sections) {
@@ -80,8 +87,15 @@ SheetView {
             remoteRow = remoteRows[next]
             revealRow(remoteRow)
         } else if (remoteRow) {
-            if ((key === Qt.Key_Left || key === Qt.Key_Right) && remoteRow.adjust)
-                remoteRow.adjust(key === Qt.Key_Left ? -1 : 1)
+            const direction = key === Qt.Key_Left ? -1 : key === Qt.Key_Right ? 1 : 0
+            if (direction && remoteRow.movePriority) {
+                const moved = remoteRow.movePriority(direction)
+                if (moved) {
+                    remoteRow = moved
+                    revealRow(moved)
+                }
+            } else if (direction && remoteRow.adjust)
+                remoteRow.adjust(direction)
             else if (!repeat && (activate || key === Qt.Key_Right))
                 remoteRow.remoteAction()
         }
@@ -153,10 +167,10 @@ SheetView {
         width: parent.width
         leftPadding: 36
         rightPadding: 36
-        topPadding: 2
+        topPadding: 6
         bottomPadding: 8
         color: root.inkColor
-        opacity: 0.52
+        opacity: 0.66
         font.family: root.theme.fontFamily
         font.pixelSize: 13
         font.weight: Font.Medium
@@ -172,6 +186,7 @@ SheetView {
     component SwitchRow: SettingsRow {
         id: switchRow
         property bool checked: false
+        property real trailingInset: 0
         signal toggled(bool next)
         tvValue: checked ? "On" : "Off"
         onRemoteAction: toggled(!checked)
@@ -197,7 +212,7 @@ SheetView {
             id: sw
             anchors.verticalCenter: parent.verticalCenter
             anchors.right: parent.right
-            anchors.rightMargin: 20
+            anchors.rightMargin: 20 + switchRow.trailingInset
             checked: parent.checked
             liquidGlass: root.liquidGlass
             dark: root.isDark
@@ -498,7 +513,7 @@ SheetView {
                 width: parent.width
 
                 MenuRow {
-                    label: "UI style"
+                    label: "Layout"
                     valueText: root.uiStyleLabel(root.appWindow.uiStyle)
                     options: [
                         { label: "Auto", value: "auto" },
@@ -644,7 +659,7 @@ SheetView {
                 width: parent.width
 
                 SwitchRow {
-                    label: "Pin window (Always on Top)"
+                    label: "Keep window on top"
                     checked: root.appWindow.pinned
                     onToggled: function (next) { root.appWindow.setPinned(next) }
                 }
@@ -660,12 +675,16 @@ SheetView {
         }
     }
 
-    // Backdrop
-    SectionHeading { text: "Backdrop" }
+    // Backdrop (macOS audio-reactive loudness tap; hidden on Android)
+    SectionHeading {
+        visible: Qt.platform.os !== "android"
+        text: "Backdrop"
+    }
 
     Item {
+        visible: Qt.platform.os !== "android"
         width: parent.width
-        implicitHeight: backdropGroup.implicitHeight + 24
+        implicitHeight: visible ? (backdropGroup.implicitHeight + 24) : 0
 
         Rectangle {
             id: backdropGroup
@@ -788,7 +807,7 @@ SheetView {
                 Divider {}
 
                 SwitchRow {
-                    label: "Enhanced Line Contrast"
+                    label: "Enhanced line contrast"
                     checked: appSettings.enhancedLineContrast
                     onToggled: function (next) { appSettings.enhancedLineContrast = next }
                 }
@@ -820,7 +839,7 @@ SheetView {
                 Divider {}
 
                 SwitchRow {
-                    label: "Accelerate fill"
+                    label: "Accelerate karaoke fill"
                     checked: appSettings.accelerateFill
                     onToggled: function (next) { appSettings.accelerateFill = next }
                 }
@@ -828,7 +847,7 @@ SheetView {
                 Divider {}
 
                 SliderRow {
-                    label: "Lyrics offset"
+                    label: "Lyrics timing offset"
                     value: appSettings.lyricsOffsetMs
                     minValue: -2000
                     maxValue: 2000
@@ -840,11 +859,161 @@ SheetView {
                 Divider {}
 
                 SwitchRow {
-                    label: "Tap to seek"
+                    label: "Tap lyric to seek"
                     checked: appSettings.tapToSeek
                     onToggled: function (next) { appSettings.tapToSeek = next }
                 }
             }
+        }
+    }
+
+    SectionHeading { text: "Lyrics Providers" }
+
+    Item {
+        width: parent.width
+        implicitHeight: providerGroup.implicitHeight + providerHint.implicitHeight + 14
+
+        Rectangle {
+            id: providerGroup
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: 18
+            anchors.rightMargin: 18
+            implicitHeight: providerCol.implicitHeight
+            radius: 26
+            color: root.groupBgColor
+            antialiasing: true
+
+            Column {
+                id: providerCol
+                width: parent.width
+
+                Repeater {
+                    id: providerRows
+                    model: appSettings.lyricsProviders.length
+
+                    SwitchRow {
+                        id: providerRow
+                        required property int index
+                        readonly property var providers: appSettings.lyricsProviders
+                        readonly property var provider: providers[index]
+                        readonly property bool canMoveUp: index > 0
+                        readonly property bool canMoveDown: index + 1 < providers.length
+
+                        label: provider ? provider.label : ""
+                        checked: Boolean(provider && provider.enabled)
+                        trailingInset: reorderButtons.width + 6
+                        onToggled: function (enabled) {
+                            if (provider)
+                                appSettings.setLyricsProviderEnabled(provider.id, enabled)
+                        }
+
+                        function movePriority(direction) {
+                            if (!provider || (direction < 0 ? !canMoveUp : !canMoveDown))
+                                return null
+                            const target = index + direction
+                            appSettings.moveLyricsProvider(provider.id, direction)
+                            return providerRows.itemAt(target)
+                        }
+
+                        Row {
+                            id: reorderButtons
+                            anchors.right: parent.right
+                            anchors.rightMargin: 12
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 4
+
+                            Repeater {
+                                model: [-1, 1]
+
+                                Rectangle {
+                                    id: moveButton
+                                    required property int modelData
+                                    readonly property bool up: modelData < 0
+                                    readonly property bool available: up ? providerRow.canMoveUp : providerRow.canMoveDown
+                                    width: 30
+                                    height: 32
+                                    radius: 10
+                                    color: moveMouse.containsMouse || moveMouse.pressed ? root.closeHoverColor : root.closeBgColor
+                                    opacity: available ? 1 : 0.3
+
+                                    Accessible.role: Accessible.Button
+                                    Accessible.name: up ? "Move " + providerRow.label + " up" : "Move " + providerRow.label + " down"
+                                    Accessible.onPressAction: if (available) providerRow.movePriority(modelData)
+
+                                    Canvas {
+                                        anchors.centerIn: parent
+                                        width: 12
+                                        height: 12
+                                        property color strokeColor: root.inkColor
+                                        onStrokeColorChanged: requestPaint()
+                                        onPaint: {
+                                            const ctx = getContext("2d")
+                                            ctx.clearRect(0, 0, width, height)
+                                            ctx.strokeStyle = strokeColor
+                                            ctx.lineWidth = 1.8
+                                            ctx.lineCap = "round"
+                                            ctx.lineJoin = "round"
+                                            ctx.beginPath()
+                                            if (moveButton.up) {
+                                                ctx.moveTo(2.5, 7.75)
+                                                ctx.lineTo(6.0, 4.25)
+                                                ctx.lineTo(9.5, 7.75)
+                                            } else {
+                                                ctx.moveTo(2.5, 4.25)
+                                                ctx.lineTo(6.0, 7.75)
+                                                ctx.lineTo(9.5, 4.25)
+                                            }
+                                            ctx.stroke()
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: moveMouse
+                                        anchors.fill: parent
+                                        enabled: moveButton.available
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: providerRow.movePriority(moveButton.modelData)
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            anchors.leftMargin: 20
+                            anchors.rightMargin: 20
+                            height: 0.5
+                            color: root.separatorColor
+                        }
+                    }
+                }
+
+                ActionRow {
+                    label: "Reset providers"
+                    roundBottom: true
+                    onTriggered: appSettings.resetLyricsProviders()
+                }
+            }
+        }
+
+        Text {
+            id: providerHint
+            anchors.top: providerGroup.bottom
+            anchors.left: providerGroup.left
+            anchors.right: providerGroup.right
+            leftPadding: 18
+            rightPadding: 18
+            topPadding: 7
+            text: "Use the arrows to reorder. Enabled providers are tried from top to bottom."
+            color: root.inkColor
+            opacity: 0.66
+            font.family: root.theme.fontFamily
+            font.pixelSize: 13
+            wrapMode: Text.WordWrap
         }
     }
 
@@ -885,14 +1054,15 @@ SheetView {
                     onTriggered: {
                         root.alertView.confirm(
                             "Clear cache?",
-                            "Downloaded lyrics and animated covers will be removed.",
+                            "Downloaded lyrics and cached animated covers will be removed.",
                             {
-                                confirmText: "Clear",
+                                confirmText: "Clear Cache",
                                 cancelText: "Cancel",
                                 destructive: true,
                                 onConfirm: function () {
                                     const n = appSettings.clearCache()
-                                    root.showStatus(n > 0 ? ("Cleared " + n + " cached files") : "Cache is already empty")
+                                    root.showStatus(n === 1 ? "Cleared 1 cached file"
+                                        : (n > 1 ? ("Cleared " + n + " cached files") : "Cache is already empty"))
                                 }
                             }
                         )
@@ -1016,6 +1186,7 @@ SheetView {
                     tvValue: updateChecker.checking
                         ? "Checking…"
                         : (updateChecker.updateAvailable ? ("v" + updateChecker.version) : "")
+                    opacity: updateChecker.checking ? 0.55 : 1.0
                     roundBottom: true
                     onTriggered: {
                         if (!updateChecker.checking)
@@ -1056,9 +1227,9 @@ SheetView {
                     onTriggered: {
                         root.alertView.confirm(
                             "Reset settings?",
-                            "Backdrop, lyrics and artwork settings go back to their defaults.",
+                            "All appearance, typography, artwork, and lyrics settings will return to their defaults.",
                             {
-                                confirmText: "Reset",
+                                confirmText: "Reset Settings",
                                 cancelText: "Cancel",
                                 destructive: true,
                                 onConfirm: function () {

@@ -69,21 +69,22 @@ Item {
     readonly property real iosExpandedTitleY: Math.min(height * 0.565, height * 0.655 - iosExpandedBlockH - Math.max(14, height * 0.024))
     readonly property real iosExpandedArtistY: iosExpandedTitleY + iosExpandedTitleSize * 1.24 + 2
 
-    // Android phone landscape metrics (matching yourMusic PortraitPlayerLayout.isPhoneLandscape)
-    readonly property real phoneArtSize: Math.min(height * 0.69, width * 0.39)
-    readonly property real phoneArtLeft: Math.max(16, width * 0.095)
-    readonly property real phoneArtTop: height * 0.51 - phoneArtSize / 2
+    // Phone landscape metrics — preserves 390px phone sizing while scaling
+    // cleanly up to desktop / tablet landscape windows.
+    readonly property real phoneArtSize: Math.min(height * 0.66, width * 0.37)
+    readonly property real phoneArtLeft: Math.max(16, width * 0.085)
+    readonly property real phoneArtTop: height * 0.50 - phoneArtSize / 2
     readonly property real phoneArtBottom: phoneArtTop + phoneArtSize
-    readonly property real phoneRightX: phoneArtLeft + phoneArtSize + Math.max(28, width * 0.048)
+    readonly property real phoneRightX: phoneArtLeft + phoneArtSize + Math.max(28, width * 0.052)
     readonly property real phoneRightW: Math.max(180, width - phoneRightX - Math.max(16, width * 0.085))
-    readonly property real phoneTitleSize: Math.min(22, Math.max(17, height * 0.052))
-    readonly property real phoneArtistSize: phoneTitleSize - 1
-    readonly property real phoneHeaderTop: phoneArtTop + 4
-    readonly property real phoneHeaderBottom: phoneHeaderTop + phoneTitleSize * 1.24 + 1 + phoneArtistSize * 1.24
-    readonly property real phoneActionsY: Math.min(height - 24, phoneArtBottom - 10)
+    readonly property real phoneTitleSize: theme.clamp(17, height * 0.044, 34)
+    readonly property real phoneArtistSize: Math.max(15, Math.round(phoneTitleSize * 0.88))
+    readonly property real phoneHeaderTop: phoneArtTop + Math.max(4, phoneArtSize * 0.015)
+    readonly property real phoneHeaderBottom: phoneHeaderTop + phoneTitleSize * 1.24 + 2 + phoneArtistSize * 1.24
+    readonly property real phoneActionsY: Math.min(height - 28, phoneArtBottom - Math.max(10, phoneArtSize * 0.03))
     readonly property real phoneMidSpan: Math.max(80, phoneActionsY - phoneHeaderBottom)
-    readonly property real phoneLyricsTop: phoneHeaderBottom + 2
-    readonly property real phoneLyricsHeight: Math.max(120, phoneActionsY - 22 - phoneLyricsTop)
+    readonly property real phoneLyricsTop: phoneHeaderBottom + Math.max(4, height * 0.012)
+    readonly property real phoneLyricsHeight: Math.max(120, phoneActionsY - Math.max(26, height * 0.045) - phoneLyricsTop)
     readonly property bool controlsHidden: (isPhoneLandscape && lyricsVisible) || (isIos && iosControlsIdle) || (isTvos && tvosControlsIdle)
     property real phoneControlsAlpha: controlsHidden ? 0.0 : 1.0
     Behavior on phoneControlsAlpha {
@@ -137,7 +138,7 @@ Item {
     }
     readonly property real artworkRadius: {
         if (isIos) return 10 + (5 - 10) * iosCompactProgress
-        if (isPhoneLandscape) return 10
+        if (isPhoneLandscape) return Math.max(10, Math.round(phoneArtSize * 0.042))
         if (isIpados) return 10
         if (isTvos) return height * 0.01
         return height * theme.artifactRadiusRatio
@@ -160,7 +161,8 @@ Item {
     readonly property real iosTitleScale: isIos ? (iosExpandedTitleSize / 16.5 + (1.0 - iosExpandedTitleSize / 16.5) * iosCompactProgress) : 1.0
     readonly property real iosArtistScale: isIos ? (iosExpandedArtistSize / 15.0 + (1.0 - iosExpandedArtistSize / 15.0) * iosCompactProgress) : 1.0
     readonly property real timeSize: {
-        if (isIos || isPhoneLandscape) return 12
+        if (isIos) return 12
+        if (isPhoneLandscape) return theme.clamp(12, height * 0.022, 16)
         if (isIpados) return Math.max(11, height * 0.0155)
         if (isTvos) return Math.max(11, height * 0.021)
         return Math.max(10, height * theme.timeSizeRatio)
@@ -183,7 +185,7 @@ Item {
 
     readonly property real metadataSize: {
         if (isIos) return 44
-        if (isPhoneLandscape) return 36
+        if (isPhoneLandscape) return Math.max(36, Math.round(phoneTitleSize * 1.65))
         if (isIpados) return 28
         if (isTvos) return tvControlSize
         return Math.max(19, height * 0.025)
@@ -486,6 +488,10 @@ Item {
 
             Row {
                 id: eqBars
+                readonly property bool hasTrack: root.nowPlaying.title.length > 0
+                    && root.nowPlaying.title !== "No song playing"
+                    && root.nowPlaying.title !== "Enable Notification Access"
+                visible: hasTrack
                 readonly property real barW: Math.max(2, (root.tvTitleSize - 3 * spacing) / 4)
                 property real pauseMix: root.nowPlaying.playing ? 1.0 : 0.0
                 Behavior on pauseMix {
@@ -493,7 +499,7 @@ Item {
                 }
                 property real phase: 0.0
                 FrameAnimation {
-                    running: root.visible && root.isTvos && (root.nowPlaying.playing || eqBars.pauseMix > 0.001)
+                    running: root.visible && root.isTvos && eqBars.hasTrack && (root.nowPlaying.playing || eqBars.pauseMix > 0.001)
                     onTriggered: eqBars.phase += Math.min(frameTime, 0.1)
                 }
                 spacing: Math.max(1.5, root.tvTitleSize * 0.13)
@@ -586,7 +592,7 @@ Item {
         visible: opacity > 0.001
         enabled: !(root.isTvos && root.tvosControlsIdle)
         buttonSize: root.metadataSize
-        iconSize: (root.isIos || root.isPhoneLandscape) ? 17 : (root.isIpados ? 14 : -1)
+        iconSize: root.isIos ? 17 : (root.isPhoneLandscape ? Math.max(17, Math.round(root.phoneTitleSize * 0.82)) : (root.isIpados ? 14 : -1))
         transparentBackground: root.isIos || root.isPhoneLandscape
         menuPlacement: root.isTvos ? "top-end" : "bottom-end"
         glassButton: root.isTvos
@@ -618,9 +624,9 @@ Item {
             if (root.isTvos) return root.width * 0.916
             return root.artworkSize
         }
-        opacity: root.phoneControlsAlpha
+        opacity: root.phoneControlsAlpha * (root.nowPlaying.duration > 0 ? 1.0 : 0.32)
         visible: opacity > 0.001
-        enabled: !root.controlsHidden
+        enabled: !root.controlsHidden && root.nowPlaying.duration > 0
         visualHeight: root.progressHeight
         brightFill: false
         wide: root.isIpados
@@ -658,7 +664,7 @@ Item {
                 progressBar.x + progressBar.width - contentWidth - 60)
             : progressBar.x
         y: root.timeY - verticalPad
-        width: Math.max(96, Math.ceil(root.timeSize * 6.5))
+        width: Math.max(108, Math.ceil(root.timeSize * 7.5))
         height: implicitHeight
         opacity: root.phoneControlsAlpha
         visible: opacity > 0.001
@@ -689,7 +695,7 @@ Item {
         id: remainingClock
         x: progressBar.x + progressBar.width - width
         y: root.timeY - verticalPad
-        width: Math.max(96, Math.ceil(root.timeSize * 6.5))
+        width: Math.max(108, Math.ceil(root.timeSize * 7.5))
         height: implicitHeight
         opacity: root.phoneControlsAlpha
         visible: opacity > 0.001

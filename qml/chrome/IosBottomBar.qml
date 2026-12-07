@@ -36,8 +36,12 @@ Item {
         ? (barCenterY - 20)
         : Math.min(windowHeight * 0.922 - 20, windowHeight - 58)
     readonly property real labelY: Math.min(windowHeight * 0.958 - 8, windowHeight - 22)
-    readonly property real lyricsIconSize: phoneLandscape ? 32 : Math.min(36, iosCluster * 0.092)
-    readonly property real auxIconSize: phoneLandscape ? 20 : (iosCluster * 0.056)
+    readonly property real lyricsIconSize: phoneLandscape
+        ? theme.clamp(32, windowHeight * 0.056, 40)
+        : Math.min(36, iosCluster * 0.092)
+    readonly property real auxIconSize: phoneLandscape
+        ? theme.clamp(20, windowHeight * 0.036, 26)
+        : (iosCluster * 0.056)
 
     // Standalone TTML translation / pronunciation toggle above the progress bar
     // Transparent background, crisp white outline icon matching Apple Music iOS style.

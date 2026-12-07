@@ -151,6 +151,10 @@ void LoudnessTap::setEnabled(bool enabled)
         return;
     m_enabled = enabled;
     emit enabledChanged();
+    if (!m_enabled && m_active) {
+        // Let step() smoothly decay levels to zero, or keep active until settled.
+        emit reactiveChanged();
+    }
 }
 
 void LoudnessTap::setGain(double gain)
@@ -274,6 +278,10 @@ void LoudnessTap::handleLine(const QByteArray &line)
     m_rawBands[3] = overall;
     m_sampleAge.restart();
     m_hasSample = true;
+    if (m_enabled && !m_active) {
+        m_active = true;
+        emit reactiveChanged();
+    }
 }
 
 double LoudnessTap::laneLevel(double raw) const

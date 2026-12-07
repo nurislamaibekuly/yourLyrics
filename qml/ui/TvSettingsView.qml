@@ -64,6 +64,15 @@ Item {
         list.revealSelection(index, index)
     }
 
+    function moveProvider(list, row, direction) {
+        const moved = row.movePriority(direction)
+        if (!moved)
+            return
+        const index = list.entries.findIndex(entry => entry.row === moved)
+        if (index >= 0)
+            select(list, index, direction)
+    }
+
     function activate(list, index) {
         const entry = list.entries[index]
         if (list === optionList) {
@@ -152,6 +161,8 @@ Item {
                     break
                 }
             }
+        } else if ((key === Qt.Key_Left || key === Qt.Key_Right) && entry && entry.row && entry.row.movePriority) {
+            moveProvider(list, entry.row, key === Qt.Key_Left ? -1 : 1)
         } else if ((key === Qt.Key_Left || key === Qt.Key_Right) && entry && entry.row && entry.row.adjust) {
             entry.row.adjust(key === Qt.Key_Left ? -1 : 1)
         } else if (!repeat && key === Qt.Key_Left) {
@@ -397,6 +408,7 @@ Item {
             readonly property bool heading: Boolean(modelData.heading)
             readonly property bool actionable: root.isActionable(modelData)
             readonly property bool adjustable: Boolean(setting && setting.adjust)
+            readonly property bool reorderable: Boolean(setting && setting.movePriority)
             readonly property bool isUpdateCard: Boolean(setting && setting.updateCard)
         readonly property bool highlighted: actionable && ListView.isCurrentItem
             readonly property bool pressed: root.pressedList === pageList && root.pressedIndex === index
@@ -570,7 +582,7 @@ Item {
                     anchors.left: parent.left
                     anchors.leftMargin: 14 * root.unit
                     anchors.right: valueLabel.left
-                    anchors.rightMargin: (rowItem.adjustable ? 32 : 12) * root.unit
+                    anchors.rightMargin: (rowItem.adjustable || rowItem.reorderable ? 32 : 12) * root.unit
                     anchors.verticalCenter: parent.verticalCenter
                     text: rowItem.setting ? rowItem.setting.label
                         : rowItem.heading ? rowItem.modelData.title.toUpperCase() : rowItem.modelData.title
@@ -590,19 +602,48 @@ Item {
                     }
                 }
 
-                Text {
+                Canvas {
                     id: cue
+                    readonly property string kind: rowItem.reorderable ? "down"
+                        : (rowItem.adjustable || (rowItem.setting && rowItem.setting.options)) ? "right"
+                        : (rowItem.modelData.option && pageList.optionSetting
+                            && rowItem.modelData.option.label === pageList.optionSetting.tvValue) ? "check" : ""
+                    visible: kind.length > 0
                     anchors.right: parent.right
                     anchors.rightMargin: 14 * root.unit
                     anchors.verticalCenter: parent.verticalCenter
-                    text: rowItem.adjustable || (rowItem.setting && rowItem.setting.options) ? "›"
-                        : rowItem.modelData.option && pageList.optionSetting
-                            && rowItem.modelData.option.label === pageList.optionSetting.tvValue ? "✓" : ""
-                    color: rowItem.ink
-                    opacity: 0.76
-                    font.family: root.theme.fontFamily
-                    font.pixelSize: 22 * root.unit
-                    layer.enabled: rowItem.focusAmount < 0.48 && text.length > 0
+                    width: visible ? 18 * root.unit : 0
+                    height: 18 * root.unit
+                    opacity: rowItem.reorderable && !rowItem.setting.canMoveDown ? 0.28 : 0.78
+                    property color strokeColor: rowItem.ink
+                    onStrokeColorChanged: requestPaint()
+                    onKindChanged: requestPaint()
+                    onWidthChanged: requestPaint()
+                    onPaint: {
+                        const ctx = getContext("2d")
+                        ctx.clearRect(0, 0, width, height)
+                        if (!kind.length) return
+                        ctx.strokeStyle = strokeColor
+                        ctx.lineWidth = Math.max(1.5, 2.2 * root.unit)
+                        ctx.lineCap = "round"
+                        ctx.lineJoin = "round"
+                        ctx.beginPath()
+                        if (kind === "down") {
+                            ctx.moveTo(width * 0.24, height * 0.36)
+                            ctx.lineTo(width * 0.50, height * 0.64)
+                            ctx.lineTo(width * 0.76, height * 0.36)
+                        } else if (kind === "right") {
+                            ctx.moveTo(width * 0.36, height * 0.22)
+                            ctx.lineTo(width * 0.64, height * 0.50)
+                            ctx.lineTo(width * 0.36, height * 0.78)
+                        } else if (kind === "check") {
+                            ctx.moveTo(width * 0.22, height * 0.52)
+                            ctx.lineTo(width * 0.42, height * 0.72)
+                            ctx.lineTo(width * 0.80, height * 0.30)
+                        }
+                        ctx.stroke()
+                    }
+                    layer.enabled: rowItem.focusAmount < 0.48 && visible
                     layer.smooth: true
                     layer.textureSize: Qt.size(
                         Math.max(1, Math.ceil(width * Screen.devicePixelRatio)),
@@ -617,7 +658,7 @@ Item {
                     id: valueLabel
                     visible: !rowItem.isUpdateCard
                     anchors.right: cue.left
-                    anchors.rightMargin: cue.text.length ? 10 * root.unit : 0
+                    anchors.rightMargin: cue.visible ? 10 * root.unit : 0
                     anchors.verticalCenter: parent.verticalCenter
                     width: Math.min(implicitWidth, parent.width * 0.52)
                     horizontalAlignment: Text.AlignRight
@@ -638,16 +679,39 @@ Item {
                     }
                 }
 
-                Text {
+                Canvas {
+                    id: leftCue
+                    readonly property string kind: rowItem.reorderable ? "up" : "left"
                     anchors.right: valueLabel.left
                     anchors.rightMargin: 10 * root.unit
                     anchors.verticalCenter: parent.verticalCenter
-                    visible: rowItem.adjustable
-                    text: "‹"
-                    color: rowItem.ink
-                    opacity: 0.76
-                    font.family: root.theme.fontFamily
-                    font.pixelSize: 22 * root.unit
+                    visible: rowItem.adjustable || rowItem.reorderable
+                    width: visible ? 18 * root.unit : 0
+                    height: 18 * root.unit
+                    opacity: rowItem.reorderable && !rowItem.setting.canMoveUp ? 0.28 : 0.78
+                    property color strokeColor: rowItem.ink
+                    onStrokeColorChanged: requestPaint()
+                    onKindChanged: requestPaint()
+                    onWidthChanged: requestPaint()
+                    onPaint: {
+                        const ctx = getContext("2d")
+                        ctx.clearRect(0, 0, width, height)
+                        ctx.strokeStyle = strokeColor
+                        ctx.lineWidth = Math.max(1.5, 2.2 * root.unit)
+                        ctx.lineCap = "round"
+                        ctx.lineJoin = "round"
+                        ctx.beginPath()
+                        if (kind === "up") {
+                            ctx.moveTo(width * 0.24, height * 0.64)
+                            ctx.lineTo(width * 0.50, height * 0.36)
+                            ctx.lineTo(width * 0.76, height * 0.64)
+                        } else {
+                            ctx.moveTo(width * 0.64, height * 0.22)
+                            ctx.lineTo(width * 0.36, height * 0.50)
+                            ctx.lineTo(width * 0.64, height * 0.78)
+                        }
+                        ctx.stroke()
+                    }
                     layer.enabled: rowItem.focusAmount < 0.48 && visible
                     layer.smooth: true
                     layer.textureSize: Qt.size(
@@ -686,8 +750,13 @@ Item {
                     const setting = rowItem.setting
                     const valueCenter = valueLabel.mapToItem(rowMouse, valueLabel.width / 2, 0)
                     const direction = mouse.x <= valueCenter.x ? -1 : 1
+                    const arrow = direction < 0 ? leftCue : cue
+                    const arrowCenter = arrow.mapToItem(rowMouse, arrow.width / 2, 0).x
+                    const move = rowItem.reorderable && Math.abs(mouse.x - arrowCenter) <= 14 * root.unit
                     root.releasePress(function () {
-                        if (setting && setting.adjust)
+                        if (move)
+                            root.moveProvider(pageList, setting, direction)
+                        else if (setting && setting.adjust)
                             setting.adjust(direction)
                         else
                             root.activate(pageList, index)

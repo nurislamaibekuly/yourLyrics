@@ -49,6 +49,7 @@ public:
     ~AndroidMediaBackend() override;
 
     void start();
+    void reloadProviderLyrics();
     void stop();
     void setBackgrounded(bool backgrounded);
 

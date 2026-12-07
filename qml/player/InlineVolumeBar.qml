@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Window
 
 // Inline volume bar:
 // - Android: ports yourMusic/Features/Player/ElasticSlider.swift (.volume config:
@@ -77,6 +78,15 @@ Item {
             stretchingValue = 0.0
             leadingStretch = 0.0
             trailingStretch = 0.0
+        }
+    }
+
+    onVisibleChanged: if (!visible) stretchingValue = 0.0
+    Connections {
+        target: root.Window.window
+        function onActiveChanged() {
+            if (root.Window.window && !root.Window.window.active)
+                root.stretchingValue = 0.0
         }
     }
 

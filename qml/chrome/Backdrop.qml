@@ -119,10 +119,10 @@ Item {
     FrameAnimation {
         running: root.visible
             && (Qt.platform.os !== "android" || Qt.application.state === Qt.ApplicationActive)
-            && ((root.nowPlaying.playing && root.exciting) || root.settling || root.crossfadeProgress < 1.0 || loudnessTap.active)
+            && (root.nowPlaying.playing || root.settling || root.crossfadeProgress < 1.0 || loudnessTap.active)
         onTriggered: {
             const dt = Math.min(frameTime, 0.1)
-            if ((root.nowPlaying.playing && root.exciting) || root.settling)
+            if (root.nowPlaying.playing || root.settling)
                 root.time += dt * (root.uiStyle === "tvos" ? 2.0 : 1.0)
             if (root.crossfadeProgress < 1.0)
                 root.crossfadeProgress = Math.min(1.0, root.crossfadeProgress + dt / root.crossfadeDuration)
@@ -167,10 +167,12 @@ Item {
     Image { id: fromMesh; visible: false; source: root.meshPrefix + "-from.png"; smooth: false }
     Image { id: toMesh; visible: false; source: root.meshPrefix + "-to.png"; smooth: false }
 
+    readonly property real renderScale: Qt.platform.os === "android" ? 0.35 : 0.5
+
     ShaderEffect {
         id: rotating
-        width: Math.max(1, Math.floor(root.width * Screen.devicePixelRatio * 0.35 / 4))
-        height: Math.max(1, Math.floor(root.height * Screen.devicePixelRatio * 0.35 / 4))
+        width: Math.max(1, Math.floor(root.width * Screen.devicePixelRatio * root.renderScale / 4))
+        height: Math.max(1, Math.floor(root.height * Screen.devicePixelRatio * root.renderScale / 4))
         visible: false
         blending: false
         property var artwork: root.activeSlot === 0 ? artSlot0 : artSlot1
@@ -192,7 +194,7 @@ Item {
     // Same sigma quantisation, radius and two separable passes as _drawBlur.
     property real blurRadius: landscape ? (exciting ? 120 : 200) : (exciting ? 85 : 160)
     Behavior on blurRadius { SmoothedAnimation { velocity: 60 } }
-    readonly property real sigma: Math.max(0.5, Math.round(blurRadius * 0.35 * Screen.devicePixelRatio / 4 * 2) / 2)
+    readonly property real sigma: Math.max(0.5, Math.round(blurRadius * root.renderScale * Screen.devicePixelRatio / 4 * 2) / 2)
 
     ShaderEffect {
         id: blurHorizontal

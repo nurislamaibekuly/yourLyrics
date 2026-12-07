@@ -447,7 +447,7 @@ SheetView {
         function onCopyFinished(ok) {
             root.actionBusy = false
             if (ok && root.sheetState !== "closed") {
-                root.copyLabel = "Copied!"
+                root.copyLabel = "Copied"
                 copyResetTimer.restart()
             } else {
                 root.copyLabel = "Copy Image"
@@ -458,7 +458,7 @@ SheetView {
         function onSaveFinished(ok, cancelled, message) {
             root.actionBusy = false
             if (ok && root.sheetState !== "closed") {
-                root.saveLabel = "Saved!"
+                root.saveLabel = "Saved"
                 saveDismissTimer.restart()
             } else {
                 root.saveLabel = "Save Image"
@@ -762,7 +762,9 @@ SheetView {
 
                 Text {
                     width: parent.width
-                    text: "Tap lines to select a verse."
+                    text: Qt.platform.os === "android"
+                        ? "Tap lines to select."
+                        : "Click lines to select."
                     color: root.inkColor
                     opacity: 0.52
                     font.family: root.theme.fontFamily

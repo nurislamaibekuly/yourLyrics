@@ -51,7 +51,7 @@ Window {
         const items = []
         if (hasTtmlPronunciation) {
             items.push({
-                label: showPronunciation ? "Hide Pronunciation" : "Show Pronunciation",
+                label: showPronunciation ? "Hide pronunciation" : "Show pronunciation",
                 icon: "qrc:/icons/pronunciation.svg",
                 onSelect: function () {
                     mainWindow.showPronunciation = !mainWindow.showPronunciation
@@ -60,7 +60,7 @@ Window {
         }
         if (hasTtmlTranslation) {
             items.push({
-                label: showTranslation ? "Hide Translation" : "Show Translation",
+                label: showTranslation ? "Hide translation" : "Show translation",
                 icon: "qrc:/icons/translation.svg",
                 onSelect: function () {
                     mainWindow.showTranslation = !mainWindow.showTranslation
@@ -299,8 +299,8 @@ Window {
             if (!ok) {
                 if (manual) {
                     appAlertView.open({
-                        title: "Update Check Failed",
-                        message: "Could not reach GitHub Releases. Please try again later.",
+                        title: "Couldn't Check for Updates",
+                        message: "Unable to reach GitHub Releases. Check your internet connection and try again.",
                         actions: ["OK"]
                     })
                 }

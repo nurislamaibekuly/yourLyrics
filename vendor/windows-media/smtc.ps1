@@ -48,6 +48,7 @@ $script:readerType = [Windows.Storage.Streams.DataReader, Windows.Storage.Stream
 $script:manager = $null
 $script:emptyCount = 0
 $script:lastSource = ''
+$script:lastSession = $null
 $script:lastThumbKey = ''
 $script:lastThumbData = $null
 $script:lastThumbSentKey = ''
@@ -140,6 +141,7 @@ function Get-SessionInfo($session) {
     album = $album
     playbackStatus = $status
     playing = ($status -eq 'Playing')
+    playbackRate = $rate
     position = $positionSeconds
     duration = $durationSeconds
     thumbnailRef = $props.Thumbnail
@@ -261,41 +263,19 @@ function Get-InfoPayload {
   $manager = Get-Manager
   $selection = Select-Session $manager
 
-  if ($null -eq $selection -or $null -eq $selection.info) {
+  if ($null -eq $selection -or $null -eq $selection.info -or
+      [string]::IsNullOrWhiteSpace($selection.info.title)) {
+    $script:lastSession = $null
+    $script:lastThumbSentKey = ''
     return @{
       ok = $true
       active = $false
-      app = ''
-      source = ''
       title = ''
-      artist = ''
-      album = ''
-      playbackStatus = 'Closed'
-      playing = $false
-      position = 0
-      duration = 0
-      thumbnail = $null
     }
   }
 
   $info = $selection.info
-  if ([string]::IsNullOrWhiteSpace($info.title)) {
-    return @{
-      ok = $true
-      active = $false
-      app = $info.app
-      source = $info.source
-      title = ''
-      artist = $info.artist
-      album = $info.album
-      playbackStatus = $info.playbackStatus
-      playing = $false
-      position = 0
-      duration = 0
-      thumbnail = $null
-    }
-  }
-
+  $script:lastSession = $selection.session
   $script:lastSource = $info.source
   $key = @($info.source, $info.title, $info.artist, $info.album) -join '|'
   if ($key -ne $script:lastThumbKey) {
@@ -331,6 +311,7 @@ function Get-InfoPayload {
     album = $info.album
     playbackStatus = $info.playbackStatus
     playing = $info.playing
+    playbackRate = $info.playbackRate
     position = [Math]::Round($info.position, 3)
     duration = [Math]::Round($info.duration, 3)
     thumbnail = $thumbnailOut
@@ -342,17 +323,7 @@ function Invoke-Seek([double]$seconds) {
     return @{ ok = $false; action = 'seek'; error = 'bad_position' }
   }
 
-  $manager = Get-Manager
-  $sessions = @($manager.GetSessions() | Where-Object { $null -ne $_ })
-  $session = $null
-  if (-not [string]::IsNullOrWhiteSpace($script:lastSource)) {
-    $session = $sessions |
-      Where-Object { [string]$_.SourceAppUserModelId -eq $script:lastSource } |
-      Select-Object -First 1
-  }
-  if ($null -eq $session) {
-    $session = $manager.GetCurrentSession()
-  }
+  $session = $script:lastSession
   if ($null -eq $session) {
     return @{ ok = $false; action = 'seek'; error = 'no_session' }
   }
@@ -392,18 +363,8 @@ function Invoke-Playback([string]$command) {
     return @{ ok = $false; action = $command; error = 'invalid_action' }
   }
 
-  # Match seek's targeting: the displayed source first, then the current session.
-  $manager = Get-Manager
-  $sessions = @($manager.GetSessions() | Where-Object { $null -ne $_ })
-  $session = $null
-  if (-not [string]::IsNullOrWhiteSpace($script:lastSource)) {
-    $session = $sessions |
-      Where-Object { [string]$_.SourceAppUserModelId -eq $script:lastSource } |
-      Select-Object -First 1
-  }
-  if ($null -eq $session) {
-    $session = $manager.GetCurrentSession()
-  }
+  # Target the session whose metadata was last sent to the player.
+  $session = $script:lastSession
   if ($null -eq $session) {
     return @{ ok = $false; action = $command; error = 'no_session' }
   }
@@ -467,6 +428,9 @@ while ($true) {
     $payload.id = $id
     Write-Frame $payload
   } catch {
+    if ($requestAction -eq 'info') {
+      $script:manager = $null
+    }
     Write-Frame @{
       id = $id
       ok = $false

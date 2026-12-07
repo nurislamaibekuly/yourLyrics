@@ -70,9 +70,16 @@ QtObject {
     }
 
     function formatTime(seconds) {
-        const whole = Math.max(0, Math.floor(Number(seconds) || 0))
-        const minutes = Math.floor(whole / 60)
+        const n = Number(seconds)
+        const whole = Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0
+        const hours = Math.floor(whole / 3600)
+        const minutes = Math.floor((whole % 3600) / 60)
         const rest = whole % 60
-        return minutes + ":" + (rest < 10 ? "0" + rest : String(rest))
+        const secStr = rest < 10 ? ("0" + rest) : String(rest)
+        if (hours > 0) {
+            const minStr = minutes < 10 ? ("0" + minutes) : String(minutes)
+            return hours + ":" + minStr + ":" + secStr
+        }
+        return minutes + ":" + secStr
     }
 }
