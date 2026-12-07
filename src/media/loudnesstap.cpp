@@ -7,11 +7,6 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 
-#ifdef Q_OS_ANDROID
-#include <QJniEnvironment>
-#include <QJniObject>
-#endif
-
 #include <algorithm>
 #include <cmath>
 
@@ -109,14 +104,6 @@ void LoudnessTap::start()
 #ifdef Q_OS_ANDROID
     m_started = true;
     m_stopping = false;
-    QJniObject ctx = QNativeInterface::QAndroidApplication::context();
-    if (ctx.isValid()) {
-        QJniObject::callStaticMethod<void>(
-            "com/nurislamaibekuly/yourlyrics/LoudnessBridge",
-            "start",
-            "(Landroid/content/Context;)V",
-            ctx.object());
-    }
     return;
 #endif
     if (m_started)
@@ -134,12 +121,6 @@ void LoudnessTap::stop()
     m_stopping = true;
     m_started = false;
     m_restartTimer.stop();
-#ifdef Q_OS_ANDROID
-    QJniObject::callStaticMethod<void>(
-        "com/nurislamaibekuly/yourlyrics/LoudnessBridge",
-        "stop",
-        "()V");
-#endif
     stopChild();
     m_targetBundleId.clear();
 }
@@ -305,30 +286,6 @@ double LoudnessTap::laneLevel(double raw) const
 
 void LoudnessTap::step(double dt, bool exciting)
 {
-#ifdef Q_OS_ANDROID
-    if (m_started) {
-        const QJniObject arrObj = QJniObject::callStaticObjectMethod(
-            "com/nurislamaibekuly/yourlyrics/LoudnessBridge",
-            "getBands",
-            "()[F");
-        if (arrObj.isValid()) {
-            QJniEnvironment env;
-            auto jfloats = arrObj.object<jfloatArray>();
-            if (env->GetArrayLength(jfloats) >= 5) {
-                jfloat vals[5] = {0, 0, 0, 0, 0};
-                env->GetFloatArrayRegion(jfloats, 0, 5, vals);
-                if (vals[4] > 0.5f) {
-                    m_rawBands[0] = clamp01(vals[0]);
-                    m_rawBands[1] = clamp01(vals[1]);
-                    m_rawBands[2] = clamp01(vals[2]);
-                    m_rawBands[3] = clamp01(vals[3]);
-                    m_sampleAge.restart();
-                    m_hasSample = true;
-                }
-            }
-        }
-    }
-#endif
     const bool fresh = m_hasSample && m_sampleAge.elapsed() <= kMaxSampleAgeMs;
     const double eLow = fresh ? laneLevel(m_rawBands[0]) : 0.0;
     const double eMid = fresh ? laneLevel(m_rawBands[1]) : 0.0;

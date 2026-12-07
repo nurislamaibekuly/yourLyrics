@@ -11,6 +11,7 @@ Item {
 
     property string videoUrl: ""
     property bool active: true
+    property bool playing: true
     property bool extendedArtwork: false
     property real extendedMix: 0
     readonly property real frameAspect: videoOut.sourceRect.height > 0
@@ -25,11 +26,12 @@ Item {
         && Window.window.visibility !== Window.Minimized
 
     function syncPlayback() {
-        if (active && appForeground && player.source.toString().length > 0) player.play()
+        if (active && playing && appForeground && player.source.toString().length > 0) player.play()
         else player.pause()
     }
     onAppForegroundChanged: syncPlayback()
     onActiveChanged: syncPlayback()
+    onPlayingChanged: syncPlayback()
     readonly property bool ready: videoUrl.length > 0
         && player.hasVideo
         && player.playbackState !== MediaPlayer.StoppedState
@@ -79,7 +81,7 @@ Item {
             frameAspect: root.frameAspect
             wide: root.width > root.height
             compositionMix: root.extendedMix
-            live: root.active && root.appForeground
+            live: root.active && root.playing && root.appForeground
             opacity: root.ready ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }
         }

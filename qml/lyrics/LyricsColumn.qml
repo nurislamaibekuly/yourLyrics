@@ -425,6 +425,7 @@ Item {
                     // (700ms cubic-bezier(0.22, 1, 0.36, 1) geometry, 550ms opacity)
                     readonly property string pronText: isCredit ? "" : (modelData.pronunciation || "")
                     readonly property var pronWords: isCredit ? [] : (modelData.pronunciationWords || [])
+                    readonly property var origWords: isCredit ? [] : (modelData.words || [])
                     readonly property string transText: isCredit ? "" : (modelData.translation || "")
                     readonly property bool hasPronunciation: pronText.length > 0
                     readonly property bool hasTimedPronunciation: hasPronunciation && pronWords.length > 0
@@ -432,6 +433,7 @@ Item {
                     readonly property bool pronVisible: root.showPronunciation && hasPronunciation
                     readonly property bool transVisible: root.showTranslation && hasTranslation
                     readonly property bool swapped: root.swapPronunciation && pronVisible
+                    readonly property bool hasTimedSubLine: swapped ? (origWords.length > 0) : hasTimedPronunciation
                     readonly property bool pronIsRtl: /[\u0590-\u05FF\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/.test(pronText)
                     readonly property bool transIsRtl: /[\u0590-\u05FF\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/.test(transText)
 
@@ -470,7 +472,7 @@ Item {
                     }
 
                     readonly property bool useWordPronunciation: wordLine.wordPronunciationActive
-                    readonly property real pronNaturalHeight: (!swapped && hasTimedPronunciation && pronWordLoader.item)
+                    readonly property real pronNaturalHeight: (hasTimedSubLine && pronWordLoader.item)
                         ? pronWordLoader.item.contentHeight
                         : pronPlainText.implicitHeight
                     readonly property real pronMarginTop: root.fontSize * 0.14 * pronProgress
@@ -583,39 +585,40 @@ Item {
                             width: lineItem.width
                             height: Math.max(0, lineItem.pronNaturalHeight * lineItem.pronProgress)
 
-                            // Timed TTML pronunciation (karaoke word-by-word sweep)
+                            // Timed sub-line (pronunciation normally, or original lyric when swapped)
                             Loader {
                                 id: pronWordLoader
-                                active: !lineItem.useWordPronunciation && !lineItem.swapped && lineItem.hasTimedPronunciation && (lineItem.pronProgress > 0.001 || lineItem.pronAlpha > 0.001)
+                                active: !lineItem.useWordPronunciation && lineItem.hasTimedSubLine && (lineItem.pronProgress > 0.001 || lineItem.pronAlpha > 0.001)
                                 x: -16
                                 y: -16 - root.fontSize * 0.45 * (1.0 - lineItem.pronProgress)
                                 sourceComponent: LyricLineItem {
+                                    readonly property bool subIsRtl: lineItem.swapped ? lineItem.rtlLine : lineItem.pronIsRtl
                                     width: lineItem.width + 32
                                     height: Math.max(1, contentHeight) + 32
                                     padding: 16
-                                    text: lineItem.pronText
-                                    words: lineItem.pronWords
-                                    fontFamily: lineItem.pronIsRtl ? root.theme.arabicFontFamily : root.theme.fontFamily
+                                    text: lineItem.swapped ? (lineItem.modelData.text || "") : lineItem.pronText
+                                    words: lineItem.swapped ? lineItem.origWords : lineItem.pronWords
+                                    fontFamily: subIsRtl ? root.theme.arabicFontFamily : root.theme.fontFamily
                                     arabicFontFamily: root.theme.arabicFontFamily
-                                    fontSize: root.fontSize * (lineItem.pronIsRtl ? 0.56 : 0.48)
+                                    fontSize: root.fontSize * (lineItem.swapped ? (subIsRtl ? 0.56 : 0.52) : (subIsRtl ? 0.56 : 0.48))
                                     fontWeight: appSettings.lyricsWeight
                                     textCase: appSettings.lyricsTextCase
-                                    lineHeightFactor: lineItem.pronIsRtl ? 1.35 : 1.22
+                                    lineHeightFactor: subIsRtl ? 1.35 : 1.22
                                     lineWidth: lineItem.width
                                     rightAligned: lineItem.rightAligned
-                                    rtl: lineItem.pronIsRtl
+                                    rtl: subIsRtl
                                     animateMotion: appSettings.animatePronunciation
                                     dpr: Screen.devicePixelRatio
-                                    opacity: lineItem.pronAlpha
+                                    opacity: lineItem.pronAlpha * (lineItem.swapped ? 0.72 : 1.0)
                                     Component.onCompleted: lyricsEngine.bindPronunciation(lineItem.index, this)
                                     Component.onDestruction: lyricsEngine.bindPronunciation(lineItem.index, null)
                                 }
                             }
 
-                            // Plain TTML pronunciation (or original lyric at 0.52em when swapped)
+                            // Plain fallback when the sub-line has no word timings
                             Text {
                                 id: pronPlainText
-                                visible: lineItem.swapped || !lineItem.hasTimedPronunciation
+                                visible: !lineItem.hasTimedSubLine
                                 x: 0
                                 y: -root.fontSize * 0.45 * (1.0 - lineItem.pronProgress)
                                 width: lineItem.width

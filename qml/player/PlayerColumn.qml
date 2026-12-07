@@ -248,9 +248,10 @@ Item {
     }
 
     // Animated artwork (square for macOS/iPadOS/tvOS/landscape iOS, tall extended for portrait iOS)
+    // Keep the video fetched & loaded while toggling lyrics; only pause playback once compact.
     readonly property string desiredAnimatedAspect: (isIos && width <= height) ? "tall" : "square"
     readonly property bool wantAnimatedArt: hasMultimedia && appSettings.animatedCovers
-        && (!iosCompact || iosCompactProgress < 0.999)
+    readonly property bool playAnimatedArt: wantAnimatedArt && (!iosCompact || iosCompactProgress < 0.999)
     readonly property bool animatedVideoReady: animArtLoader.item ? Boolean(animArtLoader.item.ready) : false
     readonly property real animatedFrameAspect: animArtLoader.item ? animArtLoader.item.frameAspect : 1
     readonly property bool supportsExtendedArt: isIos && (width > height || animatedFrameAspect < 0.99)
@@ -366,19 +367,19 @@ Item {
                 onStatusChanged: if (status === Image.Error && root.nowPlaying.artwork.length) failed = true
                 fillMode: Image.PreserveAspectCrop
                 smooth: true
-                opacity: root.animatedVideoReady ? (root.isIos ? Math.min(1, root.iosCompactProgress / 0.45) : 0) : 1
-                Behavior on opacity { NumberAnimation { duration: 340; easing.type: Easing.OutCubic } }
+                opacity: 1
             }
 
             Loader {
                 id: animArtLoader
                 anchors.fill: parent
-                opacity: root.isIos ? 1 - Math.min(1, root.iosCompactProgress / 0.45) : 1
+                opacity: root.isIos ? 1 - Math.min(1, root.iosCompactProgress / 0.55) : 1
                 active: root.wantAnimatedArt && animatedArtProvider && animatedArtProvider.videoUrl.length > 0
                 source: "AnimatedArtworkLayer.qml"
                 onLoaded: {
                     item.videoUrl = Qt.binding(function () { return animatedArtProvider.videoUrl })
                     item.active = Qt.binding(function () { return root.wantAnimatedArt })
+                    item.playing = Qt.binding(function () { return root.playAnimatedArt })
                     item.extendedArtwork = Qt.binding(function () { return root.supportsExtendedArt })
                     item.extendedMix = Qt.binding(function () { return root.extendedProgress })
                 }

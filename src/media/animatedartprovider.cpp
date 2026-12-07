@@ -33,9 +33,33 @@
 namespace {
 
 constexpr const char *kLyricsFlowRoot = "https://api.trylyricsflow.com";
-constexpr const char *kUserAgent = "yourLyrics/0.6.2";
+constexpr const char *kUserAgent = "yourLyrics/0.6.3";
 constexpr int kRequestTimeoutMs = 15000;
-constexpr qint64 kCacheTtlMs = 60LL * 60 * 1000;
+constexpr qint64 kCacheTtlMs = 14LL * 24 * 60 * 60 * 1000;
+constexpr qint64 kNegativeCacheTtlMs = 24LL * 60 * 60 * 1000;
+constexpr qint64 kMaxDiskCacheBytes = 250LL * 1024 * 1024;
+
+QString animatedArtCacheDir()
+{
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
+        + QStringLiteral("/animated-art");
+    QDir().mkpath(dir);
+    return dir;
+}
+
+void pruneDiskCache(const QString &cacheDir)
+{
+    QDir dir(cacheDir);
+    const QFileInfoList files = dir.entryInfoList(
+        {QStringLiteral("*.mp4"), QStringLiteral("*.ts")},
+        QDir::Files, QDir::Time); // newest first
+    qint64 total = 0;
+    for (const QFileInfo &fi : files) {
+        total += fi.size();
+        if (total > kMaxDiskCacheBytes)
+            QFile::remove(fi.absoluteFilePath());
+    }
+}
 
 QString normalizeName(const QString &value)
 {
@@ -114,14 +138,14 @@ struct HttpJsonResult {
     QJsonObject object;
 };
 
-#ifdef Q_OS_ANDROID
 struct HttpRawResult {
     int status = 0;
     QByteArray body;
 };
 
-HttpRawResult androidHttpGetRaw(const QUrl &url, const QString &accept, int maxBytes,
-                                const std::shared_ptr<std::atomic<bool>> &cancelled)
+#ifdef Q_OS_ANDROID
+HttpRawResult httpGetRaw(const QUrl &url, const QString &accept, int maxBytes,
+                         const std::shared_ptr<std::atomic<bool>> &cancelled)
 {
     HttpRawResult out;
     if (!url.isValid() || (cancelled && cancelled->load(std::memory_order_acquire)))
@@ -153,17 +177,47 @@ HttpRawResult androidHttpGetRaw(const QUrl &url, const QString &accept, int maxB
         out.body = raw.mid(4);
     return out;
 }
+#else
+HttpRawResult httpGetRaw(const QUrl &url, const QString &accept, int maxBytes,
+                         const std::shared_ptr<std::atomic<bool>> &cancelled)
+{
+    HttpRawResult out;
+    if (!url.isValid() || (cancelled && cancelled->load(std::memory_order_acquire)))
+        return out;
 
-// Downloads an HLS (.m3u8) animated artwork loop via Android's native HTTPS
-// bridge and concatenates its init + media segments into a local file so Qt's
-// Vulkan-safe FFmpeg backend can play it with zero OpenSSL dependency.
+    QNetworkAccessManager nam;
+    nam.setRedirectPolicy(QNetworkRequest::NoLessSafeRedirectPolicy);
+    QNetworkRequest req(url);
+    req.setRawHeader("User-Agent", kUserAgent);
+    req.setRawHeader("Accept", accept.toUtf8());
+    req.setTransferTimeout(kRequestTimeoutMs);
+
+    QNetworkReply *reply = nam.get(req);
+    QEventLoop loop;
+    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    if (!reply->isFinished())
+        loop.exec();
+
+    const QVariant statusAttr = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute);
+    out.status = statusAttr.isValid() ? statusAttr.toInt() : 0;
+    if (reply->error() == QNetworkReply::NoError && out.status >= 200 && out.status < 300) {
+        QByteArray data = reply->readAll();
+        if (maxBytes <= 0 || data.size() <= maxBytes)
+            out.body = std::move(data);
+    }
+    reply->deleteLater();
+    return out;
+}
+#endif
+
+// Downloads an HLS (.m3u8) animated artwork loop and concatenates its init +
+// media segments into a local cached .mp4/.ts file for instant offline replay
+// across all platforms (and zero OpenSSL dependency on Android).
 QString downloadHlsToLocalCache(const QString &playlistUrlStr,
                                 const QString &cacheId,
                                 const std::shared_ptr<std::atomic<bool>> &cancelled)
 {
-    const QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
-        + QStringLiteral("/animated-art");
-    QDir().mkpath(cacheDir);
+    const QString cacheDir = animatedArtCacheDir();
     const QString safeId = QString::fromLatin1(
         QCryptographicHash::hash((cacheId + QStringLiteral("-v2")).toUtf8(), QCryptographicHash::Sha1).toHex());
     const QString mp4Path = cacheDir + QLatin1Char('/') + safeId + QStringLiteral(".mp4");
@@ -174,8 +228,8 @@ QString downloadHlsToLocalCache(const QString &playlistUrlStr,
         return QUrl::fromLocalFile(tsPath).toString();
 
     QUrl mediaUrl(playlistUrlStr);
-    auto resp = androidHttpGetRaw(mediaUrl, QStringLiteral("application/vnd.apple.mpegurl,*/*"),
-                                  1024 * 1024, cancelled);
+    auto resp = httpGetRaw(mediaUrl, QStringLiteral("application/vnd.apple.mpegurl,*/*"),
+                           1024 * 1024, cancelled);
     if (resp.status < 200 || resp.status >= 300 || resp.body.isEmpty())
         return {};
 
@@ -188,6 +242,12 @@ QString downloadHlsToLocalCache(const QString &playlistUrlStr,
         QString bestAnyUri;
         qint64 bestAnyBw = -1;
         static const QRegularExpression bwRe(QStringLiteral("BANDWIDTH=(\\d+)"));
+        static const QRegularExpression resRe(QStringLiteral("RESOLUTION=(\\d+)x(\\d+)"));
+#ifdef Q_OS_ANDROID
+        constexpr int kMaxWidth = 960;
+#else
+        constexpr int kMaxWidth = 1920;
+#endif
         for (int i = 0; i < lines.size(); ++i) {
             const QString line = lines[i].trimmed();
             if (!line.startsWith(QStringLiteral("#EXT-X-STREAM-INF:")))
@@ -205,10 +265,9 @@ QString downloadHlsToLocalCache(const QString &playlistUrlStr,
             const auto bm = bwRe.match(line);
             const qint64 bw = bm.hasMatch() ? bm.captured(1).toLongLong() : 0;
             const bool isAvc = line.contains(QStringLiteral("avc1"), Qt::CaseInsensitive);
-            static const QRegularExpression resRe(QStringLiteral("RESOLUTION=(\\d+)x(\\d+)"));
             const auto rm = resRe.match(line);
-            if (rm.hasMatch() && rm.captured(1).toInt() > 960)
-                continue; // keep the download small enough for mobile
+            if (rm.hasMatch() && rm.captured(1).toInt() > kMaxWidth)
+                continue;
             if (isAvc && bw > bestAvcBw) {
                 bestAvcBw = bw;
                 bestAvcUri = nextUri;
@@ -222,8 +281,8 @@ QString downloadHlsToLocalCache(const QString &playlistUrlStr,
         if (chosen.isEmpty())
             return {};
         mediaUrl = mediaUrl.resolved(QUrl(chosen));
-        resp = androidHttpGetRaw(mediaUrl, QStringLiteral("application/vnd.apple.mpegurl,*/*"),
-                                 1024 * 1024, cancelled);
+        resp = httpGetRaw(mediaUrl, QStringLiteral("application/vnd.apple.mpegurl,*/*"),
+                          1024 * 1024, cancelled);
         if (resp.status < 200 || resp.status >= 300 || resp.body.isEmpty())
             return {};
         text = QString::fromUtf8(resp.body);
@@ -257,7 +316,7 @@ QString downloadHlsToLocalCache(const QString &playlistUrlStr,
         return {};
 
     auto appendUrl = [&](const QUrl &u) -> bool {
-        const auto seg = androidHttpGetRaw(u, QStringLiteral("*/*"), 12 * 1024 * 1024, cancelled);
+        const auto seg = httpGetRaw(u, QStringLiteral("*/*"), 24 * 1024 * 1024, cancelled);
         if (seg.status < 200 || seg.status >= 300 || seg.body.isEmpty())
             return false;
         return outFile.write(seg.body) == seg.body.size();
@@ -275,7 +334,7 @@ QString downloadHlsToLocalCache(const QString &playlistUrlStr,
     };
     if (!initUri.isEmpty())
         addUnique(initUri);
-    const int maxSegs = std::min<int>(segUris.size(), 12);
+    const int maxSegs = std::min<int>(segUris.size(), 16);
     for (int i = 0; i < maxSegs; ++i)
         addUnique(segUris[i]);
     for (const QUrl &u : urls) {
@@ -296,18 +355,14 @@ QString downloadHlsToLocalCache(const QString &playlistUrlStr,
         QFile::remove(tmpPath);
         return {};
     }
+    pruneDiskCache(cacheDir);
     return QUrl::fromLocalFile(outPath).toString();
 }
-#endif
 
 HttpJsonResult httpGetJson(const QUrl &url, const std::shared_ptr<std::atomic<bool>> &cancelled)
 {
     HttpJsonResult out;
-    if (!url.isValid() || (cancelled && cancelled->load(std::memory_order_acquire)))
-        return out;
-
-#ifdef Q_OS_ANDROID
-    const auto raw = androidHttpGetRaw(url, QStringLiteral("application/json"), 2 * 1024 * 1024, cancelled);
+    const auto raw = httpGetRaw(url, QStringLiteral("application/json"), 2 * 1024 * 1024, cancelled);
     out.status = raw.status;
     if (out.status >= 200 && out.status < 300 && !raw.body.isEmpty()) {
         QJsonParseError err;
@@ -316,31 +371,6 @@ HttpJsonResult httpGetJson(const QUrl &url, const std::shared_ptr<std::atomic<bo
             out.object = doc.object();
     }
     return out;
-#else
-    QNetworkAccessManager nam;
-    nam.setRedirectPolicy(QNetworkRequest::NoLessSafeRedirectPolicy);
-    QNetworkRequest req(url);
-    req.setRawHeader("User-Agent", kUserAgent);
-    req.setRawHeader("Accept", "application/json");
-    req.setTransferTimeout(kRequestTimeoutMs);
-
-    QNetworkReply *reply = nam.get(req);
-    QEventLoop loop;
-    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
-    if (!reply->isFinished())
-        loop.exec();
-
-    const QVariant statusAttr = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute);
-    out.status = statusAttr.isValid() ? statusAttr.toInt() : 0;
-    if (reply->error() == QNetworkReply::NoError && out.status >= 200 && out.status < 300) {
-        QJsonParseError err;
-        const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll(), &err);
-        if (err.error == QJsonParseError::NoError && doc.isObject())
-            out.object = doc.object();
-    }
-    reply->deleteLater();
-    return out;
-#endif
 }
 
 QString resolveAlbumId(const QString &title,
@@ -413,12 +443,50 @@ QString resolveAlbumId(const QString &title,
     return bestAlbumId;
 }
 
+bool isCachedUrlValid(const QString &urlStr)
+{
+    if (urlStr.isEmpty())
+        return true; // negative entry
+    if (urlStr.startsWith(QLatin1String("file://"))) {
+        const QString path = QUrl(urlStr).toLocalFile();
+        return QFileInfo::exists(path) && QFileInfo(path).size() > 4096;
+    }
+    return true;
+}
+
 } // namespace
 
 AnimatedArtProvider::AnimatedArtProvider(QObject *parent)
     : QObject(parent)
     , m_cache(std::make_shared<SharedCache>())
 {
+    const QString indexPath = animatedArtCacheDir() + QStringLiteral("/index.json");
+    QFile f(indexPath);
+    if (f.open(QIODevice::ReadOnly)) {
+        const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+        if (doc.isObject()) {
+            const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+            const QJsonObject root = doc.object();
+            const QJsonObject tracks = root.value(QStringLiteral("tracks")).toObject();
+            for (auto it = tracks.constBegin(); it != tracks.constEnd(); ++it) {
+                const QJsonObject obj = it.value().toObject();
+                const qint64 exp = static_cast<qint64>(obj.value(QStringLiteral("exp")).toDouble(0));
+                const QString u = obj.value(QStringLiteral("url")).toString();
+                if (exp > nowMs && isCachedUrlValid(u))
+                    m_cache->trackCache.insert(it.key(), {u, exp});
+            }
+            const QJsonObject urls = root.value(QStringLiteral("urls")).toObject();
+            for (auto it = urls.constBegin(); it != urls.constEnd(); ++it) {
+                const QJsonObject obj = it.value().toObject();
+                const qint64 exp = static_cast<qint64>(obj.value(QStringLiteral("exp")).toDouble(0));
+                const QString u = obj.value(QStringLiteral("url")).toString();
+                if (exp > nowMs && !u.isEmpty() && isCachedUrlValid(u))
+                    m_cache->urlCache.insert(it.key(), {u, exp});
+            }
+            qInfo() << "[animated-art] loaded disk cache:" << m_cache->trackCache.size()
+                    << "tracks," << m_cache->urlCache.size() << "videos";
+        }
+    }
 }
 
 AnimatedArtProvider::~AnimatedArtProvider()
@@ -505,9 +573,10 @@ void AnimatedArtProvider::request(const QString &title,
     {
         QMutexLocker lock(&m_cache->mutex);
         const auto it = m_cache->trackCache.constFind(key);
-        if (it != m_cache->trackCache.constEnd() && it->expiresAtMs > nowMs) {
+        if (it != m_cache->trackCache.constEnd() && it->expiresAtMs > nowMs && isCachedUrlValid(it->url)) {
             const QString cachedUrl = it->url;
             lock.unlock();
+            qInfo() << "[animated-art] cache hit for" << cleanTitle << "->" << cachedUrl;
             applyResult(reqId, cachedUrl, aspect);
             return;
         }
@@ -535,6 +604,40 @@ void AnimatedArtProvider::request(const QString &title,
             }, Qt::QueuedConnection);
         };
 
+        auto saveIndexLocked = [&]() {
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            QJsonObject tracks;
+            for (auto it = cache->trackCache.constBegin(); it != cache->trackCache.constEnd(); ++it) {
+                if (it->expiresAtMs > now && isCachedUrlValid(it->url)) {
+                    QJsonObject o;
+                    o.insert(QStringLiteral("url"), it->url);
+                    o.insert(QStringLiteral("exp"), static_cast<double>(it->expiresAtMs));
+                    tracks.insert(it.key(), o);
+                }
+            }
+            QJsonObject urls;
+            for (auto it = cache->urlCache.constBegin(); it != cache->urlCache.constEnd(); ++it) {
+                if (it->expiresAtMs > now && !it->url.isEmpty() && isCachedUrlValid(it->url)) {
+                    QJsonObject o;
+                    o.insert(QStringLiteral("url"), it->url);
+                    o.insert(QStringLiteral("exp"), static_cast<double>(it->expiresAtMs));
+                    urls.insert(it.key(), o);
+                }
+            }
+            QJsonObject root;
+            root.insert(QStringLiteral("tracks"), tracks);
+            root.insert(QStringLiteral("urls"), urls);
+            const QString indexPath = animatedArtCacheDir() + QStringLiteral("/index.json");
+            const QString tmpPath = indexPath + QStringLiteral(".tmp");
+            QFile out(tmpPath);
+            if (out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                out.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
+                out.close();
+                QFile::remove(indexPath);
+                QFile::rename(tmpPath, indexPath);
+            }
+        };
+
         const QString albumId = resolveAlbumId(cleanTitle, cleanArtist, cleanAlbum, durationSeconds, cancelled);
         if (cancelled->load(std::memory_order_acquire))
             return;
@@ -542,7 +645,8 @@ void AnimatedArtProvider::request(const QString &title,
             qInfo() << "[animated-art] no album match for" << cleanTitle << cleanArtist;
         if (albumId.isEmpty()) {
             QMutexLocker lock(&cache->mutex);
-            cache->trackCache.insert(key, {QString(), tNow + kCacheTtlMs});
+            cache->trackCache.insert(key, {QString(), tNow + kNegativeCacheTtlMs});
+            saveIndexLocked();
             lock.unlock();
             deliver({});
             return;
@@ -552,15 +656,17 @@ void AnimatedArtProvider::request(const QString &title,
         {
             QMutexLocker lock(&cache->mutex);
             if (cache->negativeCache.contains(cacheId)) {
-                cache->trackCache.insert(key, {QString(), tNow + kCacheTtlMs});
+                cache->trackCache.insert(key, {QString(), tNow + kNegativeCacheTtlMs});
+                saveIndexLocked();
                 lock.unlock();
                 deliver({});
                 return;
             }
             const auto it = cache->urlCache.constFind(cacheId);
-            if (it != cache->urlCache.constEnd() && it->expiresAtMs > tNow) {
+            if (it != cache->urlCache.constEnd() && it->expiresAtMs > tNow && isCachedUrlValid(it->url)) {
                 const QString existing = it->url;
                 cache->trackCache.insert(key, {existing, it->expiresAtMs});
+                saveIndexLocked();
                 lock.unlock();
                 deliver(existing);
                 return;
@@ -593,13 +699,13 @@ void AnimatedArtProvider::request(const QString &title,
                 const QUrl parsed(candidate);
                 if (parsed.isValid() && parsed.scheme() == QLatin1String("https")
                     && parsed.userName().isEmpty() && parsed.password().isEmpty()) {
-#ifdef Q_OS_ANDROID
                     videoUrl = downloadHlsToLocalCache(parsed.toString(), cacheId, cancelled);
-                    if (videoUrl.isEmpty())
-                        qWarning() << "[animated-art] HLS download failed for" << parsed.toString();
-#else
-                    videoUrl = parsed.toString();
+                    if (videoUrl.isEmpty()) {
+                        qWarning() << "[animated-art] HLS local cache failed for" << parsed.toString();
+#ifndef Q_OS_ANDROID
+                        videoUrl = parsed.toString();
 #endif
+                    }
                 }
             }
         }
@@ -610,8 +716,10 @@ void AnimatedArtProvider::request(const QString &title,
                 cache->negativeCache.insert(cacheId);
             if (!videoUrl.isEmpty())
                 cache->urlCache.insert(cacheId, {videoUrl, tNow + kCacheTtlMs});
-            if (!videoUrl.isEmpty() || missing)
-                cache->trackCache.insert(key, {videoUrl, tNow + kCacheTtlMs});
+            if (!videoUrl.isEmpty() || missing) {
+                cache->trackCache.insert(key, {videoUrl, tNow + (missing ? kNegativeCacheTtlMs : kCacheTtlMs)});
+                saveIndexLocked();
+            }
         }
 
         if (!videoUrl.isEmpty())
