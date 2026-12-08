@@ -127,6 +127,9 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent \
             build/yourLyrics.app \
             "dist/yourLyrics-${VERSION}-macos-${{ matrix.arch }}.zip"
+          # Parts + manifest so installed copies download only what changed
+          python3 scripts/update-manifest.py build/yourLyrics.app \
+            "macos-${{ matrix.arch }}" "$VERSION" dist
           ls -lh dist/
 
       - name: Publish to release
@@ -135,7 +138,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          gh release upload "$TAG" dist/*.zip \
+          gh release upload "$TAG" dist/*.zip dist/*.tgz dist/*.update.json \
             --repo "$TARGET_REPO" \
             --clobber
 
@@ -154,6 +157,10 @@ jobs:
             qt_arch: android_armv7
           - abi: x86_64
             qt_arch: android_x86_64
+          # One APK with every ABI, built with Qt's multi-ABI support
+          - abi: universal
+            qt_arch: android_arm64_v8a
+            universal: true
     env:
       ANDROID_NDK_VERSION: 26.1.10909125
       ANDROID_API_LEVEL: 36
@@ -208,6 +215,31 @@ jobs:
           dir: ${{ runner.temp }}/qt-android
           cache: true
 
+      # Multi-ABI builds look for the other ABI kits next to the primary one.
+      - name: Install Qt ${{ env.QT_VERSION }} (Android armeabi-v7a, universal)
+        if: ${{ matrix.universal }}
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: all_os
+          target: android
+          arch: android_armv7
+          modules: qtshadertools qtmultimedia
+          dir: ${{ runner.temp }}/qt-android
+          cache: true
+
+      - name: Install Qt ${{ env.QT_VERSION }} (Android x86_64, universal)
+        if: ${{ matrix.universal }}
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: all_os
+          target: android
+          arch: android_x86_64
+          modules: qtshadertools qtmultimedia
+          dir: ${{ runner.temp }}/qt-android
+          cache: true
+
       - name: Configure and build APK
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -222,7 +254,13 @@ jobs:
           BUILD_TOOLS="$ANDROID_SDK_ROOT/build-tools/${ANDROID_API_LEVEL}.0.0"
           QT_HOST_DIR="${{ runner.temp }}/qt-host/Qt/${QT_VERSION}/gcc_64"
           QT_ANDROID_DIR="$QT_ROOT_DIR"
-          chmod +x "$QT_ANDROID_DIR/bin/"* 2>/dev/null || true
+          ABI_ARGS=(-DANDROID_ABI="${{ matrix.abi }}")
+          if [[ "${{ matrix.universal }}" == "true" ]]; then
+            # QT_ROOT_DIR points at the last kit installed; build from arm64.
+            QT_ANDROID_DIR="${{ runner.temp }}/qt-android/Qt/${QT_VERSION}/android_arm64_v8a"
+            ABI_ARGS=(-DANDROID_ABI=arm64-v8a "-DQT_ANDROID_ABIS=arm64-v8a;armeabi-v7a;x86_64")
+          fi
+          chmod +x "${{ runner.temp }}/qt-android/Qt/${QT_VERSION}/"android_*/bin/* 2>/dev/null || true
 
           DEPLOY_TYPE="Debug"
           if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
@@ -236,7 +274,7 @@ jobs:
             -DQT_HOST_PATH="$QT_HOST_DIR" \
             -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
             -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" \
-            -DANDROID_ABI="${{ matrix.abi }}" \
+            "${ABI_ARGS[@]}" \
             -DANDROID_PLATFORM="android-28"
           cmake --build build-android --target apk --parallel
           mkdir -p dist
@@ -322,7 +360,9 @@ jobs:
           Copy-Item "build/yourLyricsSharedAssets.dll" "$stage/" -ErrorAction SilentlyContinue
           & "$env:QT_ROOT_DIR/bin/windeployqt.exe" --release --qmldir qml "$stage/yourLyrics.exe"
           Compress-Archive -Path "$stage/*" -DestinationPath "dist/yourLyrics-$version-windows-x64.zip" -Force
-          Get-ChildItem dist/*.zip
+          python scripts/update-manifest.py $stage windows-x64 $version dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem dist/*.zip, dist/*.tgz, dist/*.update.json
 
       - name: Publish to release
         if: ${{ github.event_name == 'push' || inputs.publish }}
@@ -331,7 +371,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          gh release upload "$TAG" dist/*.zip \
+          gh release upload "$TAG" dist/*.zip dist/*.tgz dist/*.update.json \
             --repo "$TARGET_REPO" \
             --clobber
 
@@ -384,7 +424,8 @@ jobs:
           cp build/yourLyrics dist/yourLyrics/yourLyrics
           cp build/libyourLyricsSharedAssets.so* dist/yourLyrics/ 2>/dev/null || true
           tar -C dist -czf "dist/yourLyrics-${VERSION}-linux-x64.tar.gz" yourLyrics
-          ls -lh dist/*.tar.gz
+          python3 scripts/update-manifest.py dist/yourLyrics linux-x64 "$VERSION" dist
+          ls -lh dist/*.tar.gz dist/*.tgz dist/*.update.json
 
       - name: Publish to release
         if: ${{ github.event_name == 'push' || inputs.publish }}
@@ -392,6 +433,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          gh release upload "$TAG" dist/*.tar.gz \
+          gh release upload "$TAG" dist/*.tar.gz dist/*.tgz dist/*.update.json \
             --repo "$TARGET_REPO" \
             --clobber

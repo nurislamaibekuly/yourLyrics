@@ -1129,9 +1129,9 @@ SheetView {
                 noteBlocks: settingsUpdateCard.noteBlocks
             })
             list.push({
-                label: "Update Now",
+                label: updateChecker.actionText,
                 tvValue: "",
-                remoteAction: function () { updateChecker.openDownload() }
+                remoteAction: function () { updateChecker.startUpdate() }
             })
             list.push({
                 label: "Learn More",
@@ -1161,7 +1161,7 @@ SheetView {
             accentColor: root.accentColor
             cardColor: root.groupBgColor
             showLater: false
-            onUpdateClicked: updateChecker.openDownload()
+            onUpdateClicked: updateChecker.startUpdate()
             onLearnMoreClicked: updateChecker.openReleasePage()
         }
     }
