@@ -1,9 +1,12 @@
 #include "windowsmediasession.h"
 
+#include <QCryptographicHash>
 #include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
+#include <QSaveFile>
+#include <QStandardPaths>
 #include <utility>
 
 #ifdef Q_OS_WIN
@@ -18,7 +21,6 @@ constexpr qsizetype kMaxQueuedCommands = 16;
 
 WindowsMediaSession::WindowsMediaSession(QObject *parent)
     : QObject(parent)
-    , m_script(QDir::temp().filePath(QStringLiteral("yourlyrics-smtc-XXXXXX.ps1")))
 {
 #ifdef Q_OS_WIN
     m_process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *args) {
@@ -63,19 +65,33 @@ void WindowsMediaSession::start()
     if (m_running)
         return;
 
-    if (!QFile::exists(m_script.fileName())) {
+    if (m_scriptPath.isEmpty() || !QFile::exists(m_scriptPath)) {
         QFile bundled(QString::fromLatin1(kScriptResource));
         if (!bundled.open(QIODevice::ReadOnly)) {
             qWarning() << "[windows-media] Bundled helper is unavailable";
             return;
         }
         const QByteArray script = bundled.readAll();
-        if (script.isEmpty() || !m_script.open() || m_script.write(script) != script.size() || !m_script.flush()) {
-            qWarning() << "[windows-media] Could not extract helper:" << m_script.errorString();
-            m_script.remove();
+        if (script.isEmpty()) {
+            qWarning() << "[windows-media] Bundled helper is empty";
             return;
         }
-        m_script.close();
+        // A plain file that is fully closed after writing. QTemporaryFile keeps
+        // its handle locked on Windows, so PowerShell could not open the script.
+        // The content hash in the name lets versions and instances share it.
+        QString dir = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+        if (dir.isEmpty() || !QDir().mkpath(dir))
+            dir = QDir::tempPath();
+        const QByteArray hash = QCryptographicHash::hash(script, QCryptographicHash::Sha1).toHex().left(12);
+        m_scriptPath = QDir(dir).filePath(QStringLiteral("smtc-%1.ps1").arg(QString::fromLatin1(hash)));
+        if (!QFile::exists(m_scriptPath)) {
+            QSaveFile out(m_scriptPath);
+            if (!out.open(QIODevice::WriteOnly) || out.write(script) != script.size() || !out.commit()) {
+                qWarning() << "[windows-media] Could not extract helper:" << out.errorString();
+                m_scriptPath.clear();
+                return;
+            }
+        }
     }
 
     m_running = true;
@@ -101,7 +117,7 @@ void WindowsMediaSession::launch()
                     {QStringLiteral("-NoLogo"), QStringLiteral("-NoProfile"),
                      QStringLiteral("-NonInteractive"), QStringLiteral("-ExecutionPolicy"),
                      QStringLiteral("Bypass"), QStringLiteral("-File"),
-                     QDir::toNativeSeparators(m_script.fileName()), QStringLiteral("-Serve")});
+                     QDir::toNativeSeparators(m_scriptPath), QStringLiteral("-Serve")});
 }
 
 void WindowsMediaSession::reconnect()

@@ -1,3 +1,4 @@
+#include "app/appinstaller.h"
 #include "app/appsettings.h"
 #include "app/updatechecker.h"
 #ifndef YOURLYRICS_BINARY_SHARED_ASSETS
@@ -25,6 +26,7 @@
 #include <QDebug>
 #include <QDir>
 #include <QFile>
+#include <QEventLoop>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QImage>
@@ -116,9 +118,33 @@ int main(int argc, char *argv[])
     QResource::registerResource(QCoreApplication::applicationDirPath() + QStringLiteral("/../Resources/shared_assets.rcc"));
 #endif
     qInfo() << "[app] Starting yourLyrics" << "Qt" << qVersion();
+
+    // Opened from a download instead of its install location: show the
+    // installer first. It either relaunches the installed copy and quits, or
+    // (when skipped) falls through to the player.
+    {
+        const QStringList args = QCoreApplication::arguments();
+        const bool uninstall = AppInstaller::wantsUninstall(args);
+        if (uninstall || AppInstaller::shouldOfferInstall(args)) {
+            AppInstaller installer(uninstall);
+            QEventLoop loop;
+            QObject::connect(&installer, &AppInstaller::finished, &loop, &QEventLoop::quit);
+            QQmlApplicationEngine installerEngine;
+            installerEngine.rootContext()->setContextProperty(QStringLiteral("installer"), &installer);
+            installerEngine.load(QUrl(QStringLiteral("qrc:/qml/installer/InstallerWindow.qml")));
+            if (installerEngine.rootObjects().isEmpty())
+                return -1;
+            const bool quitOnClose = QGuiApplication::quitOnLastWindowClosed();
+            QGuiApplication::setQuitOnLastWindowClosed(false);
+            loop.exec();
+            QGuiApplication::setQuitOnLastWindowClosed(quitOnClose);
+            if (installer.outcome() == AppInstaller::Outcome::Quit)
+                return 0;
+        }
+    }
     QGuiApplication::setApplicationName(QStringLiteral("yourLyrics"));
     QGuiApplication::setApplicationDisplayName(QStringLiteral("yourLyrics"));
-    QGuiApplication::setApplicationVersion(QStringLiteral("0.6.5"));
+    QGuiApplication::setApplicationVersion(QStringLiteral("0.6.6"));
     QGuiApplication::setOrganizationName(QStringLiteral("yourLyrics"));
     QGuiApplication::setOrganizationDomain(QStringLiteral("yourlyrics.necois.fun"));
     QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/shared/icon.png")));

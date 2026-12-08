@@ -175,6 +175,16 @@ Rectangle {
                     font.weight: Font.Normal
                     elide: Text.ElideRight
                 }
+
+                Text {
+                    visible: updateChecker.installState === "failed" && text.length > 0
+                    width: parent.width
+                    text: updateChecker.installError
+                    color: card.isDark ? "#ff6961" : "#d70015"
+                    font.family: card.theme.fontFamily
+                    font.pixelSize: 13
+                    wrapMode: Text.Wrap
+                }
             }
         }
 
@@ -222,15 +232,28 @@ Rectangle {
                 width: parent.width
                 height: 48
                 radius: 24
+                opacity: updateChecker.installBusy ? 0.75 : 1.0
+                clip: true
                 color: updateNowMouse.pressed
                     ? Qt.darker(card.accentColor, 1.09)
                     : (updateNowMouse.containsMouse ? Qt.lighter(card.accentColor, 1.06) : card.accentColor)
                 antialiasing: true
                 Behavior on color { ColorAnimation { duration: 120 } }
 
+                // Download progress fills the button from the left
+                Rectangle {
+                    visible: updateChecker.installState === "downloading"
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    width: parent.width * updateChecker.installProgress
+                    color: "#33ffffff"
+                    Behavior on width { NumberAnimation { duration: 150 } }
+                }
+
                 Text {
                     anchors.centerIn: parent
-                    text: "Update Now"
+                    text: updateChecker.actionText
                     color: "#ffffff"
                     font.family: card.theme.fontFamily
                     font.pixelSize: 17
@@ -242,6 +265,7 @@ Rectangle {
                     id: updateNowMouse
                     anchors.fill: parent
                     hoverEnabled: true
+                    enabled: !updateChecker.installBusy
                     cursorShape: Qt.PointingHandCursor
                     onClicked: card.updateClicked()
                 }

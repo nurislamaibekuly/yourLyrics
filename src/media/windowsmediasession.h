@@ -3,7 +3,6 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QQueue>
-#include <QTemporaryFile>
 #include <QTimer>
 
 // Owns the bundled Windows SMTC helper and its newline-delimited JSON connection.
@@ -32,7 +31,7 @@ private:
     void readOutput();
     void receive(const QJsonObject &frame);
 
-    QTemporaryFile m_script;
+    QString m_scriptPath;
     QProcess m_process;
     QTimer m_pollTimer;
     QTimer m_timeout;

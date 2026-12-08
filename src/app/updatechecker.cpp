@@ -9,6 +9,7 @@
 #include <QNetworkRequest>
 #include <QRegularExpression>
 #include <QSysInfo>
+#include <QTimer>
 #include <QUrl>
 
 #ifdef Q_OS_ANDROID
@@ -128,7 +129,7 @@ QString pickPlatformAssetUrl(const QJsonArray &assets, qint64 *pickedBytesOut)
 #elif defined(Q_OS_WIN)
     return findMatch(QRegularExpression(QStringLiteral("windows.*\\.(zip|exe)$"), QRegularExpression::CaseInsensitiveOption));
 #else
-    return findMatch(QRegularExpression(QStringLiteral("linux.*\\.(tar\\.gz|AppImage)$"), QRegularExpression::CaseInsensitiveOption));
+    return findMatch(QRegularExpression(QStringLiteral("linux-x64\\.(tar\\.gz|AppImage)$"), QRegularExpression::CaseInsensitiveOption));
 #endif
 }
 
@@ -137,10 +138,73 @@ QString pickPlatformAssetUrl(const QJsonArray &assets, qint64 *pickedBytesOut)
 UpdateChecker::UpdateChecker(QObject *parent)
     : QObject(parent)
     , m_currentVersion(QCoreApplication::applicationVersion().isEmpty()
-          ? QStringLiteral("0.6.5")
+          ? QStringLiteral("0.6.6")
           : QCoreApplication::applicationVersion())
     , m_skippedVersion(m_settings.value(QStringLiteral("updates/skippedVersion")).toString())
 {
+    connect(&m_installer, &UpdateInstaller::changed, this, [this]() {
+        // Once the changed parts are known, show their size instead of the full download.
+        if (m_installer.downloadBytes() > 0)
+            m_sizeText = formatDownloadSize(m_installer.downloadBytes());
+        emit installChanged();
+        emit stateChanged();
+    });
+    // Delete what the last update left behind, once the old process is surely
+    // gone (Windows can't delete a running executable).
+    QTimer::singleShot(8000, this, [this]() {
+        if (m_installer.state() == UpdateInstaller::State::Idle)
+            UpdateInstaller::cleanupAfterUpdate();
+    });
+}
+
+QString UpdateChecker::installState() const
+{
+    switch (m_installer.state()) {
+    case UpdateInstaller::State::Idle: return QStringLiteral("idle");
+    case UpdateInstaller::State::Preparing: return QStringLiteral("preparing");
+    case UpdateInstaller::State::Downloading: return QStringLiteral("downloading");
+    case UpdateInstaller::State::Installing: return QStringLiteral("installing");
+    case UpdateInstaller::State::Ready: return QStringLiteral("ready");
+    case UpdateInstaller::State::Failed: return QStringLiteral("failed");
+    }
+    return QStringLiteral("idle");
+}
+
+bool UpdateChecker::installBusy() const
+{
+    const auto s = m_installer.state();
+    return s == UpdateInstaller::State::Preparing || s == UpdateInstaller::State::Downloading
+        || s == UpdateInstaller::State::Installing;
+}
+
+QString UpdateChecker::actionText() const
+{
+    switch (m_installer.state()) {
+    case UpdateInstaller::State::Preparing: return QStringLiteral("Checking what changed…");
+    case UpdateInstaller::State::Downloading:
+        return QStringLiteral("Downloading… %1%").arg(qRound(m_installer.progress() * 100.0));
+    case UpdateInstaller::State::Installing: return QStringLiteral("Installing…");
+    case UpdateInstaller::State::Ready: return QStringLiteral("Restart to Update");
+    case UpdateInstaller::State::Failed:
+        return m_installer.needsManualDownload() ? QStringLiteral("Download Update") : QStringLiteral("Try Again");
+    case UpdateInstaller::State::Idle: break;
+    }
+    return QStringLiteral("Update Now");
+}
+
+void UpdateChecker::startUpdate()
+{
+    if (m_installer.state() == UpdateInstaller::State::Ready) {
+        m_installer.restartApp();
+        return;
+    }
+    if (installBusy())
+        return;
+    if (!canInstall() || m_installer.needsManualDownload()) {
+        openDownload();
+        return;
+    }
+    m_installer.start(m_manifestUrl, m_version);
 }
 
 bool UpdateChecker::isNewerVersion(const QString &candidate, const QString &current)
@@ -295,6 +359,20 @@ void UpdateChecker::applyReleaseJson(const QByteArray &payload, bool manual)
     m_sizeText = formatDownloadSize(pickedBytes > 0 ? pickedBytes : totalBytes);
     m_releaseUrl = htmlUrl;
     m_downloadUrl = !assetUrl.isEmpty() ? assetUrl : htmlUrl;
+
+    // Per-platform manifest for installing only what changed.
+    m_manifestUrl.clear();
+    const QString platform = UpdateInstaller::platformKey();
+    if (!platform.isEmpty()) {
+        const QString manifestName = QStringLiteral("-%1.update.json").arg(platform);
+        for (const QJsonValue &v : assets) {
+            const QJsonObject a = v.toObject();
+            if (a.value(QStringLiteral("name")).toString().endsWith(manifestName)) {
+                m_manifestUrl = QUrl(a.value(QStringLiteral("browser_download_url")).toString());
+                break;
+            }
+        }
+    }
     m_updateAvailable = isNewerVersion(m_version, m_currentVersion);
 
     emit stateChanged();

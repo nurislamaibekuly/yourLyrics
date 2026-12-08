@@ -75,11 +75,14 @@ SheetView {
             title: "Actions",
             rows: [
                 {
-                    label: "Update Now",
+                    label: updateChecker.actionText,
                     tvValue: "",
                     remoteAction: function () {
-                        updateChecker.openDownload()
-                        root.dismiss(0)
+                        // Stay open while installing in place to show progress
+                        const inPlace = updateChecker.canInstall
+                        updateChecker.startUpdate()
+                        if (!inPlace)
+                            root.dismiss(0)
                     }
                 },
                 {
@@ -130,8 +133,10 @@ SheetView {
             cardColor: root.groupBgColor
             showLater: true
             onUpdateClicked: {
-                updateChecker.openDownload()
-                root.dismiss(0)
+                const inPlace = updateChecker.canInstall
+                updateChecker.startUpdate()
+                if (!inPlace)
+                    root.dismiss(0)
             }
             onLaterClicked: {
                 updateChecker.skipCurrentVersion()

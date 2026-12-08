@@ -5,6 +5,9 @@
 #include <QPointer>
 #include <QSettings>
 #include <QString>
+#include <QUrl>
+
+#include "app/updateinstaller.h"
 
 class QNetworkReply;
 
@@ -21,6 +24,13 @@ class UpdateChecker final : public QObject
     Q_PROPERTY(QString releaseUrl READ releaseUrl NOTIFY stateChanged)
     Q_PROPERTY(QString downloadUrl READ downloadUrl NOTIFY stateChanged)
     Q_PROPERTY(QString skippedVersion READ skippedVersion NOTIFY skippedVersionChanged)
+    // In-place install: "idle", "preparing", "downloading", "installing", "ready", "failed"
+    Q_PROPERTY(bool canInstall READ canInstall NOTIFY stateChanged)
+    Q_PROPERTY(QString installState READ installState NOTIFY installChanged)
+    Q_PROPERTY(double installProgress READ installProgress NOTIFY installChanged)
+    Q_PROPERTY(QString installError READ installError NOTIFY installChanged)
+    Q_PROPERTY(bool installBusy READ installBusy NOTIFY installChanged)
+    Q_PROPERTY(QString actionText READ actionText NOTIFY installChanged)
 
 public:
     explicit UpdateChecker(QObject *parent = nullptr);
@@ -34,17 +44,27 @@ public:
     QString releaseUrl() const { return m_releaseUrl; }
     QString downloadUrl() const { return m_downloadUrl; }
     QString skippedVersion() const { return m_skippedVersion; }
+    bool canInstall() const { return !m_manifestUrl.isEmpty() && m_installer.supported(); }
+    QString installState() const;
+    double installProgress() const { return m_installer.progress(); }
+    QString installError() const { return m_installer.error(); }
+    bool installBusy() const;
+    QString actionText() const;
 
     Q_INVOKABLE void check(bool manual = false);
     Q_INVOKABLE void openDownload();
     Q_INVOKABLE void openReleasePage();
     Q_INVOKABLE void skipCurrentVersion();
+    // The "Update Now" button: installs in place when possible, restarts once
+    // installed, and falls back to the download page otherwise.
+    Q_INVOKABLE void startUpdate();
 
     static bool isNewerVersion(const QString &candidate, const QString &current);
 
 signals:
     void stateChanged();
     void skippedVersionChanged();
+    void installChanged();
     void checkFinished(bool manual, bool ok, bool updateAvailable);
 
 private:
@@ -63,4 +83,6 @@ private:
     QString m_releaseUrl;
     QString m_downloadUrl;
     QString m_skippedVersion;
+    QUrl m_manifestUrl;
+    UpdateInstaller m_installer;
 };

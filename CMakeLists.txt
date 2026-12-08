@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(yourLyrics VERSION 0.6.5 LANGUAGES CXX)
+project(yourLyrics VERSION 0.6.6 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -21,6 +21,10 @@ qt_add_executable(yourLyrics
     src/app/appsettings.h
     src/app/updatechecker.cpp
     src/app/updatechecker.h
+    src/app/appinstaller.cpp
+    src/app/appinstaller.h
+    src/app/updateinstaller.cpp
+    src/app/updateinstaller.h
     src/lyrics/lyriclineitem.cpp
     src/lyrics/lyriclineitem.h
     src/lyrics/lyricsparser.cpp
@@ -151,6 +155,7 @@ qt_add_resources(yourLyrics "qt_assets"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}/assets"
     FILES
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/skip-arrow.svg"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/install-folder.png"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/airplay.svg"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/next.svg"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/pause.svg"
@@ -216,6 +221,7 @@ qt_add_resources(yourLyrics "qml_sources"
         qml/ui/SheetView.qml
         qml/ui/UpdateCard.qml
         qml/ui/UpdateSheet.qml
+        qml/installer/InstallerWindow.qml
 )
 
 if(ANDROID)
@@ -410,4 +416,16 @@ if(YOURLYRICS_BUILD_UI_CHECKS)
     target_sources(yourLyrics PRIVATE tests/uichecks.cpp)
     target_link_libraries(yourLyrics PRIVATE Qt6::Test)
     set_source_files_properties(src/main.cpp PROPERTIES COMPILE_DEFINITIONS "main=yourLyricsApplicationMain")
+endif()
+
+# Re-sign the bundle ad hoc after every build. Relinking re-signs only the
+# executable, which breaks a bundle that was signed before and macOS then
+# kills it at launch ("Code Signature Invalid"). Added last so it runs after
+# every other POST_BUILD step that copies files into the bundle.
+if(APPLE AND NOT IOS)
+    add_custom_command(TARGET yourLyrics POST_BUILD
+        COMMAND codesign --force --deep --sign - "$<TARGET_BUNDLE_DIR:yourLyrics>"
+        COMMENT "Ad hoc signing yourLyrics.app"
+        VERBATIM
+    )
 endif()
