@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(yourLyrics VERSION 0.6.4 LANGUAGES CXX)
+project(yourLyrics VERSION 0.6.5 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -127,6 +127,7 @@ qt_add_shaders(yourLyrics "amlbg_shaders"
         assets/shaders/word_sweep.vert
         assets/shaders/word_sweep.frag
         assets/shaders/solarium_glass.frag
+        assets/shaders/menu_lens.frag
         assets/shaders/artwork_mask.frag
         assets/shaders/extended_artwork.frag
         assets/shaders/numeric_text.vert
@@ -179,12 +180,14 @@ qt_add_resources(yourLyrics "qml_sources"
     FILES
         qml/Main.qml
         qml/Theme.qml
+        qml/player/ElasticSlider.qml
         qml/player/ExtendedArtwork.qml
         qml/chrome/Backdrop.qml
         qml/chrome/IosBottomBar.qml
         qml/chrome/LyricsPill.qml
         qml/chrome/ResizeHandles.qml
         qml/chrome/VolumePill.qml
+        qml/chrome/WallpaperWindows.qml
         qml/chrome/WindowChrome.qml
         qml/lyrics/LyricsColumn.qml
         qml/lyrics/LyricsSpinner.qml
@@ -225,6 +228,31 @@ else()
         src/media/mediaremotebackend.cpp
         src/media/mediaremotebackend.h
     )
+endif()
+
+target_sources(yourLyrics PRIVATE
+    src/ui/wallpaperhost.cpp
+    src/ui/wallpaperhost.h
+)
+if(APPLE)
+    enable_language(OBJCXX)
+    target_sources(yourLyrics PRIVATE src/ui/wallpaperhost_mac.mm)
+    target_link_libraries(yourLyrics PRIVATE "-framework AppKit")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
+    # Desktop wallpaper mode: X11 via xcb, Wayland via layer-shell (both optional)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(XCB QUIET IMPORTED_TARGET xcb)
+    endif()
+    if(XCB_FOUND)
+        target_link_libraries(yourLyrics PRIVATE PkgConfig::XCB)
+        target_compile_definitions(yourLyrics PRIVATE YOURLYRICS_HAVE_XCB=1)
+    endif()
+    find_package(LayerShellQt 6 CONFIG QUIET)
+    if(LayerShellQt_FOUND)
+        target_link_libraries(yourLyrics PRIVATE LayerShellQt::Interface)
+        target_compile_definitions(yourLyrics PRIVATE YOURLYRICS_HAVE_LAYERSHELLQT=1)
+    endif()
 endif()
 
 if(WIN32)

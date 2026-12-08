@@ -199,6 +199,7 @@ Window {
     }
 
     onEffectiveUiStyleChanged: {
+        appSettings.setEffectiveUiStyle(effectiveUiStyle)
         remotePlayerTarget = "progress"
         remoteBottomTarget = "menu"
     }
@@ -280,6 +281,7 @@ Window {
     }
 
     Component.onCompleted: {
+        appSettings.setEffectiveUiStyle(effectiveUiStyle)
         if (!isAndroid) Qt.callLater(applyWindowStyle)
         if (pinned)
             setPinned(true)
@@ -365,6 +367,16 @@ Window {
     FontLoader { id: sfBold; source: "qrc:/shared/fonts/SF-Pro-Display-Bold.otf" }
     FontLoader { id: sfHeavy; source: "qrc:/shared/fonts/SF-Pro-Display-Heavy.otf" }
     FontLoader { id: sfArabic; source: "qrc:/shared/fonts/SF-Arabic.ttf" }
+
+    // Backdrop pinned behind the desktop icons, one window per screen
+    Loader {
+        active: appSettings.desktopWallpaper && wallpaperHost.supported
+            && Qt.platform.os !== "android" && Qt.platform.os !== "ios"
+        sourceComponent: WallpaperWindows {
+            nowPlaying: playerBackend
+            theme: appTheme
+        }
+    }
 
     Theme {
         id: appTheme
@@ -591,7 +603,7 @@ Window {
                     objectName: "backdrop"
                     anchors.fill: parent
                     uiStyle: mainWindow.effectiveUiStyle
-                    forcePortrait: mainWindow.effectiveUiStyle === "ios" || mainWindow.effectiveUiStyle === "phone_landscape"
+                    forcePortrait: mainWindow.effectiveUiStyle === "ios"
                     nowPlaying: playerBackend
                     lyricsVisible: mainWindow.lyricsVisible
                     theme: appTheme
@@ -778,7 +790,8 @@ Window {
                             target: lyricsColumn
                             property: "opacity"
                             to: 0
-                            duration: appTheme.toggleDisableDuration
+                            // Portrait iOS: lyrics vanish almost at once as the artwork expands
+                            duration: mainWindow.effectiveUiStyle === "ios" ? 60 : appTheme.toggleDisableDuration
                             easing.type: Easing.BezierSpline
                             easing.bezierCurve: [0.22, 1, 0.36, 1, 1, 1]
                         }

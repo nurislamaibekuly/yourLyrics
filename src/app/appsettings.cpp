@@ -107,6 +107,7 @@ AppSettings::AppSettings(QObject *parent)
     , m_lyricsSpacing(std::clamp(m_settings.value(QStringLiteral("typography/lyricsSpacing"), 1.0).toDouble(), 0.5, 1.8))
     , m_pinned(m_settings.value(QStringLiteral("window/pinned"), false).toBool())
     , m_backdropPulse(m_settings.value(QStringLiteral("backdrop/pulse"), true).toBool())
+    , m_desktopWallpaper(m_settings.value(QStringLiteral("backdrop/wallpaper"), false).toBool())
     , m_loudnessGain(std::clamp(m_settings.value(QStringLiteral("backdrop/loudnessGain"), 0.25).toDouble(), 0.0, 1.0))
     , m_animatedCovers(m_settings.value(QStringLiteral("artwork/animatedCovers"), true).toBool())
     , m_bleedArtwork(m_settings.value(QStringLiteral("artwork/bleedArtwork"), false).toBool())
@@ -136,6 +137,31 @@ bool AppSettings::isTvosStyle() const
         || (m_uiStyle == QLatin1String("auto") && m_isAndroidTv);
 }
 
+bool AppSettings::isMobileStyle() const
+{
+    const QString &style = m_effectiveUiStyle.isEmpty() ? m_uiStyle : m_effectiveUiStyle;
+    return style == QLatin1String("ios")
+        || style == QLatin1String("phone_landscape")
+        || style == QLatin1String("ipados");
+}
+
+void AppSettings::setEffectiveUiStyle(const QString &style)
+{
+    if (m_effectiveUiStyle == style)
+        return;
+    const bool wasMobile = isMobileStyle();
+    m_effectiveUiStyle = style;
+    if (wasMobile != isMobileStyle())
+        loadStyleLyricsSettings(true);
+}
+
+QString AppSettings::lineScaleKey() const
+{
+    return isMobileStyle()
+        ? QStringLiteral("lyrics/mobile/lineScale")
+        : QStringLiteral("lyrics/lineScale");
+}
+
 QString AppSettings::lyricsToggleKey(const QString &name) const
 {
     return isTvosStyle()
@@ -149,20 +175,25 @@ void AppSettings::loadStyleLyricsSettings(bool emitSignals)
     const bool nextBlur = m_settings.value(lyricsToggleKey(QStringLiteral("lineBlur")), !tvos).toBool();
     const bool nextFade = m_settings.value(lyricsToggleKey(QStringLiteral("lineFadeTransition")), true).toBool();
     const bool nextFadeCompleted = m_settings.value(lyricsToggleKey(QStringLiteral("fadeCompletedLines")), tvos).toBool();
+    // iOS and iPadOS styles keep their own line scale choice, on by default
+    const bool nextLineScale = m_settings.value(lineScaleKey(), isMobileStyle()).toBool();
 
     const bool blurChanged = (m_lineBlur != nextBlur);
     const bool fadeChanged = (m_lineFadeTransition != nextFade);
     const bool fadeCompletedChanged = (m_fadeCompletedLines != nextFadeCompleted);
+    const bool scaleChanged = (m_lineScale != nextLineScale);
 
     m_lineBlur = nextBlur;
     m_lineFadeTransition = nextFade;
     m_fadeCompletedLines = nextFadeCompleted;
+    m_lineScale = nextLineScale;
 
     if (!emitSignals)
         return;
     if (blurChanged) emit lineBlurChanged();
     if (fadeChanged) emit lineFadeTransitionChanged();
     if (fadeCompletedChanged) emit fadeCompletedLinesChanged();
+    if (scaleChanged) emit lineScaleChanged();
 }
 
 void AppSettings::setUiTheme(const QString &theme)
@@ -182,11 +213,9 @@ void AppSettings::setUiStyle(const QString &style)
     const QString normalized = normalizeUiStyle(style);
     if (m_uiStyle == normalized)
         return;
-    const bool wasTvos = isTvosStyle();
     m_uiStyle = normalized;
     m_settings.setValue(QStringLiteral("appearance/uiStyle"), m_uiStyle);
-    if (wasTvos != isTvosStyle())
-        loadStyleLyricsSettings(true);
+    loadStyleLyricsSettings(true);
     emit uiStyleChanged();
 }
 
@@ -258,6 +287,15 @@ void AppSettings::setPinned(bool enabled)
     emit pinnedChanged();
 }
 
+void AppSettings::setDesktopWallpaper(bool enabled)
+{
+    if (m_desktopWallpaper == enabled)
+        return;
+    m_desktopWallpaper = enabled;
+    m_settings.setValue(QStringLiteral("backdrop/wallpaper"), m_desktopWallpaper);
+    emit desktopWallpaperChanged();
+}
+
 void AppSettings::setBackdropPulse(bool enabled)
 {
     if (m_backdropPulse == enabled)
@@ -309,7 +347,7 @@ void AppSettings::setLineScale(bool enabled)
     if (m_lineScale == enabled)
         return;
     m_lineScale = enabled;
-    m_settings.setValue(QStringLiteral("lyrics/lineScale"), m_lineScale);
+    m_settings.setValue(lineScaleKey(), m_lineScale);
     emit lineScaleChanged();
 }
 
@@ -459,6 +497,7 @@ void AppSettings::resetDefaults()
     setLyricsSpacing(1.0);
     setPinned(false);
     setBackdropPulse(true);
+    setDesktopWallpaper(false);
     setLoudnessGain(0.25);
     setAnimatedCovers(true);
     setBleedArtwork(false);

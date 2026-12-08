@@ -289,6 +289,7 @@ Item {
 
         // Interactive press-and-drag stretch across the entire Liquid Glass alert card
         MouseArea {
+            preventStealing: true   // keep drags on the glass, not the lyrics scroller
             anchors.fill: parent
             enabled: root.liquidGlass && root.alertState === "open"
             acceptedButtons: Qt.LeftButton
@@ -498,6 +499,7 @@ Item {
                             }
 
                             MouseArea {
+                                preventStealing: true   // keep drags on the glass, not the lyrics scroller
                                 id: lgMouse
                                 anchors.fill: parent
                                 hoverEnabled: true

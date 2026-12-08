@@ -137,7 +137,7 @@ QString pickPlatformAssetUrl(const QJsonArray &assets, qint64 *pickedBytesOut)
 UpdateChecker::UpdateChecker(QObject *parent)
     : QObject(parent)
     , m_currentVersion(QCoreApplication::applicationVersion().isEmpty()
-          ? QStringLiteral("0.6.4")
+          ? QStringLiteral("0.6.5")
           : QCoreApplication::applicationVersion())
     , m_skippedVersion(m_settings.value(QStringLiteral("updates/skippedVersion")).toString())
 {

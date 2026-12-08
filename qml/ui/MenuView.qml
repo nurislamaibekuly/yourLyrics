@@ -72,6 +72,8 @@ Item {
     property real liveSmoothPx: 0
     property real liveContentAlpha: 0
     property real liveContentScale: 1.0
+    property real liveContentBlur: 0
+    property real liveLens: 0
     property real liveContentOffsetX: 0
     property real liveContentOffsetY: 0
     property bool solariumTransitioning: false
@@ -128,15 +130,15 @@ Item {
         liveSmoothPx = v.smoothPx
         liveContentAlpha = v.contentAlpha
         liveContentScale = v.contentScale
+        liveContentBlur = v.contentBlur
+        liveLens = v.lens
         liveContentOffsetX = v.contentOffsetX
         liveContentOffsetY = v.contentOffsetY
         animMenuOpacity = 1.0
         animShadeOpacity = v.progress
 
         if (activeMorphSource) {
-            const nextAlpha = v.closing
-                ? 0.0
-                : activeMorphSourceBaseOpacity * Springs.clamp(1.0 - v.progress / 0.18, 0.0, 1.0)
+            const nextAlpha = activeMorphSourceBaseOpacity * v.glyph
             if (activeMorphSource.morphAlpha !== undefined)
                 activeMorphSource.morphAlpha = nextAlpha
             else
@@ -459,7 +461,9 @@ Item {
             smoothK: root.liveSmoothPx
             capturePad: 24
             pressScaleAmount: 0.036
-            pressTranslateAmount: 10.0
+            pressTranslateAmount: 16.0
+            // The menu barely grows on press (~1.5 pt); its motion is the drag stretch
+            pressGrowPx: 1.5
             fixedTextureWidth: root.surfW + 48
             fixedTextureHeight: root.surfH + 48
             liveCapture: root.visible
@@ -537,6 +541,24 @@ Item {
                 bottomPadding: root.liquidGlass ? 12 : 0
                 spacing: root.liquidGlass ? 2 : 0
                 opacity: root.liquidGlass ? root.liveContentAlpha : root.animItemsOpacity
+
+                // While the droplet morphs, rows are seen *through* the glass:
+                // blurred and refracted around the platter rim.
+                readonly property bool lensActive: root.liquidGlass
+                    && (root.liveLens > 0.003 || root.liveContentBlur > 0.03)
+                layer.enabled: lensActive
+                layer.smooth: true
+                layer.effect: ShaderEffect {
+                    fragmentShader: "qrc:/shaders/menu_lens.frag.qsb"
+                    property vector2d itemSize: Qt.vector2d(itemColumn.width, itemColumn.height)
+                    property vector4d platterRect: Qt.vector4d(
+                        root.livePlatterX - root.menuX - root.liveContentOffsetX,
+                        root.livePlatterY - root.menuY - root.liveContentOffsetY,
+                        root.livePlatterW, root.livePlatterH)
+                    property real platterRadius: root.livePlatterR
+                    property real lens: root.liveLens
+                    property real blurPx: root.liveContentBlur
+                }
                 transform: Scale {
                     origin.x: root.alignMode === "end" ? root.menuWidth - 12 : 12
                     origin.y: root.isAbove ? root.targetMenuHeight - 12 : 12
@@ -639,6 +661,7 @@ Item {
                         }
 
                         MouseArea {
+                            preventStealing: true   // keep drags on the glass, not the lyrics scroller
                             id: rowMouse
                             visible: !rowItem.isSep && !rowItem.isDisabled
                             anchors.fill: parent

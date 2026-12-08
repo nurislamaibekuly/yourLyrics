@@ -4,11 +4,10 @@ import QtQuick
 import QtQuick.Window
 
 // Inline volume bar:
-// - Android: ports yourMusic/Features/Player/ElasticSlider.swift (.volume config:
-//   relative drag, bouncy vertical/horizontal expansion, elastic overdrag stretch &
-//   track narrowing, side speaker offset & brightness sync).
-// - Desktop: frosted pill (600ms progressExpand).
-// - Both platforms: 4-wave staggered speaker bounce (0/50/100/150ms).
+// - Portrait (elastic): ElasticSlider track, relative drag with overdrag stretch;
+//   the speaker icons ride the slider's ends.
+// - Elsewhere: frosted pill (600ms progressExpand).
+// - Both: 4-wave staggered speaker bounce (0/50/100/150ms).
 Item {
     id: root
 
@@ -20,75 +19,11 @@ Item {
     signal volumeChanged(real fraction)
 
     readonly property bool isAndroid: Qt.platform.os === "android"
-    readonly property bool dragging: mouse.pressed
+    // Portrait only: elastic capsule slider with speaker icons riding its ends
+    property bool elastic: false
+    readonly property bool dragging: elastic ? volumeSlider.isActive : mouse.pressed
     property real dragFraction: value
     property real lastVolumeFraction: value
-
-    // ElasticSlider.volume config (exclusively for Android)
-    readonly property real elasticInactiveH: wide ? 5.5 : 7.0
-    readonly property real elasticActiveH: wide ? 13.0 : 16.0
-    readonly property real elasticGrowth: wide ? 6.0 : 7.0
-    readonly property real elasticMaxStretch: wide ? 7.0 : 8.0
-    readonly property real elasticNarrowing: wide ? 3.5 : 4.0
-    readonly property real elasticPushRatio: 0.2
-    readonly property real elasticPullRatio: 0.5
-
-    property real stretchingValue: 0.0
-    readonly property real activeTrackW: Math.max(24, track.width)
-    readonly property real stretchLimit: {
-        if (!isAndroid || elasticMaxStretch <= 0 || activeTrackW <= 0) return 1.0
-        const lim = elasticMaxStretch / activeTrackW / elasticPushRatio
-        return lim > 0 ? lim : 1.0
-    }
-    readonly property real normalizedStretch: isAndroid
-        ? Math.max(-1.0, Math.min(1.0, stretchingValue / stretchLimit))
-        : 0.0
-    readonly property real targetLeadingStretch: {
-        if (!isAndroid) return 0.0
-        const s = Math.abs(normalizedStretch) * elasticMaxStretch
-        return normalizedStretch < 0 ? s : -s * elasticPullRatio
-    }
-    readonly property real targetTrailingStretch: {
-        if (!isAndroid) return 0.0
-        const s = Math.abs(normalizedStretch) * elasticMaxStretch
-        return normalizedStretch > 0 ? s : -s * elasticPullRatio
-    }
-
-    property real leadingStretch: 0.0
-    property real trailingStretch: 0.0
-    property real elasticPad: isAndroid ? elasticGrowth : 0.0
-
-    Behavior on leadingStretch {
-        enabled: !root.dragging
-        NumberAnimation { duration: 300; easing.type: Easing.OutBack; easing.overshoot: 1.35 }
-    }
-    Behavior on trailingStretch {
-        enabled: !root.dragging
-        NumberAnimation { duration: 300; easing.type: Easing.OutBack; easing.overshoot: 1.35 }
-    }
-    Behavior on elasticPad {
-        NumberAnimation { duration: 300; easing.type: Easing.OutBack; easing.overshoot: 1.35 }
-    }
-
-    onTargetLeadingStretchChanged: leadingStretch = targetLeadingStretch
-    onTargetTrailingStretchChanged: trailingStretch = targetTrailingStretch
-    onDraggingChanged: {
-        elasticPad = isAndroid ? (dragging ? 0.0 : elasticGrowth) : 0.0
-        if (!dragging) {
-            stretchingValue = 0.0
-            leadingStretch = 0.0
-            trailingStretch = 0.0
-        }
-    }
-
-    onVisibleChanged: if (!visible) stretchingValue = 0.0
-    Connections {
-        target: root.Window.window
-        function onActiveChanged() {
-            if (root.Window.window && !root.Window.window.active)
-                root.stretchingValue = 0.0
-        }
-    }
 
     height: 40
 
@@ -118,14 +53,14 @@ Item {
     // Left min speaker icon (single body path, shifts outward with ElasticSlider on Android)
     Image {
         id: minIcon
-        x: -7 + (root.isAndroid ? (root.elasticPad - root.leadingStretch - root.elasticGrowth) : 0)
+        x: -7 + (root.elastic ? volumeSlider.leadingLabelShift : 0)
         anchors.verticalCenter: parent.verticalCenter
         height: 36
         width: height * (32.0 / 40.0)
         source: "qrc:/icons/volume-min.svg"
         fillMode: Image.PreserveAspectFit
         smooth: true
-        opacity: (root.isAndroid && root.dragging) ? 1.0 : (root.wide ? 0.45 : 0.55)
+        opacity: (root.elastic && root.dragging) ? 1.0 : (root.wide ? 0.45 : 0.55)
         Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
         transformOrigin: Item.Center
         layer.enabled: true
@@ -147,11 +82,11 @@ Item {
     // (delays: 0ms, 50ms, 100ms, 150ms; 1.0 -> 1.2 -> 0.85 -> 1.0 at 200ms per step)
     Item {
         id: maxIcon
-        x: parent.width - width + 4 + (root.isAndroid ? (root.trailingStretch - root.elasticPad + root.elasticGrowth) : 0)
+        x: parent.width - width + 4 + (root.elastic ? volumeSlider.trailingLabelShift : 0)
         anchors.verticalCenter: parent.verticalCenter
         height: 36
         width: height * (43.0 / 40.0)
-        opacity: (root.isAndroid && root.dragging) ? 1.0 : (root.wide ? 0.45 : 0.55)
+        opacity: (root.elastic && root.dragging) ? 1.0 : (root.wide ? 0.45 : 0.55)
         Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
         layer.enabled: true
         layer.smooth: true
@@ -232,50 +167,25 @@ Item {
         readonly property bool expanded: mouse.containsMouse || mouse.pressed
         readonly property real targetFraction: root.dragging ? root.dragFraction : root.clamp01(root.value)
 
-        // Android ElasticSlider track (stretches past ends & narrows under overdrag)
-        Item {
-            visible: root.isAndroid
-            anchors.fill: parent
-
-            readonly property real padL: root.elasticPad - root.leadingStretch - root.elasticGrowth
-            readonly property real padR: root.elasticPad - root.trailingStretch - root.elasticGrowth
-            property real curH: root.dragging
-                ? Math.max(3.0, root.elasticActiveH - Math.abs(root.normalizedStretch) * root.elasticNarrowing)
-                : root.elasticInactiveH
-
-            Behavior on curH {
-                enabled: !root.dragging
-                NumberAnimation { duration: 300; easing.type: Easing.OutBack; easing.overshoot: 1.35 }
-            }
-
-            ShaderEffect {
-                x: parent.padL
-                width: Math.max(8, parent.width - parent.padL - parent.padR)
-                anchors.verticalCenter: parent.verticalCenter
-                height: Math.ceil(root.elasticActiveH) + 6
-
-                property vector2d size: Qt.vector2d(width, height)
-                property real barHeight: parent.curH
-                property real progress: track.targetFraction
-                property real trackAlpha: root.wide ? 0.18 : 0.22
-                property real fillAlpha: root.dragging ? 1.0 : (root.wide ? 0.54 : 0.62)
-
-                vertexShader: "qrc:/shaders/default_300es.vert.qsb"
-                fragmentShader: "qrc:/shaders/progress_bar.frag.qsb"
-
-                Behavior on progress {
-                    enabled: !root.dragging
-                    NumberAnimation { duration: 240; easing.type: Easing.OutCubic }
-                }
-                Behavior on fillAlpha {
-                    NumberAnimation { duration: 240; easing.type: Easing.OutCubic }
-                }
-            }
+        // Portrait elastic slider (overhangs the rest-state track by growth + maxStretch)
+        ElasticSlider {
+            id: volumeSlider
+            visible: root.elastic
+            enabled: root.elastic
+            x: -growth - maxStretch
+            width: parent.width + 2 * (growth + maxStretch)
+            height: parent.height
+            minimumTrackInactiveColor: Qt.rgba(1, 1, 1, root.wide ? 0.54 : 0.62)
+            maximumTrackColor: Qt.rgba(1, 1, 1, root.wide ? 0.18 : 0.22)
+            value: root.clamp01(root.value)
+            blendMode: "plusLighter"
+            onPressedAt: function (v) { root.commitFraction(v, true) }
+            onMoved: function (v) { root.commitFraction(v, false) }
         }
 
         // Desktop volume track
         ShaderEffect {
-            visible: !root.isAndroid
+            visible: !root.elastic
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
@@ -307,48 +217,21 @@ Item {
 
         MouseArea {
             id: mouse
+            enabled: !root.elastic
             anchors.fill: parent
             anchors.leftMargin: -12
             anchors.rightMargin: -12
             hoverEnabled: true
             preventStealing: true
 
-            property real dragStartX: 0
-            property real dragStartValue: 0
-
             onPressed: function (ev) {
-                if (root.isAndroid) {
-                    dragStartX = ev.x
-                    dragStartValue = root.clamp01(root.value)
-                    root.stretchingValue = 0.0
-                    root.commitFraction(dragStartValue, true)
-                } else {
-                    const f = root.clamp01((ev.x - 12) / Math.max(1, track.width))
-                    root.commitFraction(f, true)
-                }
+                const f = root.clamp01((ev.x - 12) / Math.max(1, track.width))
+                root.commitFraction(f, true)
             }
             onPositionChanged: function (ev) {
                 if (!pressed) return
-                if (root.isAndroid) {
-                    const activeW = Math.max(1, track.width + root.elasticGrowth * 2)
-                    const raw = dragStartValue + (ev.x - dragStartX) / activeW
-                    if (raw < 0)
-                        root.stretchingValue = raw
-                    else if (raw > 1)
-                        root.stretchingValue = raw - 1.0
-                    else
-                        root.stretchingValue = 0.0
-                    root.commitFraction(root.clamp01(raw), false)
-                } else {
-                    const f = root.clamp01((ev.x - 12) / Math.max(1, track.width))
-                    root.commitFraction(f, false)
-                }
-            }
-            onReleased: {
-                root.stretchingValue = 0.0
-            }
-            onCanceled: {
-                root.stretchingValue = 0.0
+                const f = root.clamp01((ev.x - 12) / Math.max(1, track.width))
+                root.commitFraction(f, false)
             }
             onWheel: function (ev) {
                 const delta = (ev.angleDelta.y / 120) * 0.05

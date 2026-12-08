@@ -52,6 +52,7 @@ Item {
             MouseArea {
                 id: airPlayMouse
                 anchors.fill: parent
+                preventStealing: true
                 hoverEnabled: true
                 cursorShape: Qt.ArrowCursor
                 onClicked: root.airPlayRequested()

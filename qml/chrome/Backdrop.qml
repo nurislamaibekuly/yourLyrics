@@ -6,6 +6,8 @@ Item {
     required property var nowPlaying
     required property var theme
     property bool lyricsVisible: true
+    // Only one backdrop should advance the shared loudness pulse
+    property bool drivesLoudness: true
     readonly property bool exciting: lyricsVisible && nowPlaying.lyrics.length > 0
     property bool forcePortrait: false
     property string uiStyle: "macos"
@@ -126,7 +128,8 @@ Item {
                 root.time += dt * (root.uiStyle === "tvos" ? 2.0 : 1.0)
             if (root.crossfadeProgress < 1.0)
                 root.crossfadeProgress = Math.min(1.0, root.crossfadeProgress + dt / root.crossfadeDuration)
-            loudnessTap.step(dt, root.exciting)
+            if (root.drivesLoudness)
+                loudnessTap.step(dt, root.exciting)
         }
     }
 

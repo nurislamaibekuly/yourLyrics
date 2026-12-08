@@ -502,6 +502,14 @@ void LyricLineItem::setPadding(qreal p)
     markLayoutDirty();
 }
 
+void LyricLineItem::setFillFeather(qreal f)
+{
+    if (qFuzzyCompare(m_fillFeather + 1.0, f + 1.0))
+        return;
+    m_fillFeather = f;
+    markLayoutDirty();
+}
+
 void LyricLineItem::setRightAligned(bool r)
 {
     if (m_rightAligned == r)
@@ -777,7 +785,7 @@ void LyricLineItem::ensureLayout()
     const QFontMetricsF fm(font);
     const double rowHeight = m_fontSize * m_lineHeightFactor;
     m_baselineInRow = (rowHeight - (fm.ascent() + fm.descent())) * 0.5 + fm.ascent();
-    m_fadeWidth = rowHeight * kWordFadeWidth;
+    m_fadeWidth = m_fillFeather > 0.0 ? m_fillFeather : rowHeight * kWordFadeWidth;
 
     auto applyCase = [&](const QString &s) -> QString {
         if (m_textCase == QLatin1String("uppercase"))

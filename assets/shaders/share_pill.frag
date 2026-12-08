@@ -25,7 +25,7 @@ void main() {
     vec2 halfSize = size * 0.5;
     vec2 rel = p - halfSize;
 
-    // Independent top & bottom corner radii matching LyricsBlossom ShareOverlay
+    // Independent top & bottom corner radii for the share overlay
     // (20 px outer corners, 7 px inner joined corners).
     float maxR = min(halfSize.x, halfSize.y);
     float r = rel.y < 0.0 ? clamp(topRadius, 0.0, maxR) : clamp(bottomRadius, 0.0, maxR);

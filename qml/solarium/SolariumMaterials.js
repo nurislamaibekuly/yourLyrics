@@ -50,6 +50,14 @@ function buildTintMatrix(tint, saturation, brightness) {
     return rows
 }
 
+// Gaussian frost radius (points) applied once to the whole capture.
+// 0 = no frost pass (lens-like materials keep per-pixel mip sampling).
+function frostRadius(preset) {
+    if (preset === "regular") return 18.0
+    if (preset === "alert") return 14.0
+    return 0.0
+}
+
 function resolve(preset, isDark, width, height, sourceWidth, sourceHeight, tintOverride) {
     const w = Math.max(1, width)
     const h = Math.max(1, height)
@@ -282,6 +290,7 @@ function resolve(preset, isDark, width, height, sourceWidth, sourceHeight, tintO
         refractionThresh1: 0.0,
         refractionOpacity: 0.60009765625,
         hasOuterRefraction: 1.0,
+        // Face blur comes from the shared Gaussian frost pass (frostRadius)
         blurRadius: 0.0,
         blurAlpha: Qt.vector4d(1, 0.5, 0, -0.5),
         blurDistance: Qt.vector4d(-24, -1, 0, 0),

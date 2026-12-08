@@ -8,8 +8,13 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $WarningPreference = 'SilentlyContinue'
-[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
-$OutputEncoding = [Console]::OutputEncoding
+# The app starts this helper without a console window, so setting
+# [Console]::OutputEncoding would throw "The handle is invalid". Talk to the
+# raw stdin/stdout streams as UTF-8 instead.
+$script:utf8 = [System.Text.UTF8Encoding]::new($false)
+$script:stdout = [System.IO.StreamWriter]::new([Console]::OpenStandardOutput(), $script:utf8)
+$script:stdout.AutoFlush = $true
+$script:stdin = [System.IO.StreamReader]::new([Console]::OpenStandardInput(), $script:utf8)
 
 # WinRT APIs are asynchronous. PowerShell can await the IAsyncOperation<T>
 # objects exposed by Windows after converting them to .NET tasks.
@@ -384,8 +389,7 @@ function Invoke-Playback([string]$command) {
 
 function Write-Frame($payload) {
   $json = $payload | ConvertTo-Json -Compress -Depth 6
-  [Console]::Out.WriteLine('SMTC ' + $json)
-  [Console]::Out.Flush()
+  $script:stdout.WriteLine('SMTC ' + $json)
 }
 
 if (-not $Serve) {
@@ -400,7 +404,7 @@ if (-not $Serve) {
 }
 
 while ($true) {
-  $line = [Console]::In.ReadLine()
+  $line = $script:stdin.ReadLine()
   if ($null -eq $line) {
     break
   }
