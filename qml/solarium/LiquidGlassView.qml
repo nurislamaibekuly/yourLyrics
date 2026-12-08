@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Window
+import QtQuick.Effects
 import "SolariumMaterials.js" as Materials
 import "SolariumSprings.js" as Springs
 
@@ -17,6 +18,9 @@ Item {
     property bool dark: true
     property real cornerRadius: height * 0.5
     property var tintColor: null // optional [r, g, b, a]
+    // Opaque colour behind backdropSource when that item has no background
+    // of its own (e.g. a scroll view inside a sheet). Transparent = none.
+    property color backdropColor: "transparent"
     property real capturePad: 24
     property real magnification: material === "thumb" ? 1.3 : 1.0
     property bool liveCapture: true
@@ -39,6 +43,8 @@ Item {
     // Interactive press-spring + rubber-band stretch state (port of glass-view.js)
     property real pressScaleAmount: 0.055
     property real pressTranslateAmount: 7.0
+    // Points the longer side grows on a plain press (capped by pressScaleAmount)
+    property real pressGrowPx: 8.0
     property real pressInflate: 0.0
     property real pressProgress: 0.0
     property vector2d touchPoint: Qt.vector2d(width * 0.5, height * 0.5)
@@ -49,13 +55,16 @@ Item {
     readonly property real hostTy: pressStretch.y * pressTranslateAmount
     readonly property real _hostW: Math.max(width > 0 ? width : 120, 24)
     readonly property real _hostH: Math.max(height > 0 ? height : 34, 24)
-    readonly property real _baseScale: 1.0 + Math.min(pressScaleAmount, 8.0 / Math.max(_hostW, _hostH)) * pressProgress
+    readonly property real _baseScale: 1.0 + Math.min(pressScaleAmount, pressGrowPx / Math.max(_hostW, _hostH)) * pressProgress
     readonly property real _ax: Math.min(Math.abs(pressStretch.x), 1.25)
     readonly property real _ay: Math.min(Math.abs(pressStretch.y), 1.25)
     readonly property real _gainX: Math.min(0.068, 11.0 / _hostW)
     readonly property real _gainY: Math.min(0.068, 11.0 / _hostH)
-    readonly property real hostScaleX: _baseScale * (1.0 + _gainX * _ax - _gainY * 0.35 * _ay)
-    readonly property real hostScaleY: _baseScale * (1.0 + _gainY * _ay - _gainX * 0.35 * _ax)
+    // Stretch along the drag, squash hard across it (cross-axis squash is
+    // ~1.4x the along-axis gain, so a sideways drag visibly flattens).
+    readonly property real _crossSquash: 1.4
+    readonly property real hostScaleX: _baseScale * (1.0 + _gainX * _ax - _gainY * _crossSquash * _ay)
+    readonly property real hostScaleY: _baseScale * (1.0 + _gainY * _ay - _gainX * _crossSquash * _ax)
 
     // Internal spring solver state
     property real pressTarget: 0.0
@@ -101,20 +110,21 @@ Item {
         pressAnimating = true
     }
 
-    // 4-substep damped spring solver matching glass-view.js _stepPress()
+    // Soft, slow springs: ~0.62 s / 0.58 damping while held, and a bouncy
+    // ~0.59 s / 0.50 release that overshoots rest by ~16% before settling.
     FrameAnimation {
         running: root.pressAnimating
         onTriggered: {
             const pressing = root.pressTarget > 0.5
             const pRes = Springs.stepResponseSpring(
                 root.pressProgress, root.pressVel, root.pressTarget,
-                pressing ? 0.25 : 0.36, pressing ? 0.56 : 0.44, frameTime, 0.002, 0.01)
+                pressing ? 0.62 : 0.59, pressing ? 0.58 : 0.50, frameTime, 0.002, 0.01)
             const sxRes = Springs.stepResponseSpring(
                 root.pressStretch.x, root.stretchVelX, root.stretchTargetX,
-                pressing ? 0.23 : 0.38, pressing ? 0.58 : 0.42, frameTime, 0.002, 0.01)
+                pressing ? 0.62 : 0.59, pressing ? 0.58 : 0.50, frameTime, 0.002, 0.01)
             const syRes = Springs.stepResponseSpring(
                 root.pressStretch.y, root.stretchVelY, root.stretchTargetY,
-                pressing ? 0.23 : 0.38, pressing ? 0.58 : 0.42, frameTime, 0.002, 0.01)
+                pressing ? 0.62 : 0.59, pressing ? 0.58 : 0.50, frameTime, 0.002, 0.01)
 
             root.pressProgress = Springs.clamp(pRes.value, -0.05, 1.35)
             root.pressVel = pRes.velocity
@@ -163,16 +173,31 @@ Item {
     readonly property real shaderH: Math.max(1, height + pad * 2)
 
     // Magnification zooms the captured region toward the control center (used by thumb lens)
-    readonly property real capW: (mappedW + pad * 2) / Math.max(0.25, magnification)
-    readonly property real capH: (mappedH + pad * 2) / Math.max(0.25, magnification)
+
+    // Frost: one real Gaussian pass over the capture (like a blur pyramid),
+    // instead of approximating blur per pixel from box-filtered mips.
+    readonly property real frostRadius: Materials.frostRadius(material)
+    readonly property bool useFrost: frostRadius > 0.5
+    // A Gaussian needs ~2.8x its radius of real backdrop around the shape,
+    // otherwise edge samples clamp and smear (the streaks along the rim).
+    // MultiEffect's blurMax is its full reach in px (Gaussian sigma is far
+    // smaller), so ~3.5x the visual frost radius.
+    readonly property real frostReach: Math.min(64, Math.round(frostRadius * 3.5))
+    readonly property real captureExtra: useFrost
+        ? Math.max(0, Math.ceil(Math.max(frostRadius * 2.8, frostReach)) - pad) : 0
+
+    readonly property real capW: (mappedW + (pad + captureExtra) * 2) / Math.max(0.25, magnification)
+    readonly property real capH: (mappedH + (pad + captureExtra) * 2) / Math.max(0.25, magnification)
     readonly property real capX: sourceCenterX - capW * 0.5
     readonly property real capY: sourceCenterY - capH * 0.5
 
-    readonly property int texW: Math.max(16, Math.round((fixedTextureWidth > 0 ? fixedTextureWidth : shaderW) * dpr))
-    readonly property int texH: Math.max(16, Math.round((fixedTextureHeight > 0 ? fixedTextureHeight : shaderH) * dpr))
+    readonly property real captureLogicalW: (fixedTextureWidth > 0 ? fixedTextureWidth : shaderW) + captureExtra * 2
+    readonly property real captureLogicalH: (fixedTextureHeight > 0 ? fixedTextureHeight : shaderH) + captureExtra * 2
+    readonly property int texW: Math.max(16, Math.round(captureLogicalW * dpr))
+    readonly property int texH: Math.max(16, Math.round(captureLogicalH * dpr))
 
     readonly property var optics: Materials.resolve(
-        material, dark, shaderW, shaderH, texW, texH, tintColor)
+        material, dark, shaderW + captureExtra * 2, shaderH + captureExtra * 2, texW, texH, tintColor)
 
     ShaderEffectSource {
         id: backdropCapture
@@ -180,9 +205,31 @@ Item {
         sourceItem: root.backdropSource
         sourceRect: Qt.rect(root.capX, root.capY, root.capW, root.capH)
         textureSize: Qt.size(root.texW, root.texH)
-        mipmap: root.material !== "thumb"
+        mipmap: root.material !== "thumb" && !root.useFrost
         smooth: true
         live: root.visible && root.liveCapture && root.backdropSource !== null
+    }
+
+    MultiEffect {
+        id: frostEffect
+        visible: false
+        width: root.captureLogicalW
+        height: root.captureLogicalH
+        source: root.useFrost ? backdropCapture : null
+        autoPaddingEnabled: false
+        blurEnabled: true
+        blur: 1.0
+        blurMax: root.frostReach
+        blurMultiplier: 0.0
+    }
+
+    ShaderEffectSource {
+        id: frostCapture
+        visible: false
+        sourceItem: root.useFrost ? frostEffect : null
+        textureSize: Qt.size(root.texW, root.texH)
+        smooth: true
+        live: backdropCapture.live && root.useFrost
     }
 
     ShaderEffect {
@@ -197,6 +244,10 @@ Item {
         fragmentShader: "qrc:/shaders/solarium_glass.frag.qsb"
 
         property var sourceTex: backdropCapture
+        property var frostTex: root.useFrost ? frostCapture : backdropCapture
+        property real useFrost: root.useFrost ? 1.0 : 0.0
+        property vector2d captureExtra: Qt.vector2d(root.captureExtra, root.captureExtra)
+        property color backdropFill: root.backdropColor
 
         // Geometry & interaction
         property vector2d resolution: Qt.vector2d(root.shaderW, root.shaderH)
@@ -222,7 +273,7 @@ Item {
 
         // Backdrop sampling & refraction
         property vector2d sourceExtent: Qt.vector2d(root.texW, root.texH)
-        property real lastMip: root.material === "thumb" ? 0.0
+        property real lastMip: (root.material === "thumb" || root.useFrost) ? 0.0
                              : Math.max(0, Math.floor(Math.log2(Math.max(root.texW, root.texH))))
         property real innerRefractionAmount: root.optics.innerRefractionAmount
         property real innerRefractionInvH: root.optics.innerRefractionInvH

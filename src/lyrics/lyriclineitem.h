@@ -27,6 +27,8 @@ class LyricLineItem : public QQuickItem
     Q_PROPERTY(qreal lineHeightFactor READ lineHeightFactor WRITE setLineHeightFactor NOTIFY layoutChanged)
     Q_PROPERTY(qreal lineWidth READ lineWidth WRITE setLineWidth NOTIFY layoutChanged)
     Q_PROPERTY(qreal padding READ padding WRITE setPadding NOTIFY layoutChanged)
+    // Width of the karaoke fill's soft edge in px; <= 0 derives it from the row height
+    Q_PROPERTY(qreal fillFeather READ fillFeather WRITE setFillFeather NOTIFY layoutChanged)
     Q_PROPERTY(bool rightAligned READ rightAligned WRITE setRightAligned NOTIFY layoutChanged)
     Q_PROPERTY(bool backgroundLine READ backgroundLine WRITE setBackgroundLine NOTIFY layoutChanged)
     Q_PROPERTY(qreal dpr READ dpr WRITE setDpr NOTIFY layoutChanged)
@@ -74,6 +76,8 @@ public:
 
     qreal padding() const { return m_padding; }
     void setPadding(qreal p);
+    qreal fillFeather() const { return m_fillFeather; }
+    void setFillFeather(qreal f);
 
     bool rightAligned() const { return m_rightAligned; }
     void setRightAligned(bool r);
@@ -250,6 +254,7 @@ private:
     qreal m_lineHeightFactor = 1.207;
     qreal m_lineWidth = 520.0;
     qreal m_padding = 20.0;
+    qreal m_fillFeather = 0.0;
     bool m_rightAligned = false;
     bool m_backgroundLine = false;
     qreal m_dpr = 2.0;

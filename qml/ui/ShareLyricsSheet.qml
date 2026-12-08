@@ -5,7 +5,7 @@ import QtQuick.Effects
 import QtQuick.Window
 import "../solarium"
 
-// GPU-accelerated Share Lyrics overlay (Solarium design + LyricsBlossom physics):
+// GPU-accelerated Share Lyrics overlay (Solarium design + spring physics):
 // - Pure synchronous reactive screen geometry tied directly to SheetView.sheetCardX/Y & progress,
 //   eliminating any 1-frame lag or stutter between the rising sheet and the flying lyric pill.
 // - Individual floating 20px-radius pill cards on the sheet surface; selected contiguous lines
@@ -26,7 +26,7 @@ SheetView {
     scrollable: false
     dismissOnTap: true
 
-    // Exact LyricsBlossom ShareOverlay physics constants (renderer.js:4009-4023)
+    // Share overlay spring constants
     readonly property real flyResponse: 0.3
     readonly property real lineStiffness: 110.0
     readonly property real lineDamping: 15.0
@@ -97,6 +97,7 @@ SheetView {
     readonly property real anchorTargetW: anchorRowItem ? Math.max(1.0, anchorRowItem.width) : Math.max(1.0, rowsCol.width)
     readonly property real anchorTargetH: anchorRowItem ? Math.max(1.0, anchorRowItem.height) : 48.0
 
+    // In-place card keeps the held line's box
     readonly property real flyerLeft: lerp(flyerFromLeft, anchorTargetX, flyerProgress)
     readonly property real flyerTop: lerp(flyerFromTop, anchorTargetY, flyerProgress)
     readonly property real flyerRight: lerp(flyerFromRight, anchorTargetX + anchorTargetW, flyerProgress)
@@ -113,7 +114,9 @@ SheetView {
         ? (flyerFromTextRight - flyerTextWidth * _flyerS0)
         : flyerFromTextLeft
     readonly property real flyerTextX: lerp(_flyerStartTextX, anchorTargetX + 18.0, flyerProgress) - flyerLeft
-    readonly property real flyerTextY: lerp(flyerFromTextTop, anchorTargetY + 13.0, flyerProgress) - flyerTop
+    // Land on the row's text position (rows centre their text, see rowItem.textY)
+    readonly property real flyerTextY: lerp(flyerFromTextTop,
+        anchorTargetY + (anchorRowItem ? anchorRowItem.textY : 13.0), flyerProgress) - flyerTop
     readonly property real flyerTextScale: lerp(_flyerS0, 1.0, flyerProgress)
 
     // Limit toast & export button state
@@ -321,7 +324,7 @@ SheetView {
             flyerAlignRight = item.alignRight
             flyerElapsed = 0.0
             flyerProgress = 0.0
-            flyerFirstTick = true
+                flyerFirstTick = true
             anchorRow.isFlying = true
             flyerActive = true
         } else {
@@ -359,7 +362,7 @@ SheetView {
         physicsActive = true
     }
 
-    // Exact LyricsBlossom ShareOverlay::selectLine range logic (renderer.js:4470-4504)
+    // Line range selection logic
     function selectLine(pos) {
         if (actionBusy || pos < 0 || pos >= selectableLines.length) return
         const prevStart = rangeStart
@@ -843,6 +846,14 @@ SheetView {
 
                                 width: rowsCol.width
                                 height: Math.round(lineText.implicitHeight + 26)
+                                // lineHeight 1.3 puts its extra leading below each line;
+                                // shift the text down by half of it so it sits centred.
+                                readonly property real textY: 13 + Math.round(rowMetrics.height * 0.15)
+
+                                FontMetrics {
+                                    id: rowMetrics
+                                    font: lineText.font
+                                }
                                 // Keep layout slot while flying (matches CSS visibility: hidden)
                                 opacity: isFlying ? 0.0 : 1.0
                                 transformOrigin: Item.Center
@@ -889,7 +900,7 @@ SheetView {
                                     anchors.right: parent.right
                                     anchors.leftMargin: 18
                                     anchors.rightMargin: 18
-                                    y: 13 + rowItem.animYOffset + 1
+                                    y: rowItem.textY + rowItem.animYOffset + 1
                                     text: rowItem.modelData.text
                                     color: "#000000"
                                     opacity: rowItem.animRowAlpha * rowItem.animMaskAlpha * 0.28
@@ -906,7 +917,7 @@ SheetView {
                                     anchors.right: parent.right
                                     anchors.leftMargin: 18
                                     anchors.rightMargin: 18
-                                    y: 13 + rowItem.animYOffset
+                                    y: rowItem.textY + rowItem.animYOffset
                                     visible: rowItem.inViewport && rowItem.animRowAlpha > 0.005
                                     readonly property real idleOpacity: root.isDark ? 0.78 : 0.84
                                     opacity: rowItem.animRowAlpha * (idleOpacity + (1.0 - idleOpacity) * rowItem.animMaskAlpha)
@@ -1088,6 +1099,7 @@ SheetView {
                 }
 
                 MouseArea {
+                    preventStealing: true   // keep drags on the glass, not the lyrics scroller
                     id: copyMouse
                     anchors.fill: parent
                     enabled: !root.actionBusy && root.selectedCount > 0
@@ -1207,6 +1219,7 @@ SheetView {
                 }
 
                 MouseArea {
+                    preventStealing: true   // keep drags on the glass, not the lyrics scroller
                     id: saveMouse
                     anchors.fill: parent
                     enabled: !root.actionBusy && root.selectedCount > 0

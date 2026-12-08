@@ -55,7 +55,10 @@ function init(geo, prevState, opening) {
             smoothK: Springs.makeAnalyticalSpring(0, 1, 0.07, 1.0),
             unionOpacity: Springs.makeAnalyticalSpring(1, 0, 0.36, 0.62),
             platterKickY: Springs.makeAnalyticalSpring(0, 1, 0.14, 0.72),
-            progress: Springs.makeAnalyticalSpring(0, 1, 0.28, 1.0)
+            progress: Springs.makeAnalyticalSpring(0, 1, 0.28, 1.0),
+            // Content lens: snaps toward full strength, then relaxes once the
+            // platter is released (retargeted at the 0.084 s stage).
+            lens: Springs.makeAnalyticalSpring(0, 1, 0.14, 1.0)
         }
     }
 
@@ -79,7 +82,8 @@ function init(geo, prevState, opening) {
     Springs.retargetAnalyticalSpring(s.smoothK, 1, 0.035, 1.0)
     Springs.retargetAnalyticalSpring(s.unionOpacity, 1, 0.14, 0.95)
     Springs.retargetAnalyticalSpring(s.platterKickY, 1, 0.12, 1.0)
-    Springs.retargetAnalyticalSpring(s.progress, 0, 0.28, 0.92)
+    Springs.retargetAnalyticalSpring(s.progress, 0, 0.28, 1.0)
+    Springs.retargetAnalyticalSpring(s.lens, 1, 0.16, 0.8)
     return s
 }
 
@@ -100,6 +104,7 @@ function applyBreakpoints(s, geo) {
         }
         if (!s.staged848 && s.elapsed >= 0.084) {
             s.staged848 = true
+            Springs.retargetAnalyticalSpring(s.lens, 0, 0.42, 1.0)
         }
         if (!s.staged908 && s.elapsed >= 0.21) {
             s.staged908 = true
@@ -112,6 +117,7 @@ function applyBreakpoints(s, geo) {
         }
         if (!s.staged848 && s.elapsed >= 0.065) {
             s.staged848 = true
+            Springs.retargetAnalyticalSpring(s.lens, 0, 0.28, 1.0)
         }
         if (!s.staged608 && s.elapsed >= 0.095) {
             s.staged608 = true
@@ -143,6 +149,7 @@ function step(s, geo, dt) {
         Springs.stepAnalyticalSpring(s.unionOpacity, slice)
         Springs.stepAnalyticalSpring(s.platterKickY, slice)
         Springs.stepAnalyticalSpring(s.progress, slice)
+        Springs.stepAnalyticalSpring(s.lens, slice)
     }
 
     for (let i = 0; i < events.length; ++i) {
@@ -185,6 +192,7 @@ function step(s, geo, dt) {
         && Springs.isAnalyticalSettled(s.unionOpacity, 0.01, 0.05)
         && Springs.isAnalyticalSettled(s.smoothK, 0.008, 0.04)
         && Springs.isAnalyticalSettled(s.progress, 0.002, 0.02)
+        && Springs.isAnalyticalSettled(s.lens, 0.004, 0.05)
 }
 
 function sampleVisual(s, geo, alignMode, isAbove) {
@@ -219,25 +227,14 @@ function sampleVisual(s, geo, alignMode, isAbove) {
     const platterX = curCX - curW * 0.5
     const platterY = curCY - curH * 0.5
 
-    let cAlpha = 1.0
-    let shrinkFrac = 0.0
-    if (closing) {
-        shrinkFrac = Springs.clamp((to.height - curH) / Math.max(24, (to.height - 10) * 0.42), 0, 1)
-        cAlpha = Math.pow(1.0 - shrinkFrac, 1.5)
-    } else if (progress >= 0.995) {
-        cAlpha = 1.0
-    } else if (curH <= 54) {
-        cAlpha = 0.0
-    } else {
-        const span = Math.max(40, (to.height - 54) * 0.65)
-        const linear = Springs.clamp((curH - 54) / span, 0, 1)
-        const eased = 1.0 - (1.0 - linear) * (1.0 - linear)
-        cAlpha = Math.max(s.contentAlphaMax, eased)
-    }
-    s.contentAlphaMax = cAlpha
-
-    const alignShift = alignMode === "end" ? (curW - to.width)
-                     : alignMode === "start" ? 0 : (curW - to.width) * 0.5
+    // Content rides inside the glass: it fades with progress, is blurred by
+    // up to 4 px while the droplet is small, and is refracted by the lens.
+    const cAlpha = progress
+    const contentBlur = 4.0 * (1.0 - progress)
+    const lens = Springs.clamp(s.lens.value, 0, 1)
+    // Trigger glyph stays visible until the platter has grown past ~40% of
+    // its final width, then fades out (and back in while shrinking).
+    const glyph = Springs.clamp((to.width - curW) / Math.max(1, 0.61 * to.width), 0, 1)
 
     return {
         closing: closing,
@@ -255,8 +252,13 @@ function sampleVisual(s, geo, alignMode, isAbove) {
         unionWeight: Springs.clamp(s.unionOpacity.value, 0, 1),
         smoothPx: (closing ? 22.0 : 20.0) * Springs.clamp(s.smoothK.value, 0, 1),
         contentAlpha: cAlpha,
-        contentScale: closing ? Springs.lerp(1.0, 0.62, shrinkFrac) : Springs.lerp(0.86, 1.0, cAlpha),
-        contentOffsetX: (platterX - to.left) + alignShift,
+        contentScale: 1.0,
+        contentBlur: contentBlur,
+        lens: lens,
+        glyph: glyph,
+        // Rows stay anchored to the droplet's leading edge, so a narrow
+        // droplet clips them on the trailing side as it grows.
+        contentOffsetX: platterX - to.left,
         contentOffsetY: (platterY - to.top) + (isAbove ? (curH - to.height) : 0)
     }
 }

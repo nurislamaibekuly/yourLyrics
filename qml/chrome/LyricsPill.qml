@@ -38,19 +38,6 @@ Item {
     width: implicitWidth
     height: implicitHeight
 
-    transform: [
-        Scale {
-            origin.x: root.width * 0.5
-            origin.y: root.height * 0.5
-            xScale: (root.liquidGlass && !root.isTvos) ? platter.glass.hostScaleX : 1.0
-            yScale: (root.liquidGlass && !root.isTvos) ? platter.glass.hostScaleY : 1.0
-        },
-        Translate {
-            x: (root.liquidGlass && !root.isTvos) ? platter.glass.hostTx : 0.0
-            y: (root.liquidGlass && !root.isTvos) ? platter.glass.hostTy : 0.0
-        }
-    ]
-
     GlassPillSurface {
         id: platter
         anchors.fill: parent
@@ -125,22 +112,10 @@ Item {
             }
 
             MouseArea {
+                preventStealing: true   // keep drags on the glass, not the lyrics scroller
                 anchors.fill: parent
                 enabled: !root.isTvos || root.translationAvailable
                 cursorShape: Qt.ArrowCursor
-                onPressed: function (ev) {
-                    const gp = mapToItem(root.parent, ev.x, ev.y)
-                    const lp = mapToItem(root, ev.x, ev.y)
-                    platter.glass.beginPress(gp.x, gp.y, lp.x, lp.y)
-                }
-                onPositionChanged: function (ev) {
-                    if (!pressed) return
-                    const gp = mapToItem(root.parent, ev.x, ev.y)
-                    const lp = mapToItem(root, ev.x, ev.y)
-                    platter.glass.updatePress(gp.x, gp.y, lp.x, lp.y)
-                }
-                onReleased: platter.glass.endPress()
-                onCanceled: platter.glass.endPress()
                 onClicked: if (root.translationAvailable) root.openTranslateMenu(translateButton)
             }
         }
@@ -282,21 +257,9 @@ Item {
             }
 
             MouseArea {
+                preventStealing: true   // keep drags on the glass, not the lyrics scroller
                 anchors.fill: parent
                 cursorShape: Qt.ArrowCursor
-                onPressed: function (ev) {
-                    const gp = mapToItem(root.parent, ev.x, ev.y)
-                    const lp = mapToItem(root, ev.x, ev.y)
-                    platter.glass.beginPress(gp.x, gp.y, lp.x, lp.y)
-                }
-                onPositionChanged: function (ev) {
-                    if (!pressed) return
-                    const gp = mapToItem(root.parent, ev.x, ev.y)
-                    const lp = mapToItem(root, ev.x, ev.y)
-                    platter.glass.updatePress(gp.x, gp.y, lp.x, lp.y)
-                }
-                onReleased: platter.glass.endPress()
-                onCanceled: platter.glass.endPress()
                 onClicked: root.toggleLyrics()
             }
         }

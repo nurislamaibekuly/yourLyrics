@@ -186,7 +186,10 @@ SheetView {
     component SwitchRow: SettingsRow {
         id: switchRow
         property bool checked: false
-        property real trailingInset: 0
+        property real labelLeftInset: 0
+        property real labelRightInset: 0
+        property real labelOpacity: 1
+        readonly property alias switchItem: sw
         signal toggled(bool next)
         tvValue: checked ? "On" : "Off"
         onRemoteAction: toggled(!checked)
@@ -197,11 +200,13 @@ SheetView {
         Text {
             anchors.verticalCenter: parent.verticalCenter
             anchors.left: parent.left
-            anchors.leftMargin: 20
+            anchors.leftMargin: 20 + switchRow.labelLeftInset
             anchors.right: sw.left
-            anchors.rightMargin: 12
+            anchors.rightMargin: 12 + switchRow.labelRightInset
             text: parent.label
             color: root.inkColor
+            opacity: switchRow.labelOpacity
+            Behavior on opacity { NumberAnimation { duration: 160 } }
             font.family: root.theme.fontFamily
             font.pixelSize: 16
             font.weight: Font.Normal
@@ -212,7 +217,7 @@ SheetView {
             id: sw
             anchors.verticalCenter: parent.verticalCenter
             anchors.right: parent.right
-            anchors.rightMargin: 20 + switchRow.trailingInset
+            anchors.rightMargin: 20
             checked: parent.checked
             liquidGlass: root.liquidGlass
             dark: root.isDark
@@ -702,6 +707,19 @@ SheetView {
                 width: parent.width
 
                 SwitchRow {
+                    visible: wallpaperHost.supported
+                        && Qt.platform.os !== "android" && Qt.platform.os !== "ios"
+                    label: "Use as desktop wallpaper"
+                    checked: appSettings.desktopWallpaper
+                    onToggled: function (next) { appSettings.desktopWallpaper = next }
+                }
+
+                Divider {
+                    visible: wallpaperHost.supported
+                        && Qt.platform.os !== "android" && Qt.platform.os !== "ios"
+                }
+
+                SwitchRow {
                     label: "Backdrop pulse"
                     checked: appSettings.backdropPulse
                     onToggled: function (next) { appSettings.backdropPulse = next }
@@ -902,7 +920,9 @@ SheetView {
 
                         label: provider ? provider.label : ""
                         checked: Boolean(provider && provider.enabled)
-                        trailingInset: reorderButtons.width + 6
+                        labelLeftInset: 24
+                        labelRightInset: reorderStack.width + 8
+                        labelOpacity: checked ? 1 : 0.5
                         onToggled: function (enabled) {
                             if (provider)
                                 appSettings.setLyricsProviderEnabled(provider.id, enabled)
@@ -916,53 +936,68 @@ SheetView {
                             return providerRows.itemAt(target)
                         }
 
-                        Row {
-                            id: reorderButtons
-                            anchors.right: parent.right
-                            anchors.rightMargin: 12
+                        // Priority rank, muted like the value text in other rows
+                        Text {
+                            anchors.left: parent.left
+                            anchors.leftMargin: 20
                             anchors.verticalCenter: parent.verticalCenter
-                            spacing: 4
+                            width: 16
+                            text: providerRow.index + 1
+                            color: root.inkColor
+                            opacity: providerRow.checked ? 0.42 : 0.24
+                            font.family: root.theme.fontFamily
+                            font.pixelSize: 15
+                            font.features: { "tnum": 1 }
+                        }
+
+                        // Compact up/down stepper beside the switch
+                        Column {
+                            id: reorderStack
+                            anchors.right: providerRow.switchItem.left
+                            anchors.rightMargin: 8
+                            anchors.verticalCenter: parent.verticalCenter
 
                             Repeater {
                                 model: [-1, 1]
 
-                                Rectangle {
+                                Item {
                                     id: moveButton
                                     required property int modelData
                                     readonly property bool up: modelData < 0
                                     readonly property bool available: up ? providerRow.canMoveUp : providerRow.canMoveDown
-                                    width: 30
-                                    height: 32
-                                    radius: 10
-                                    color: moveMouse.containsMouse || moveMouse.pressed ? root.closeHoverColor : root.closeBgColor
-                                    opacity: available ? 1 : 0.3
+                                    width: 28
+                                    height: 20
 
                                     Accessible.role: Accessible.Button
-                                    Accessible.name: up ? "Move " + providerRow.label + " up" : "Move " + providerRow.label + " down"
+                                    Accessible.name: "Move " + providerRow.label + (up ? " up" : " down")
                                     Accessible.onPressAction: if (available) providerRow.movePriority(modelData)
 
                                     Canvas {
                                         anchors.centerIn: parent
+                                        anchors.verticalCenterOffset: moveButton.up ? 1 : -1
                                         width: 12
-                                        height: 12
+                                        height: 8
+                                        opacity: !moveButton.available ? 0.12
+                                            : moveMouse.pressed ? 0.9
+                                            : moveMouse.containsMouse ? 0.7 : 0.4
                                         property color strokeColor: root.inkColor
                                         onStrokeColorChanged: requestPaint()
                                         onPaint: {
                                             const ctx = getContext("2d")
                                             ctx.clearRect(0, 0, width, height)
                                             ctx.strokeStyle = strokeColor
-                                            ctx.lineWidth = 1.8
+                                            ctx.lineWidth = 1.7
                                             ctx.lineCap = "round"
                                             ctx.lineJoin = "round"
                                             ctx.beginPath()
                                             if (moveButton.up) {
-                                                ctx.moveTo(2.5, 7.75)
-                                                ctx.lineTo(6.0, 4.25)
-                                                ctx.lineTo(9.5, 7.75)
+                                                ctx.moveTo(2, 6)
+                                                ctx.lineTo(6, 2)
+                                                ctx.lineTo(10, 6)
                                             } else {
-                                                ctx.moveTo(2.5, 4.25)
-                                                ctx.lineTo(6.0, 7.75)
-                                                ctx.lineTo(9.5, 4.25)
+                                                ctx.moveTo(2, 2)
+                                                ctx.lineTo(6, 6)
+                                                ctx.lineTo(10, 2)
                                             }
                                             ctx.stroke()
                                         }
@@ -1008,7 +1043,7 @@ SheetView {
             leftPadding: 18
             rightPadding: 18
             topPadding: 7
-            text: "Use the arrows to reorder. Enabled providers are tried from top to bottom."
+            text: "Lyrics are fetched from enabled providers in this order. Use the arrows to change priority."
             color: root.inkColor
             opacity: 0.66
             font.family: root.theme.fontFamily

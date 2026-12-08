@@ -105,9 +105,17 @@ layout(std140, binding = 0) uniform buf {
     vec4 hlGroupCM2;
     vec4 hlGroupCM3;
     vec4 hlGroupCM4;
+
+    // Pre-blurred frost texture + extra capture margin around the quad (pt)
+    float useFrost;
+    vec2 captureExtra;
+    // Opaque colour behind a backdrop item that doesn't paint its own
+    // background (premultiplied; a = 0 means none).
+    vec4 backdropFill;
 };
 
 layout(binding = 1) uniform sampler2D sourceTex;
+layout(binding = 2) uniform sampler2D frostTex;
 
 float saturate(float v) { return clamp(v, 0.0, 1.0); }
 vec2 saturate(vec2 v) { return clamp(v, 0.0, 1.0); }
@@ -254,23 +262,69 @@ vec4 bg_sampleSourceLOD(vec2 pTexels, float lod) {
 
 vec4 bg_sampleDiamond(vec2 pTexels, float radius) {
     float lod = bg_lodForRadius(radius);
-    vec2 d = vec2(0.25 * lod);
+    // Offset by half a texel *of the sampled mip* so the 4 taps form a tent
+    // filter instead of collapsing into one blocky bilinear lookup.
+    vec2 d = vec2(0.5 * exp2(lod));
     return 0.25 * (bg_sampleSourceLOD(pTexels + vec2( d.x,  d.y), lod) +
                    bg_sampleSourceLOD(pTexels + vec2( d.x, -d.y), lod) +
                    bg_sampleSourceLOD(pTexels + vec2(-d.x,  d.y), lod) +
                    bg_sampleSourceLOD(pTexels + vec2(-d.x, -d.y), lod));
 }
 
-vec4 bg_sampleAtRadius(vec2 pTexels, float radius) {
-    return bg_sampleSourceLOD(pTexels, bg_lodForRadius(radius));
+// Smooth disc blur: 16 golden-angle taps + centre, Gaussian-weighted, read
+// from a mip ~2.4x finer than the radius so neighbouring taps overlap and
+// box-filtered mip blocks never show.
+vec4 bg_blur(vec2 pTexels, float radius) {
+    if (radius < 1.0) return bg_sampleSourceLOD(pTexels, 0.0);
+    float lod = max(0.0, log2(radius) - 1.5);
+    const int TAPS = 16;
+    const float GOLDEN = 2.39996323;
+    // Per-pixel rotation (interleaved gradient noise) turns residual mip
+    // block structure into fine, invisible grain.
+    float spin = 6.2831853 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    vec4 acc = bg_sampleSourceLOD(pTexels, lod);
+    float wsum = 1.0;
+    for (int i = 0; i < TAPS; ++i) {
+        float f = (float(i) + 0.5) / float(TAPS);
+        float r = sqrt(f);
+        float a = float(i) * GOLDEN + spin;
+        float w = exp(-2.0 * f);
+        acc += w * bg_sampleSourceLOD(pTexels + vec2(cos(a), sin(a)) * (r * radius), lod);
+        wsum += w;
+    }
+    return acc / wsum;
 }
 
+vec4 bg_sampleFrost(vec2 pTexels) {
+    vec2 uv = clamp(pTexels / max(sourceExtent, vec2(1.0)), vec2(0.001), vec2(0.999));
+    return texture(frostTex, uv);
+}
+
+vec4 bg_sampleAtRadius(vec2 pTexels, float radius) {
+    return useFrost != 0.0 ? bg_sampleFrost(pTexels) : bg_blur(pTexels, radius);
+}
+
+
 vec3 bg_straight(vec4 pma) {
+    // Transparent backdrop texels show what is really behind the item,
+    // instead of being un-premultiplied into a smeared, over-bright colour.
+    if (backdropFill.a > 0.001)
+        return pma.rgb + backdropFill.rgb * (1.0 - pma.a);
     vec3 rgb = pma.rgb;
     rgb.x = abs(rgb.x) < 1e-6 ? 0.0 : rgb.x;
     rgb.y = abs(rgb.y) < 1e-6 ? 0.0 : rgb.y;
     rgb.z = abs(rgb.z) < 1e-6 ? 0.0 : rgb.z;
     return rgb / max(pma.a, 1e-6);
+}
+
+// Chromatic split on the frost texture: 3 taps along the refraction delta.
+vec4 bg_aberrateFrost(vec2 center, vec2 delta) {
+    vec4 r = bg_sampleFrost(center + delta);
+    vec4 g = bg_sampleFrost(center);
+    vec4 b = bg_sampleFrost(center - delta);
+    float a = (r.a + g.a + b.a) / 3.0;
+    vec3 c = vec3(bg_straight(r).r, bg_straight(g).g, bg_straight(b).b);
+    return vec4(c * a, a);
 }
 
 vec3 bg_faceAffine(vec3 c) {
@@ -285,8 +339,9 @@ vec2 bg_displacedGradient(vec2 g, vec2 texelsPerPt) {
 }
 
 vec2 bg_directionalGradient(vec2 g, vec2 dir) {
-    vec2 a = vec2(1.0 / max(resolution.x, 1.0), 0.0);
-    vec2 b = vec2(0.0, 1.0 / max(resolution.y, 1.0));
+    vec2 captureRes = resolution + 2.0 * captureExtra;
+    vec2 a = vec2(1.0 / max(captureRes.x, 1.0), 0.0);
+    vec2 b = vec2(0.0, 1.0 / max(captureRes.y, 1.0));
     vec2 ra = vec2(dot(a, dir), dir.x * a.y - dir.y * a.x);
     vec2 rb = vec2(dot(b, dir), dir.x * b.y - dir.y * b.x);
     vec2 v = vec2(dot(ra, g), dot(rb, g));
@@ -401,8 +456,9 @@ vec4 hl_composite(vec4 reflection, vec4 destination) {
 
 void main() {
     vec2 p = qt_TexCoord0 * resolution;
-    vec2 texelsPerPt = sourceExtent / max(resolution, vec2(1.0));
-    vec2 backdropP = p * texelsPerPt;
+    vec2 captureRes = resolution + 2.0 * captureExtra;
+    vec2 texelsPerPt = sourceExtent / max(captureRes, vec2(1.0));
+    vec2 backdropP = (p + captureExtra) * texelsPerPt;
 
     vec4 field = glassField(p);
     float dist = field.r;
@@ -444,7 +500,8 @@ void main() {
         if (hasAberration != 0.0 && aberrationAmount != 0.0) {
             float aberr = bg_refractionCurve(dist, aberrationAmount, invAberrationHeight);
             vec2 delta = bg_directionalGradient(gradient, aberrationDirection) * aberr;
-            facePMA = bg_aberrate(faceP, delta, radius);
+            facePMA = useFrost != 0.0 ? bg_aberrateFrost(faceP, delta)
+                                      : bg_aberrate(faceP, delta, radius);
         } else {
             facePMA = bg_sampleAtRadius(faceP, radius);
         }
@@ -452,31 +509,25 @@ void main() {
         float faceA = 1.0;
 
         if (blurFillEnabled != 0.0) {
-            float lod = bg_lodForRadius(blurFillBlurRadius);
-            vec2 d = vec2(0.35 * max(lod, 1.0));
-            vec3 broad = bg_straight(0.25 * (
-                bg_sampleSourceLOD(backdropP + vec2( d.x,  d.y), lod) +
-                bg_sampleSourceLOD(backdropP + vec2(-d.x,  d.y), lod) +
-                bg_sampleSourceLOD(backdropP + vec2( d.x, -d.y), lod) +
-                bg_sampleSourceLOD(backdropP + vec2(-d.x, -d.y), lod)));
+            vec3 broad = bg_straight(useFrost != 0.0 ? bg_sampleFrost(backdropP)
+                                                     : bg_blur(backdropP, blurFillBlurRadius));
             vec3 base = blurFillDarkenOpacity * min(face, broad)
                       + blurFillLightenOpacity * max(face, broad)
                       + (1.0 - blurFillDarkenOpacity - blurFillLightenOpacity) * face;
             face = mix(base, broad, blurFillNormalOpacity);
         }
 
-        if (hasOuterRefraction != 0.0 && refractionOpacity > 0.0) {
+        float outerT = saturate((dist - refractionThresh0) /
+                                max(refractionThresh1 - refractionThresh0, 1e-6));
+        float outerMix = outerT * refractionOpacity;
+        if (hasOuterRefraction != 0.0 && outerMix > 0.0) {
             float outer = bg_refractionCurve(dist, outerRefractionAmount, outerRefractionInvH);
             float outerDist = dist + outer;
             vec3 ow = bg_blurStopWeights(outerDist);
             float outerRadius = (blurAlpha.x - dot(blurAlpha.yzw, ow)) * blurRadius;
             vec2 outerP = backdropP + bg_displacedGradient(gradient, texelsPerPt) * outer;
             vec4 outerPMA = bg_sampleAtRadius(outerP, outerRadius);
-            vec3 outerStraight = bg_straight(outerPMA);
-            float t = saturate((dist - refractionThresh0) /
-                               max(refractionThresh1 - refractionThresh0, 1e-6));
-            float outerMix = t * refractionOpacity;
-            face = mix(face, outerStraight, outerMix);
+            face = mix(face, bg_straight(outerPMA), outerMix);
             faceA = mix(faceA, outerPMA.a, outerMix);
         }
 

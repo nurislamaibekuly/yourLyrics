@@ -337,6 +337,7 @@ Item {
                         anchors.fill: parent
                         visible: root.liquidGlass
                         backdropSource: scrollView
+                        backdropColor: root.bgColor
                         material: "regular"
                         dark: root.isDark
                         cornerRadius: 21

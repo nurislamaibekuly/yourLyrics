@@ -5,6 +5,7 @@ import QtQuick.Window
 import YourLyrics 1.0
 import "../solarium"
 import "PlaybackMotion.js" as Motion
+import "../solarium/SolariumSprings.js" as Springs
 
 Item {
     id: root
@@ -35,15 +36,36 @@ Item {
     readonly property bool isTvos: uiStyle === "tvos"
     readonly property bool isMacos: !isIos && !isPhoneLandscape && !isIpados && !isTvos
     readonly property bool iosCompact: isIos && lyricsVisible
-    // Single synchronized 500ms cubic-bezier(0.32, 0.72, 0, 1) clock so
-    // artwork, title, artist, and menu morph together.
+    // One shared spring (0.32 s response, 0.95 damping) drives artwork,
+    // title, artist and menu together, so they collapse and expand in step.
     property real iosCompactProgress: iosCompact ? 1.0 : 0.0
-    Behavior on iosCompactProgress {
-        enabled: root.isIos
-        NumberAnimation {
-            duration: 500
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: [0.32, 0.72, 0, 1, 1, 1]
+    property var _compactSpring: null
+    onIosCompactChanged: {
+        const target = iosCompact ? 1.0 : 0.0
+        if (!isIos) {
+            _compactSpring = null
+            iosCompactProgress = target
+            return
+        }
+        if (_compactSpring)
+            Springs.retargetAnalyticalSpring(_compactSpring, target, 0.32, 0.95)
+        else
+            _compactSpring = Springs.makeAnalyticalSpring(iosCompactProgress, target, 0.32, 0.95)
+        compactAnim.running = true
+    }
+    FrameAnimation {
+        id: compactAnim
+        onTriggered: {
+            const s = root._compactSpring
+            if (!s) { running = false; return }
+            Springs.stepAnalyticalSpring(s, Math.min(frameTime, 0.05))
+            if (Springs.isAnalyticalSettled(s, 0.0005, 0.002)) {
+                root.iosCompactProgress = s.target
+                root._compactSpring = null
+                running = false
+            } else {
+                root.iosCompactProgress = s.value
+            }
         }
     }
 
@@ -158,8 +180,28 @@ Item {
         if (isTvos) return tvArtistSize
         return Math.max(14, height * theme.artistSizeRatio)
     }
-    readonly property real iosTitleScale: isIos ? (iosExpandedTitleSize / 16.5 + (1.0 - iosExpandedTitleSize / 16.5) * iosCompactProgress) : 1.0
-    readonly property real iosArtistScale: isIos ? (iosExpandedArtistSize / 15.0 + (1.0 - iosExpandedArtistSize / 15.0) * iosCompactProgress) : 1.0
+    // Portrait iOS keeps two metadata blocks instead of morphing one: the big
+    // block rides under the artwork and fades out early, the small block rides
+    // with the shrinking artwork into its spot beside it and fades in late.
+    readonly property real iosTitleScale: isIos ? iosExpandedTitleSize / 16.5 : 1.0
+    readonly property real iosArtistScale: isIos ? iosExpandedArtistSize / 15.0 : 1.0
+    function _smooth(a, b, x) {
+        const t = Math.max(0, Math.min(1, (x - a) / (b - a)))
+        return t * t * (3 - 2 * t)
+    }
+    readonly property real iosExpandedMetaAlpha: isIos ? 1.0 - _smooth(0.08, 0.55, iosCompactProgress) : 1.0
+    readonly property real iosCompactMetaAlpha: isIos ? _smooth(0.6, 0.93, iosCompactProgress) : 0.0
+    // How much bigger the artwork is than its compact size right now
+    readonly property real iosArtGrowth: artworkSize - iosCompactArtSize
+    // Big block: fixed x, sits the same gap below the artwork's bottom edge
+    readonly property real iosExpandedMetaY: artworkTop + artworkSize
+        + (iosExpandedTitleY - iosExpandedArtTop - iosExpandedArtSize)
+    // Small block: rests beside the artwork; while the artwork is bigger it is
+    // pulled back over it (1.42x the growth leftwards, 0.77x downwards)
+    readonly property real iosCompactMetaX: artworkLeft + artworkSize
+        + (iosCompactTitleX - iosCompactArtLeft - iosCompactArtSize) - 1.42 * iosArtGrowth
+    readonly property real iosCompactMetaDY: (artworkTop + artworkSize / 2)
+        - (iosCompactArtTop + iosCompactArtSize / 2) + 0.77 * iosArtGrowth
     readonly property real timeSize: {
         if (isIos) return 12
         if (isPhoneLandscape) return theme.clamp(12, height * 0.022, 16)
@@ -211,7 +253,7 @@ Item {
 
     // Title & artist computed positions (synchronized with iosCompactProgress)
     readonly property real titleX: {
-        if (isIos) return iosInset + (iosCompactTitleX - iosInset) * iosCompactProgress
+        if (isIos) return iosInset
         if (isPhoneLandscape) return phoneRightX
         if (isIpados) return ipadColLeft + columnSlideX
         if (isTvos) return tvArtLeft + albumSlideX
@@ -225,14 +267,14 @@ Item {
         return Math.max(80, artworkSize - metadataSize - 8)
     }
     readonly property real titleY: {
-        if (isIos) return iosExpandedTitleY + (iosCompactTitleY - iosExpandedTitleY) * iosCompactProgress
+        if (isIos) return iosExpandedMetaY
         if (isPhoneLandscape) return phoneHeaderTop
         if (isIpados) return ipadArtBottom + ipadMetaGap
         if (isTvos) return tvArtTop + tvArtSize + tvTitleGap
         return Math.max(artworkTop + artworkSize + 14, titleBaseline - titleSize * 0.8554)
     }
     readonly property real artistY: {
-        if (isIos) return iosExpandedArtistY + (iosCompactArtistY - iosExpandedArtistY) * iosCompactProgress
+        if (isIos) return iosExpandedMetaY + (iosExpandedArtistY - iosExpandedTitleY)
         if (isPhoneLandscape) return phoneHeaderTop + phoneTitleSize * 1.24 + 1
         if (isIpados) return titleY + titleSize * 1.24 + 1
         if (isTvos) return titleY + titleSize * 1.3
@@ -422,6 +464,7 @@ Item {
         height: Math.ceil(root.titleSize * 1.35)
         transformOrigin: Item.TopLeft
         scale: root.iosTitleScale
+        opacity: root.iosExpandedMetaAlpha
         text: root.nowPlaying.title
         fontFamily: root.theme.fontFamily
         pixelSize: root.titleSize
@@ -446,6 +489,7 @@ Item {
         height: Math.ceil(root.artistSize * 1.35)
         transformOrigin: Item.TopLeft
         scale: root.iosArtistScale
+        opacity: root.iosExpandedMetaAlpha
         text: root.nowPlaying.artist
         fontFamily: root.theme.fontFamily
         pixelSize: root.artistSize
@@ -456,6 +500,47 @@ Item {
         layer.textureSize: Qt.size(
             Math.max(1, Math.ceil(width * Math.max(1, scale) * Screen.devicePixelRatio)),
             Math.max(1, Math.ceil(height * Math.max(1, scale) * Screen.devicePixelRatio)))
+        layer.effect: ShaderEffect {
+            vertexShader: "qrc:/shaders/default_300es.vert.qsb"
+            fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
+        }
+    }
+
+    // Compact title/artist beside the small artwork (portrait iOS only)
+    MarqueeLabel {
+        visible: root.isIos && opacity > 0.001
+        opacity: root.iosCompactMetaAlpha
+        x: root.iosCompactMetaX
+        y: root.iosCompactTitleY + root.iosCompactMetaDY
+        width: Math.max(100, root.iosInset + root.iosContentW - 44 - root.iosCompactTitleX)
+        height: Math.ceil(16.5 * 1.35)
+        text: root.nowPlaying.title
+        fontFamily: root.theme.fontFamily
+        pixelSize: 16.5
+        weight: Font.Medium
+        color: "#ffffff"
+        layer.enabled: true
+        layer.smooth: true
+        layer.effect: ShaderEffect {
+            vertexShader: "qrc:/shaders/default_300es.vert.qsb"
+            fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
+        }
+    }
+
+    MarqueeLabel {
+        visible: root.isIos && opacity > 0.001
+        opacity: root.iosCompactMetaAlpha
+        x: root.iosCompactMetaX
+        y: root.iosCompactArtistY + root.iosCompactMetaDY
+        width: Math.max(100, root.iosInset + root.iosContentW - 44 - root.iosCompactTitleX)
+        height: Math.ceil(15 * 1.35)
+        text: root.nowPlaying.artist
+        fontFamily: root.theme.fontFamily
+        pixelSize: 15
+        weight: Font.Medium
+        color: "#66ffffff"
+        layer.enabled: true
+        layer.smooth: true
         layer.effect: ShaderEffect {
             vertexShader: "qrc:/shaders/default_300es.vert.qsb"
             fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
@@ -579,16 +664,18 @@ Item {
         }
         y: {
             if (root.isIos) {
-                const expY = root.iosExpandedTitleY + root.iosExpandedBlockH / 2 - height / 2
-                const cmpY = root.iosCompactArtTop + root.iosCompactArtSize / 2 - height / 2
-                return expY + (cmpY - expY) * root.iosCompactProgress
+                // Rides with whichever metadata block is showing
+                if (root.iosCompactProgress < 0.58)
+                    return root.iosExpandedMetaY + root.iosExpandedBlockH / 2 - height / 2
+                return root.iosCompactArtTop + root.iosCompactArtSize / 2 - height / 2 + root.iosCompactMetaDY
             }
             if (root.isPhoneLandscape) return (root.phoneHeaderTop + root.phoneHeaderBottom) / 2 - height / 2
             if (root.isIpados) return root.titleY + (root.titleSize * 1.24 + root.artistSize) / 2 - height / 2
             if (root.isTvos) return progressBar.y - Math.max(5, root.height * 0.008) - height
             return (root.titleY + root.artistY + root.artistSize * 1.24) / 2 - height / 2
         }
-        opacity: root.isTvos ? root.phoneControlsAlpha : 1.0
+        opacity: root.isTvos ? root.phoneControlsAlpha
+            : (root.isIos ? (root.iosCompactProgress < 0.58 ? root.iosExpandedMetaAlpha : root.iosCompactMetaAlpha) : 1.0)
         visible: opacity > 0.001
         enabled: !(root.isTvos && root.tvosControlsIdle)
         buttonSize: root.metadataSize
@@ -630,6 +717,7 @@ Item {
         visualHeight: root.progressHeight
         brightFill: false
         wide: root.isIpados
+        elastic: root.isIos
         theme: root.theme
         progress: root.nowPlaying.duration > 0
                   ? root.nowPlaying.position / root.nowPlaying.duration : 0
@@ -669,17 +757,13 @@ Item {
         opacity: root.phoneControlsAlpha
         visible: opacity > 0.001
         transform: Translate {
-            x: (progressBar.isAndroid && !root.isTvos) ? -(progressBar.elasticGrowth - progressBar.elasticPadX) : 0
-            Behavior on x {
-                enabled: progressBar.isAndroid && !root.isTvos
-                NumberAnimation { duration: 300; easing.type: Easing.OutBack; easing.overshoot: 1.35 }
-            }
+            x: progressBar.leadingLabelShift
         }
         text: root.theme.formatTime(root.displayedPosition)
         animate: false
         countsDown: false
         trailingAnchor: false
-        color: progressBar.elasticActive ? "#ffffff" : (progressBar.isAndroid ? "#7affffff" : "#3effffff")
+        color: progressBar.elasticActive ? "#ffffff" : (progressBar.elastic ? "#7affffff" : "#3effffff")
         Behavior on color { ColorAnimation { duration: 220 } }
         fontFamily: root.theme.fontFamily
         fontSize: root.timeSize
@@ -700,17 +784,13 @@ Item {
         opacity: root.phoneControlsAlpha
         visible: opacity > 0.001
         transform: Translate {
-            x: (progressBar.isAndroid && !root.isTvos) ? (progressBar.elasticGrowth - progressBar.elasticPadX) : 0
-            Behavior on x {
-                enabled: progressBar.isAndroid && !root.isTvos
-                NumberAnimation { duration: 300; easing.type: Easing.OutBack; easing.overshoot: 1.35 }
-            }
+            x: progressBar.trailingLabelShift
         }
         text: "-" + root.theme.formatTime(Math.max(0, root.nowPlaying.duration - root.displayedPosition))
         animate: false
         countsDown: false
         trailingAnchor: true
-        color: progressBar.elasticActive ? "#ffffff" : (progressBar.isAndroid ? "#7affffff" : "#3effffff")
+        color: progressBar.elasticActive ? "#ffffff" : (progressBar.elastic ? "#7affffff" : "#3effffff")
         Behavior on color { ColorAnimation { duration: 220 } }
         fontFamily: root.theme.fontFamily
         fontSize: root.timeSize
@@ -783,6 +863,7 @@ Item {
         }
         visualHeight: root.progressHeight
         wide: root.isIpados
+        elastic: root.isIos
         value: root.nowPlaying.volume
         theme: root.theme
         onVolumeChanged: function (fraction) { root.nowPlaying.setVolume(fraction) }

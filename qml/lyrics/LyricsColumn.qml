@@ -570,6 +570,8 @@ Item {
                             textCase: appSettings.lyricsTextCase
                             lineHeightFactor: root.effectiveLineHeight
                             lineWidth: lineItem.width
+                            // iOS / iPadOS: fixed gradient feather on the line fill
+                            fillFeather: (root.uiStyle === "ios" || root.uiStyle === "phone_landscape" || root.uiStyle === "ipados") ? 15.0 : 0.0
                             rightAligned: lineItem.rightAligned
                             rtl: (!lineItem.useWordPronunciation && lineItem.swapped) ? lineItem.pronIsRtl : lineItem.rtlLine
                             dpr: Screen.devicePixelRatio

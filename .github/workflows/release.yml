@@ -355,6 +355,7 @@ jobs:
             libegl1-mesa-dev \
             libfontconfig1-dev \
             libdbus-1-dev \
+            libxcb1-dev \
             libpulse-dev
 
       - name: Install Qt ${{ env.QT_VERSION }}

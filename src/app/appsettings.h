@@ -29,6 +29,7 @@ class AppSettings : public QObject
 
     // Backdrop & Artwork
     Q_PROPERTY(bool backdropPulse READ backdropPulse WRITE setBackdropPulse NOTIFY backdropPulseChanged)
+    Q_PROPERTY(bool desktopWallpaper READ desktopWallpaper WRITE setDesktopWallpaper NOTIFY desktopWallpaperChanged)
     Q_PROPERTY(double loudnessGain READ loudnessGain WRITE setLoudnessGain NOTIFY loudnessGainChanged)
     Q_PROPERTY(bool animatedCovers READ animatedCovers WRITE setAnimatedCovers NOTIFY animatedCoversChanged)
     Q_PROPERTY(bool bleedArtwork READ bleedArtwork WRITE setBleedArtwork NOTIFY bleedArtworkChanged)
@@ -53,6 +54,8 @@ public:
 
     QString uiStyle() const { return m_uiStyle; }
     void setUiStyle(const QString &style);
+    // Layout the window actually shows ("ios", "phone_landscape", "ipados", ...)
+    Q_INVOKABLE void setEffectiveUiStyle(const QString &style);
 
     QString uiTheme() const { return m_uiTheme; }
     void setUiTheme(const QString &theme);
@@ -80,6 +83,8 @@ public:
 
     bool backdropPulse() const { return m_backdropPulse; }
     void setBackdropPulse(bool enabled);
+    bool desktopWallpaper() const { return m_desktopWallpaper; }
+    void setDesktopWallpaper(bool enabled);
 
     double loudnessGain() const { return m_loudnessGain; }
     void setLoudnessGain(double gain);
@@ -141,6 +146,7 @@ signals:
     void lyricsSpacingChanged();
     void pinnedChanged();
     void backdropPulseChanged();
+    void desktopWallpaperChanged();
     void loudnessGainChanged();
     void animatedCoversChanged();
     void bleedArtworkChanged();
@@ -161,6 +167,8 @@ private:
     void saveLyricsProviders(const QStringList &preferences);
     qsizetype lyricsProviderIndex(const QString &id) const;
     bool isTvosStyle() const;
+    bool isMobileStyle() const;
+    QString lineScaleKey() const;
     QString lyricsToggleKey(const QString &name) const;
     void loadStyleLyricsSettings(bool emitSignals);
 
@@ -168,6 +176,7 @@ private:
     QStringList m_lyricsProviderPreferences;
     bool m_isAndroidTv = false;
     QString m_uiStyle;
+    QString m_effectiveUiStyle;
     QString m_uiTheme = QStringLiteral("dark");
     bool m_liquidGlass = true;
 
@@ -180,6 +189,7 @@ private:
     bool m_pinned = false;
 
     bool m_backdropPulse = true;
+    bool m_desktopWallpaper = false;
     double m_loudnessGain = 0.25;
     bool m_animatedCovers = true;
     bool m_bleedArtwork = false;

@@ -956,7 +956,7 @@ void LyricsSpringEngine::syncCompletedLines(double position, bool animate)
         const double opTarget = targetOpacityForLine(i);
         const double wopTarget = targetWordOpacityForLine(i);
         const double darkStartAlpha = (m_enhancedLineContrast ? kEnhancedLineAlpha : kMusicLineAlpha).upcoming;
-        const bool startFromDark = comp && !m_accelerateFill;
+        const bool startFromDark = comp;
         auto applyFade = [&](SpringValue &alpha, double &fromVal, double target) {
             if (std::abs(alpha.target - target) <= 0.0001)
                 return;
@@ -1189,7 +1189,8 @@ void LyricsSpringEngine::updateTargets(double position,
             }
 
             const double darkStartAlpha = (m_enhancedLineContrast ? kEnhancedLineAlpha : kMusicLineAlpha).upcoming;
-            const bool startFromDark = st.completed && !m_accelerateFill;
+            // Finished lines always fade out from the dim colour
+            const bool startFromDark = st.completed;
             auto updateAlpha = [&](SpringValue &alpha, double &fromVal, double aTarget) {
                 if (std::abs(alpha.target - aTarget) <= 0.0001)
                     return;
