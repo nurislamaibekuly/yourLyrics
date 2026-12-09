@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(yourLyrics VERSION 0.6.6 LANGUAGES CXX)
+project(yourLyrics VERSION 0.6.7 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -265,6 +265,7 @@ if(WIN32)
     target_sources(yourLyrics PRIVATE
         src/media/windowsmediasession.cpp
         src/media/windowsmediasession.h
+        assets/windows/yourLyrics.rc
     )
     qt_add_resources(yourLyrics "windows_media_helper"
         PREFIX "/windows-media"

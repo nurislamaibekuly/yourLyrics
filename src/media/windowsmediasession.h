@@ -43,6 +43,7 @@ private:
     QString m_infoError;
     qint64 m_requestId = 0;
     int m_infoFailures = 0;
+    int m_emptyPolls = 0;
     bool m_running = false;
     bool m_infoRequested = false;
 };
