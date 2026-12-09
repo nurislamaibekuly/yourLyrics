@@ -48,12 +48,10 @@ function Await($operation, [Type]$resultType, [int]$timeoutMs = 8000) {
 $script:managerType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
 $script:propsType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties, Windows.Media.Control, ContentType = WindowsRuntime]
 $script:streamType = [Windows.Storage.Streams.IRandomAccessStreamWithContentType, Windows.Storage.Streams, ContentType = WindowsRuntime]
-$script:readerType = [Windows.Storage.Streams.DataReader, Windows.Storage.Streams, ContentType = WindowsRuntime]
 
 $script:manager = $null
 $script:emptyCount = 0
 $script:lastSource = ''
-$script:lastSession = $null
 $script:lastThumbKey = ''
 $script:lastThumbData = $null
 $script:lastThumbSentKey = ''
@@ -87,9 +85,7 @@ function Get-SessionInfo($session) {
     return $null
   }
 
-  # Short timeout: one unresponsive app (a hung browser tab) must not stall
-  # every poll.
-  $props = Await ($session.TryGetMediaPropertiesAsync()) ($script:propsType) 1500
+  $props = Await ($session.TryGetMediaPropertiesAsync()) ($script:propsType)
   if ($null -eq $props) {
     return $null
   }
@@ -230,38 +226,60 @@ function Select-Session($manager) {
   return $null
 }
 
+# Image type from the file's own header; the stream's ContentType is often
+# missing or wrong. Anything else is not usable artwork.
+function Get-ImageType([byte[]]$bytes) {
+  if ($bytes.Length -lt 12) { return $null }
+  if ($bytes[0] -eq 0xFF -and $bytes[1] -eq 0xD8) { return 'image/jpeg' }
+  if ($bytes[0] -eq 0x89 -and $bytes[1] -eq 0x50 -and $bytes[2] -eq 0x4E -and $bytes[3] -eq 0x47) { return 'image/png' }
+  if ($bytes[0] -eq 0x47 -and $bytes[1] -eq 0x49 -and $bytes[2] -eq 0x46) { return 'image/gif' }
+  if ($bytes[0] -eq 0x52 -and $bytes[1] -eq 0x49 -and $bytes[2] -eq 0x46 -and $bytes[3] -eq 0x46 -and
+      $bytes[8] -eq 0x57 -and $bytes[9] -eq 0x45 -and $bytes[10] -eq 0x42 -and $bytes[11] -eq 0x50) { return 'image/webp' }
+  if ($bytes[0] -eq 0x42 -and $bytes[1] -eq 0x4D) { return 'image/bmp' }
+  return $null
+}
+
+$script:lastDiagnostic = ''
+function Write-Diagnostic([string]$message) {
+  if ($message -eq $script:lastDiagnostic) { return }
+  $script:lastDiagnostic = $message
+  try { [Console]::Error.WriteLine('artwork: ' + $message) } catch { }
+}
+
 function Read-Thumbnail($info) {
   if ($null -eq $info -or $null -eq $info.thumbnailRef) {
     return $null
   }
 
   $stream = $null
-  $inputStream = $null
-  $reader = $null
+  $netStream = $null
+  $buffer = $null
   try {
     $stream = Await ($info.thumbnailRef.OpenReadAsync()) ($script:streamType)
     if ($null -eq $stream -or $stream.Size -le 0 -or $stream.Size -gt 5242880) {
       return $null
     }
 
-    $inputStream = $stream.GetInputStreamAt(0)
-    $readerType = $script:readerType
-    $reader = $readerType::new($inputStream)
-    [void](Await ($reader.LoadAsync([uint32]$stream.Size)) ([uint32]))
-    $bytes = New-Object byte[] ([int]$stream.Size)
-    $reader.ReadBytes($bytes)
+    # Copy through the .NET stream adapter. DataReader.ReadBytes fills its
+    # array in place, which PowerShell can hand over as a copy, leaving the
+    # result all zeros.
+    $netStream = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($stream)
+    $buffer = New-Object System.IO.MemoryStream
+    $netStream.CopyTo($buffer)
+    $bytes = $buffer.ToArray()
 
-    $contentType = [string]$stream.ContentType
-    $firstType = if ($contentType) { ([string]$contentType).Split(',')[0].Trim() } else { '' }
-    if ($firstType -notmatch '^image/[A-Za-z0-9][A-Za-z0-9.+-]*$') {
-      $firstType = 'image/jpeg'
+    $type = Get-ImageType $bytes
+    if ($null -eq $type) {
+      Write-Diagnostic ('unrecognised thumbnail data (' + $bytes.Length + ' bytes)')
+      return $null
     }
-    return 'data:' + $firstType + ';base64,' + [Convert]::ToBase64String($bytes)
+    return 'data:' + $type + ';base64,' + [Convert]::ToBase64String($bytes)
   } catch {
+    Write-Diagnostic $_.Exception.Message
     return $null
   } finally {
-    if ($null -ne $reader) { try { $reader.Dispose() } catch { } }
-    if ($null -ne $inputStream) { try { $inputStream.Dispose() } catch { } }
+    if ($null -ne $buffer) { try { $buffer.Dispose() } catch { } }
+    if ($null -ne $netStream) { try { $netStream.Dispose() } catch { } }
     if ($null -ne $stream) { try { $stream.Dispose() } catch { } }
   }
 }
@@ -272,7 +290,6 @@ function Get-InfoPayload {
 
   if ($null -eq $selection -or $null -eq $selection.info -or
       [string]::IsNullOrWhiteSpace($selection.info.title)) {
-    $script:lastSession = $null
     $script:lastThumbSentKey = ''
     return @{
       ok = $true
@@ -282,7 +299,6 @@ function Get-InfoPayload {
   }
 
   $info = $selection.info
-  $script:lastSession = $selection.session
   $script:lastSource = $info.source
   $key = @($info.source, $info.title, $info.artist, $info.album) -join '|'
   if ($key -ne $script:lastThumbKey) {
@@ -326,12 +342,29 @@ function Get-InfoPayload {
   }
 }
 
+# The session whose metadata was last sent, looked up fresh each time: a cached
+# WinRT session object can go stale when the player restarts its session.
+function Get-ControlSession {
+  $manager = Get-Manager
+  $sessions = @($manager.GetSessions() | Where-Object { $null -ne $_ })
+  $session = $null
+  if (-not [string]::IsNullOrWhiteSpace($script:lastSource)) {
+    $session = $sessions |
+      Where-Object { [string]$_.SourceAppUserModelId -eq $script:lastSource } |
+      Select-Object -First 1
+  }
+  if ($null -eq $session) {
+    $session = $manager.GetCurrentSession()
+  }
+  return $session
+}
+
 function Invoke-Seek([double]$seconds) {
   if ([double]::IsNaN($seconds) -or [double]::IsInfinity($seconds) -or $seconds -lt 0) {
     return @{ ok = $false; action = 'seek'; error = 'bad_position' }
   }
 
-  $session = $script:lastSession
+  $session = Get-ControlSession
   if ($null -eq $session) {
     return @{ ok = $false; action = 'seek'; error = 'no_session' }
   }
@@ -371,8 +404,7 @@ function Invoke-Playback([string]$command) {
     return @{ ok = $false; action = $command; error = 'invalid_action' }
   }
 
-  # Target the session whose metadata was last sent to the player.
-  $session = $script:lastSession
+  $session = Get-ControlSession
   if ($null -eq $session) {
     return @{ ok = $false; action = $command; error = 'no_session' }
   }

@@ -33,7 +33,7 @@
 namespace {
 
 constexpr const char *kLyricsFlowRoot = "https://api.trylyricsflow.com";
-constexpr const char *kUserAgent = "yourLyrics/0.6.7";
+constexpr const char *kUserAgent = "yourLyrics/0.6.8";
 constexpr int kRequestTimeoutMs = 15000;
 constexpr qint64 kCacheTtlMs = 14LL * 24 * 60 * 60 * 1000;
 constexpr qint64 kNegativeCacheTtlMs = 24LL * 60 * 60 * 1000;

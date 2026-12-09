@@ -40,7 +40,12 @@ WindowsMediaSession::WindowsMediaSession(QObject *parent)
         if (!error.isEmpty())
             qWarning().noquote() << "[windows-media]" << QString::fromUtf8(error.left(4096));
     });
-    connect(&m_process, &QProcess::finished, this, &WindowsMediaSession::reconnect);
+    connect(&m_process, &QProcess::finished, this, [this](int exitCode, QProcess::ExitStatus status) {
+        if (m_running)
+            qWarning() << "[windows-media] Helper exited, code" << exitCode
+                       << (status == QProcess::CrashExit ? "(crashed)" : "") << "- restarting";
+        reconnect();
+    });
     connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
             qWarning() << "[windows-media] Could not start helper:" << m_process.errorString();
@@ -235,8 +240,9 @@ void WindowsMediaSession::receive(const QJsonObject &frame)
         if (m_infoError != error)
             qWarning() << "[windows-media] Could not read session:" << error;
         m_infoError = error;
-        if (++m_infoFailures == 3)
-            emit snapshotReceived({{QStringLiteral("title"), QString()}});
+        // Keep showing the current track through failed reads, as the
+        // Electron app did; only an explicit "nothing playing" clears it.
+        ++m_infoFailures;
         sendNext();
         return;
     }
@@ -279,6 +285,8 @@ void WindowsMediaSession::receive(const QJsonObject &frame)
             sendNext();
             return;
         }
+        if (!m_snapshot.value(QStringLiteral("title")).toString().isEmpty())
+            qInfo() << "[windows-media] Windows reports no active media session";
         payload.insert(QStringLiteral("title"), QString());
         m_commands.clear();
     }
