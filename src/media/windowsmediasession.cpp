@@ -131,6 +131,7 @@ void WindowsMediaSession::reconnect()
     m_snapshot = {};
     m_infoError.clear();
     m_infoFailures = 0;
+    m_emptyPolls = 0;
     if (m_running) {
         emit snapshotReceived({{QStringLiteral("title"), QString()}});
         m_restartTimer.start();
@@ -250,6 +251,9 @@ void WindowsMediaSession::receive(const QJsonObject &frame)
         payload.insert(QStringLiteral("album"), frame.value(QStringLiteral("album")).toString());
         payload.insert(QStringLiteral("bundleIdentifier"), frame.value(QStringLiteral("source")).toString());
         payload.insert(QStringLiteral("elapsedTime"), frame.value(QStringLiteral("position")).toDouble());
+        const double sampledAt = frame.value(QStringLiteral("sampledAtMicros")).toDouble();
+        if (sampledAt > 0)
+            payload.insert(QStringLiteral("timestampEpochMicros"), sampledAt);
         payload.insert(QStringLiteral("duration"), frame.value(QStringLiteral("duration")).toDouble());
         payload.insert(QStringLiteral("playing"), frame.value(QStringLiteral("playing")).toBool());
         payload.insert(QStringLiteral("playbackRate"), frame.value(QStringLiteral("playbackRate")).toDouble(1));
@@ -269,9 +273,17 @@ void WindowsMediaSession::receive(const QJsonObject &frame)
             payload.insert(QStringLiteral("artworkData"), m_snapshot.value(QStringLiteral("artworkData")));
         }
     } else {
+        // Players report nothing for a moment while changing tracks. Only
+        // clear after a few empty polls in a row (~2 s), not on the first.
+        if (!m_snapshot.value(QStringLiteral("title")).toString().isEmpty() && ++m_emptyPolls < 3) {
+            sendNext();
+            return;
+        }
         payload.insert(QStringLiteral("title"), QString());
         m_commands.clear();
     }
+    if (!payload.value(QStringLiteral("title")).toString().isEmpty())
+        m_emptyPolls = 0;
     m_snapshot = payload;
     emit snapshotReceived(payload);
     sendNext();

@@ -174,9 +174,13 @@ QString integrate(const QString &root, const QString &exe, bool desktopShortcut)
     const QString data = dataHome();
     const QString iconDir = data + QStringLiteral("/icons/hicolor/256x256/apps");
     QDir().mkpath(iconDir);
-    QImage(QStringLiteral(":/shared/icon.png"))
-        .scaled(256, 256, Qt::KeepAspectRatio, Qt::SmoothTransformation)
-        .save(iconDir + QStringLiteral("/yourlyrics.png"));
+    const QImage icon = QImage(QStringLiteral(":/shared/icon.png"))
+        .scaled(256, 256, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    icon.save(iconDir + QStringLiteral("/yourlyrics.png"));
+    // Also keep a copy inside the install and point the entry at it by
+    // absolute path, so menus and docks show it without an icon cache refresh.
+    const QString iconPath = root + QStringLiteral("/yourlyrics.png");
+    icon.save(iconPath);
 
     const QString appsDir = data + QStringLiteral("/applications");
     QDir().mkpath(appsDir);
@@ -190,10 +194,10 @@ QString integrate(const QString &root, const QString &exe, bool desktopShortcut)
         "Comment=Word-synced lyrics for whatever is playing\n"
         "Exec=\"%1\"\n"
         "Path=%2\n"
-        "Icon=yourlyrics\n"
+        "Icon=%3\n"
         "Terminal=false\n"
         "Categories=AudioVideo;Audio;Music;\n"
-        "StartupWMClass=yourLyrics\n").arg(exe, root);
+        "StartupWMClass=yourLyrics\n").arg(exe, root, iconPath);
     entry.write(text.toUtf8());
     if (!entry.commit())
         return QStringLiteral("Couldn't add yourLyrics to the app menu.");

@@ -1,5 +1,7 @@
 #include "linuxmediasession.h"
 
+#include <QDateTime>
+
 #include <QDBusArgument>
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -72,6 +74,7 @@ void LinuxMediaSession::stop()
     m_properties.clear();
     m_trackId = {};
     m_snapshot = {};
+    m_emptyPolls = 0;
     updateArtwork({});
 }
 
@@ -116,6 +119,7 @@ void LinuxMediaSession::refresh()
                         return;
                     if (properties.isValid())
                         m_players.insert(service, properties.value());
+                    m_polledAtMs = QDateTime::currentMSecsSinceEpoch();
                     if (--m_pendingPlayers == 0)
                         finishPoll();
                 });
@@ -140,6 +144,15 @@ void LinuxMediaSession::finishPoll()
         }
     }
 
+    // A player can miss a poll (slow D-Bus reply, track change). Keep the
+    // last state through a couple of empty polls (~2 s) before clearing.
+    const bool empty = priority <= 0
+        || metadata(m_players.value(selected)).value(QStringLiteral("xesam:title")).toString().trimmed().isEmpty();
+    if (empty && !m_snapshot.value(QStringLiteral("title")).toString().isEmpty() && ++m_emptyPolls < 3)
+        return;
+    if (!empty)
+        m_emptyPolls = 0;
+
     m_service = priority > 0 ? selected : QString();
     m_properties = m_players.value(m_service);
     const auto track = metadata(m_properties);
@@ -149,6 +162,7 @@ void LinuxMediaSession::finishPoll()
                   {QStringLiteral("album"), track.value(QStringLiteral("xesam:album")).toString()},
                   {QStringLiteral("bundleIdentifier"), m_service.mid(kPlayerPrefix.size())},
                   {QStringLiteral("elapsedTime"), m_properties.value(QStringLiteral("Position")).toDouble() / 1e6},
+                  {QStringLiteral("timestampEpochMicros"), double(m_polledAtMs) * 1000.0},
                   {QStringLiteral("duration"), track.value(QStringLiteral("mpris:length")).toDouble() / 1e6},
                   {QStringLiteral("playing"), priority == 2},
                   {QStringLiteral("playbackRate"), m_properties.value(QStringLiteral("Rate"), 1.0).toDouble()},

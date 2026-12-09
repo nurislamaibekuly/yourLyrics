@@ -144,10 +144,15 @@ int main(int argc, char *argv[])
     }
     QGuiApplication::setApplicationName(QStringLiteral("yourLyrics"));
     QGuiApplication::setApplicationDisplayName(QStringLiteral("yourLyrics"));
-    QGuiApplication::setApplicationVersion(QStringLiteral("0.6.6"));
+    QGuiApplication::setApplicationVersion(QStringLiteral("0.6.7"));
     QGuiApplication::setOrganizationName(QStringLiteral("yourLyrics"));
     QGuiApplication::setOrganizationDomain(QStringLiteral("yourlyrics.necois.fun"));
     QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/shared/icon.png")));
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+    // Wayland shows the icon of the .desktop entry whose name matches the
+    // app id; the installer writes yourlyrics.desktop.
+    QGuiApplication::setDesktopFileName(QStringLiteral("yourlyrics"));
+#endif
 
     qmlRegisterType<LyricLineItem>("YourLyrics", 1, 0, "LyricLineItem");
     qmlRegisterType<NumericTextItem>("YourLyrics", 1, 0, "NumericTextItem");

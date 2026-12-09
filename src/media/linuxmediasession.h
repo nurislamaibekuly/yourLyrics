@@ -42,6 +42,8 @@ private:
     QVariantMap m_properties;
     QDBusObjectPath m_trackId;
     QJsonObject m_snapshot;
+    int m_emptyPolls = 0;
+    qint64 m_polledAtMs = 0;
     QNetworkAccessManager m_network;
     QPointer<QNetworkReply> m_artworkReply;
     QUrl m_artworkUrl;

@@ -507,6 +507,11 @@ double MediaRemoteBackend::computeCurrentPosition(const QJsonObject &payload,
             || (m_anchor.elapsed == elapsed && m_anchor.hasTimestamp == hasTimestamp && m_anchor.timestamp == timestamp));
 
     double pos = sameSample ? expected : sampled;
+    // A fresh sample of the same playing track that only disagrees by a few
+    // hundred ms is polling noise; snapping to it makes the lyrics jitter.
+    if (!sameSample && m_anchor.valid && m_anchor.trackKey == trackKey && playing
+        && m_anchor.rate > 0.0 && std::abs(sampled - expected) < 0.3)
+        pos = expected;
     pos = std::max(0.0, pos);
     if (hasDur && dur > 0.0)
         pos = std::min(pos, dur);

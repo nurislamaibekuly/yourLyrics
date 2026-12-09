@@ -1,0 +1,3 @@
+// Embeds the app icon in yourLyrics.exe (Explorer, taskbar, Start menu and
+// shortcuts read it from here). icon.ico is built from assets/icon.png.
+IDI_ICON1 ICON "icon.ico"

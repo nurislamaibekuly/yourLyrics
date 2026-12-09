@@ -87,7 +87,9 @@ function Get-SessionInfo($session) {
     return $null
   }
 
-  $props = Await ($session.TryGetMediaPropertiesAsync()) ($script:propsType)
+  # Short timeout: one unresponsive app (a hung browser tab) must not stall
+  # every poll.
+  $props = Await ($session.TryGetMediaPropertiesAsync()) ($script:propsType) 1500
   if ($null -eq $props) {
     return $null
   }
@@ -126,15 +128,14 @@ function Get-SessionInfo($session) {
     }
   }
 
-  # Some players only publish a timeline when playback state changes. Project
-  # the reported position forward while the track is playing so the UI and
-  # lyric clock do not freeze between SMTC updates.
-  if ($status -eq 'Playing' -and $durationSeconds -gt 0) {
-    $elapsedMs = ([DateTimeOffset]::UtcNow - $timeline.LastUpdatedTime).TotalMilliseconds
-    if ($elapsedMs -gt 0 -and $elapsedMs -lt 86400000) {
-      $positionSeconds += ($elapsedMs / 1000.0) * $rate
-    }
-    $positionSeconds = [Math]::Min($positionSeconds, $durationSeconds)
+  # Players publish the timeline irregularly (often only on state changes).
+  # Send the raw position with the time it was sampled and let the app
+  # project it, so an unchanged sample keeps the clock smooth instead of being
+  # re-projected (and jittering) on every poll.
+  $sampledAtMicros = 0
+  $ageMs = ([DateTimeOffset]::UtcNow - $timeline.LastUpdatedTime).TotalMilliseconds
+  if ($ageMs -ge 0 -and $ageMs -lt 86400000) {
+    $sampledAtMicros = [long]($timeline.LastUpdatedTime.ToUnixTimeMilliseconds()) * 1000
   }
 
   return [pscustomobject]@{
@@ -148,6 +149,7 @@ function Get-SessionInfo($session) {
     playing = ($status -eq 'Playing')
     playbackRate = $rate
     position = $positionSeconds
+    sampledAtMicros = $sampledAtMicros
     duration = $durationSeconds
     thumbnailRef = $props.Thumbnail
   }
@@ -318,6 +320,7 @@ function Get-InfoPayload {
     playing = $info.playing
     playbackRate = $info.playbackRate
     position = [Math]::Round($info.position, 3)
+    sampledAtMicros = $info.sampledAtMicros
     duration = [Math]::Round($info.duration, 3)
     thumbnail = $thumbnailOut
   }
