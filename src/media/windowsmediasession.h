@@ -36,6 +36,7 @@ private:
     QTimer m_pollTimer;
     QTimer m_timeout;
     QTimer m_restartTimer;
+    QTimer m_staleTimer;
     QByteArray m_output;
     QQueue<QJsonObject> m_commands;
     QJsonObject m_snapshot;
