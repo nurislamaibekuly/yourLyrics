@@ -1,12 +1,12 @@
-## yourLyrics v0.6.7
+## yourLyrics v0.6.8
 
 ### Fixes
-- **Windows & Linux Media Session Stability**:
-  - Lyrics no longer jitter or jump back and forth while a song plays. The app now projects the player's last reported position itself instead of re-snapping to a fresh estimate every poll, and ignores tiny position differences.
-  - Lyrics no longer disappear and reload when a track changes. A player briefly reporting nothing (Spotify does this between songs) no longer clears the screen; it only clears after about 2 seconds with nothing playing.
-  - **Windows**: one unresponsive media app (such as a hung browser tab) no longer stalls updates for several seconds.
-- **App Icon on Windows**: `yourLyrics.exe` now carries the app icon, so Explorer, the taskbar, the Start menu and shortcuts show it.
-- **App Icon on Linux**: The window now matches its app menu entry, so docks and app switchers (including on Wayland) show the yourLyrics icon. The menu entry also points straight at the icon file.
+- **Windows Cover Art**: Album artwork from Windows media apps now shows up. The helper read the image into a buffer that PowerShell could hand back empty, and never retried after that. It now copies the image directly, checks it is a real image, and retries until it gets one.
+- **Windows Media Session**:
+  - The current song no longer disappears with "No song playing" after a couple of seconds. A slow or failed read from Windows now keeps the song on screen; it only clears when Windows actually reports that nothing is playing.
+  - Play, pause, skip and seek work again. They now find the player's session fresh each time instead of relying on one that could go stale.
+  - Slow media apps get the same time to answer as in the Electron version.
+  - The log now says why the session dropped (helper exit code, no active session, or the read error), to make any remaining problems easy to pin down.
 
 > **Android sideloading note:** Because the APK is distributed outside Google Play, Play Protect may show an *"Unrecognized developer"* prompt. Tap **More details → Install anyway** to install. Signed updates from v0.6.2+ install cleanly in place.
 
