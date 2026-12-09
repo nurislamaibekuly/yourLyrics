@@ -48,6 +48,7 @@ function Await($operation, [Type]$resultType, [int]$timeoutMs = 8000) {
 $script:managerType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
 $script:propsType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties, Windows.Media.Control, ContentType = WindowsRuntime]
 $script:streamType = [Windows.Storage.Streams.IRandomAccessStreamWithContentType, Windows.Storage.Streams, ContentType = WindowsRuntime]
+$script:readerType = [Windows.Storage.Streams.DataReader, Windows.Storage.Streams, ContentType = WindowsRuntime]
 
 $script:manager = $null
 $script:emptyCount = 0
@@ -252,21 +253,32 @@ function Read-Thumbnail($info) {
   }
 
   $stream = $null
-  $netStream = $null
-  $buffer = $null
+  $inputStream = $null
+  $reader = $null
   try {
     $stream = Await ($info.thumbnailRef.OpenReadAsync()) ($script:streamType)
-    if ($null -eq $stream -or $stream.Size -le 0 -or $stream.Size -gt 5242880) {
+    if ($null -eq $stream) {
+      return $null
+    }
+    if ($stream.Size -le 0 -or $stream.Size -gt 5242880) {
+      Write-Diagnostic ('thumbnail stream has ' + $stream.Size + ' bytes')
       return $null
     }
 
-    # Copy through the .NET stream adapter. DataReader.ReadBytes fills its
-    # array in place, which PowerShell can hand over as a copy, leaving the
-    # result all zeros.
-    $netStream = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($stream)
-    $buffer = New-Object System.IO.MemoryStream
-    $netStream.CopyTo($buffer)
-    $bytes = $buffer.ToArray()
+    # Every wait goes through Await (with its timeout). A synchronous .NET
+    # stream copy over a WinRT stream can block forever on this STA thread
+    # and freeze the whole helper. ReadBuffer + ToArray returns a new array
+    # rather than filling one in place, which PowerShell can hand over empty.
+    $inputStream = $stream.GetInputStreamAt(0)
+    $readerType = $script:readerType
+    $reader = $readerType::new($inputStream)
+    $loaded = Await ($reader.LoadAsync([uint32]$stream.Size)) ([uint32])
+    if ($loaded -le 0) {
+      Write-Diagnostic 'thumbnail stream returned no data'
+      return $null
+    }
+    $buffer = $reader.ReadBuffer([uint32]$loaded)
+    $bytes = [System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions]::ToArray($buffer)
 
     $type = Get-ImageType $bytes
     if ($null -eq $type) {
@@ -278,8 +290,8 @@ function Read-Thumbnail($info) {
     Write-Diagnostic $_.Exception.Message
     return $null
   } finally {
-    if ($null -ne $buffer) { try { $buffer.Dispose() } catch { } }
-    if ($null -ne $netStream) { try { $netStream.Dispose() } catch { } }
+    if ($null -ne $reader) { try { $reader.Dispose() } catch { } }
+    if ($null -ne $inputStream) { try { $inputStream.Dispose() } catch { } }
     if ($null -ne $stream) { try { $stream.Dispose() } catch { } }
   }
 }

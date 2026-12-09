@@ -32,6 +32,13 @@ WindowsMediaSession::WindowsMediaSession(QObject *parent)
     m_timeout.setSingleShot(true);
     m_restartTimer.setInterval(3'000);
     m_restartTimer.setSingleShot(true);
+    // After a helper restart, keep the last track on screen unless the new
+    // helper still has not reported anything after this long.
+    m_staleTimer.setInterval(10'000);
+    m_staleTimer.setSingleShot(true);
+    connect(&m_staleTimer, &QTimer::timeout, this, [this]() {
+        emit snapshotReceived({{QStringLiteral("title"), QString()}});
+    });
 
     connect(&m_process, &QProcess::started, this, &WindowsMediaSession::refresh);
     connect(&m_process, &QProcess::readyReadStandardOutput, this, &WindowsMediaSession::readOutput);
@@ -138,8 +145,10 @@ void WindowsMediaSession::reconnect()
     m_infoFailures = 0;
     m_emptyPolls = 0;
     if (m_running) {
-        emit snapshotReceived({{QStringLiteral("title"), QString()}});
+        m_staleTimer.start();
         m_restartTimer.start();
+    } else {
+        m_staleTimer.stop();
     }
 }
 
@@ -249,6 +258,7 @@ void WindowsMediaSession::receive(const QJsonObject &frame)
 
     m_infoError.clear();
     m_infoFailures = 0;
+    m_staleTimer.stop();
     QJsonObject payload;
     const QString title = frame.value(QStringLiteral("title")).toString().trimmed();
     if (frame.value(QStringLiteral("active")).toBool() && !title.isEmpty()) {

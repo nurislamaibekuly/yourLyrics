@@ -1,12 +1,9 @@
-## yourLyrics v0.6.8
+## yourLyrics v0.6.9
 
 ### Fixes
-- **Windows Cover Art**: Album artwork from Windows media apps now shows up. The helper read the image into a buffer that PowerShell could hand back empty, and never retried after that. It now copies the image directly, checks it is a real image, and retries until it gets one.
-- **Windows Media Session**:
-  - The current song no longer disappears with "No song playing" after a couple of seconds. A slow or failed read from Windows now keeps the song on screen; it only clears when Windows actually reports that nothing is playing.
-  - Play, pause, skip and seek work again. They now find the player's session fresh each time instead of relying on one that could go stale.
-  - Slow media apps get the same time to answer as in the Electron version.
-  - The log now says why the session dropped (helper exit code, no active session, or the read error), to make any remaining problems easy to pin down.
+- **Windows Media Helper Freezing**: The Windows media helper no longer freezes a couple of seconds after it starts. It locked up while reading album art, which made it restart every ~25 seconds and briefly show "No song playing". Album art is now read with a time limit, so it can never hang the helper.
+- **Windows Cover Art**: Album artwork is now read in a way that can't come back empty, so covers from Spotify, browsers and other media apps should show up. If a player provides no artwork, the log now says so.
+- **Windows Media Session**: If the helper ever has to restart, the current song stays on screen instead of flashing "No song playing".
 
 > **Android sideloading note:** Because the APK is distributed outside Google Play, Play Protect may show an *"Unrecognized developer"* prompt. Tap **More details → Install anyway** to install. Signed updates from v0.6.2+ install cleanly in place.
 
