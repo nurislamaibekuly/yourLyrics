@@ -18,7 +18,7 @@ Item {
     readonly property real iosCluster: Math.min(windowWidth, 460)
 
     readonly property real baseAuxSize: Math.max(theme.auxMinSize, windowHeight * theme.auxSizeRatio)
-    readonly property real auxSize: isCompactMobile
+    property real auxSize: isCompactMobile
         ? baseAuxSize
         : Math.min(baseAuxSize, Math.max(20, width * 0.14))
 
@@ -29,7 +29,7 @@ Item {
         return Math.max(theme.playerMinSize, windowHeight * theme.playerSizeRatio)
     }
     readonly property real maxFitPlayerSize: Math.max(24, (width - auxSize * 2.1 - 24) / (isIpados ? 3.15 : 3.0))
-    readonly property real playerSize: isCompactMobile ? basePlayerSize : Math.min(basePlayerSize, maxFitPlayerSize)
+    property real playerSize: isCompactMobile ? basePlayerSize : Math.min(basePlayerSize, maxFitPlayerSize)
 
     readonly property real basePlayButtonSize: {
         if (isIos) return iosCluster * 0.16
@@ -37,7 +37,7 @@ Item {
         if (isIpados) return theme.clamp(40, windowHeight * 0.074, 64)
         return basePlayerSize
     }
-    readonly property real playButtonSize: isCompactMobile
+    property real playButtonSize: isCompactMobile
         ? basePlayButtonSize
         : Math.min(basePlayButtonSize, isIpados ? playerSize * 1.15 : playerSize)
 
@@ -46,7 +46,7 @@ Item {
         if (isIpados) return Math.max(6, windowHeight * 0.03)
         return Math.max(12, windowHeight * 0.015)
     }
-    readonly property real gap: isCompactMobile
+    property real gap: isCompactMobile
         ? baseGap
         : Math.max(4, Math.min(baseGap, (width - auxSize * 2.1 - playerSize * 2 - playButtonSize) / 4))
 

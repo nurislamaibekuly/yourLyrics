@@ -38,6 +38,19 @@ Item {
     width: implicitWidth
     height: implicitHeight
 
+    transform: [
+        Scale {
+            origin.x: root.width * 0.5
+            origin.y: root.height * 0.5
+            xScale: root.liquidGlass ? platter.glass.hostScaleX : 1.0
+            yScale: root.liquidGlass ? platter.glass.hostScaleY : 1.0
+        },
+        Translate {
+            x: root.liquidGlass ? platter.glass.hostTx : 0.0
+            y: root.liquidGlass ? platter.glass.hostTy : 0.0
+        }
+    ]
+
     GlassPillSurface {
         id: platter
         anchors.fill: parent
@@ -45,7 +58,7 @@ Item {
         liquidGlass: root.liquidGlass
         dark: true
         pressScaleAmount: 0.08
-        pressTranslateAmount: 7.0
+        pressTranslateAmount: 8.0
         pressInflate: 0.0
     }
 
@@ -116,6 +129,20 @@ Item {
                 anchors.fill: parent
                 enabled: !root.isTvos || root.translationAvailable
                 cursorShape: Qt.ArrowCursor
+                onPressed: function (ev) {
+                    if (!root.liquidGlass) return
+                    const g = mapToItem(root.parent, ev.x, ev.y)
+                    const l = mapToItem(platter.glass, ev.x, ev.y)
+                    platter.glass.beginPress(g.x, g.y, l.x, l.y)
+                }
+                onPositionChanged: function (ev) {
+                    if (!pressed || !root.liquidGlass) return
+                    const g = mapToItem(root.parent, ev.x, ev.y)
+                    const l = mapToItem(platter.glass, ev.x, ev.y)
+                    platter.glass.updatePress(g.x, g.y, l.x, l.y)
+                }
+                onReleased: if (root.liquidGlass) platter.glass.endPress()
+                onCanceled: if (root.liquidGlass) platter.glass.endPress()
                 onClicked: if (root.translationAvailable) root.openTranslateMenu(translateButton)
             }
         }
@@ -260,6 +287,20 @@ Item {
                 preventStealing: true   // keep drags on the glass, not the lyrics scroller
                 anchors.fill: parent
                 cursorShape: Qt.ArrowCursor
+                onPressed: function (ev) {
+                    if (!root.liquidGlass) return
+                    const g = mapToItem(root.parent, ev.x, ev.y)
+                    const l = mapToItem(platter.glass, ev.x, ev.y)
+                    platter.glass.beginPress(g.x, g.y, l.x, l.y)
+                }
+                onPositionChanged: function (ev) {
+                    if (!pressed || !root.liquidGlass) return
+                    const g = mapToItem(root.parent, ev.x, ev.y)
+                    const l = mapToItem(platter.glass, ev.x, ev.y)
+                    platter.glass.updatePress(g.x, g.y, l.x, l.y)
+                }
+                onReleased: if (root.liquidGlass) platter.glass.endPress()
+                onCanceled: if (root.liquidGlass) platter.glass.endPress()
                 onClicked: root.toggleLyrics()
             }
         }

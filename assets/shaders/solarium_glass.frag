@@ -112,6 +112,7 @@ layout(std140, binding = 0) uniform buf {
     // Opaque colour behind a backdrop item that doesn't paint its own
     // background (premultiplied; a = 0 means none).
     vec4 backdropFill;
+    float pressGlowScale;
 };
 
 layout(binding = 1) uniform sampler2D sourceTex;
@@ -300,11 +301,6 @@ vec4 bg_sampleFrost(vec2 pTexels) {
     return texture(frostTex, uv);
 }
 
-vec4 bg_sampleAtRadius(vec2 pTexels, float radius) {
-    return useFrost != 0.0 ? bg_sampleFrost(pTexels) : bg_blur(pTexels, radius);
-}
-
-
 vec3 bg_straight(vec4 pma) {
     // Transparent backdrop texels show what is really behind the item,
     // instead of being un-premultiplied into a smeared, over-bright colour.
@@ -315,16 +311,6 @@ vec3 bg_straight(vec4 pma) {
     rgb.y = abs(rgb.y) < 1e-6 ? 0.0 : rgb.y;
     rgb.z = abs(rgb.z) < 1e-6 ? 0.0 : rgb.z;
     return rgb / max(pma.a, 1e-6);
-}
-
-// Chromatic split on the frost texture: 3 taps along the refraction delta.
-vec4 bg_aberrateFrost(vec2 center, vec2 delta) {
-    vec4 r = bg_sampleFrost(center + delta);
-    vec4 g = bg_sampleFrost(center);
-    vec4 b = bg_sampleFrost(center - delta);
-    float a = (r.a + g.a + b.a) / 3.0;
-    vec3 c = vec3(bg_straight(r).r, bg_straight(g).g, bg_straight(b).b);
-    return vec4(c * a, a);
 }
 
 vec3 bg_faceAffine(vec3 c) {
@@ -500,10 +486,9 @@ void main() {
         if (hasAberration != 0.0 && aberrationAmount != 0.0) {
             float aberr = bg_refractionCurve(dist, aberrationAmount, invAberrationHeight);
             vec2 delta = bg_directionalGradient(gradient, aberrationDirection) * aberr;
-            facePMA = useFrost != 0.0 ? bg_aberrateFrost(faceP, delta)
-                                      : bg_aberrate(faceP, delta, radius);
+            facePMA = bg_aberrate(faceP, delta, radius);
         } else {
-            facePMA = bg_sampleAtRadius(faceP, radius);
+            facePMA = bg_blur(faceP, radius);
         }
         vec3 face = bg_straight(facePMA);
         float faceA = 1.0;
@@ -526,7 +511,7 @@ void main() {
             vec3 ow = bg_blurStopWeights(outerDist);
             float outerRadius = (blurAlpha.x - dot(blurAlpha.yzw, ow)) * blurRadius;
             vec2 outerP = backdropP + bg_displacedGradient(gradient, texelsPerPt) * outer;
-            vec4 outerPMA = bg_sampleAtRadius(outerP, outerRadius);
+            vec4 outerPMA = bg_blur(outerP, outerRadius);
             face = mix(face, bg_straight(outerPMA), outerMix);
             faceA = mix(faceA, outerPMA.a, outerMix);
         }
@@ -577,7 +562,7 @@ void main() {
     // Interactive touch press-light glow
     float press = clamp(pressProgress, 0.0, 1.0);
     if (press > 0.0001 && pressGlow > 0.0) {
-        float rad = clamp(min(shapeSize.x, shapeSize.y) * 0.8, 24.0, 140.0);
+        float rad = clamp(min(shapeSize.x, shapeSize.y) * 0.8, 24.0, 140.0) * max(pressGlowScale, 0.25);
         vec2 delta = (p - touchPoint) / rad;
         float glow = exp(-2.0 * dot(delta, delta)) * press * pressGlow * coverage;
         result.rgb = mix(result.rgb, vec3(result.a), clamp(glow, 0.0, 1.0));

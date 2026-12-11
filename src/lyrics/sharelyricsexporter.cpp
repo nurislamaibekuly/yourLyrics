@@ -16,15 +16,22 @@
 #include <QProcess>
 #include <QQuickItem>
 #include <QQuickItemGrabResult>
+#include <QQuickWindow>
 #include <QRadialGradient>
 #include <QRegularExpression>
 #include <QSharedPointer>
 #include <QStandardPaths>
 #include <QTextOption>
 #include <QThread>
+#include <QTimer>
 #include <QVariantMap>
+#ifdef Q_OS_ANDROID
+#include <QJniEnvironment>
+#include <QJniObject>
+#endif
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <vector>
 
 namespace {
@@ -429,11 +436,22 @@ void ShareLyricsExporter::grabBackdropAndRun(QQuickItem *backdropItem, Callback 
             std::max(64, static_cast<int>(std::round(bh * s))));
         QSharedPointer<QQuickItemGrabResult> grab = backdropItem->grabToImage(targetSize);
         if (grab) {
-            auto callback = std::forward<Callback>(cb);
+            backdropItem->window()->requestUpdate();
+            auto sharedCb = std::make_shared<std::decay_t<Callback>>(std::forward<Callback>(cb));
+            auto fired = std::make_shared<bool>(false);
             connect(grab.data(), &QQuickItemGrabResult::ready, this,
-                    [grab, callback = std::move(callback)]() mutable {
-                        callback(grab->image());
+                    [grab, sharedCb, fired]() {
+                        if (*fired)
+                            return;
+                        *fired = true;
+                        (*sharedCb)(grab->image());
                     });
+            QTimer::singleShot(1500, this, [sharedCb, fired]() {
+                if (*fired)
+                    return;
+                *fired = true;
+                (*sharedCb)(QImage());
+            });
             return;
         }
     }
@@ -605,6 +623,37 @@ void ShareLyricsExporter::copyImage(QQuickItem *backdropItem,
             emit copyFinished(false);
             return;
         }
+#if defined(Q_OS_ANDROID)
+        const QString defaultName = sanitizeFilename(title, artist);
+        const QJniObject ctx = QNativeInterface::QAndroidApplication::context();
+        auto *worker = QThread::create([this, card, defaultName, ctx]() {
+            QByteArray pngBytes;
+            QBuffer buf(&pngBytes);
+            buf.open(QIODevice::WriteOnly);
+            const bool encoded = card.save(&buf, "PNG");
+            bool ok = false;
+            if (encoded && !pngBytes.isEmpty() && ctx.isValid()) {
+                QJniEnvironment env;
+                jbyteArray arr = env->NewByteArray(static_cast<jsize>(pngBytes.size()));
+                if (arr) {
+                    env->SetByteArrayRegion(arr, 0, static_cast<jsize>(pngBytes.size()),
+                                            reinterpret_cast<const jbyte *>(pngBytes.constData()));
+                    QJniObject jName = QJniObject::fromString(defaultName);
+                    ok = QJniObject::callStaticMethod<jboolean>(
+                        "com/nurislamaibekuly/yourlyrics/ShareImageHelper",
+                        "copyImageToClipboard",
+                        "(Landroid/content/Context;[BLjava/lang/String;)Z",
+                        ctx.object(), arr, jName.object<jstring>());
+                    env->DeleteLocalRef(arr);
+                }
+            }
+            QMetaObject::invokeMethod(this, [this, ok]() {
+                emit copyFinished(ok);
+            }, Qt::QueuedConnection);
+        });
+        connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+        worker->start();
+#else
         if (QClipboard *cb = QGuiApplication::clipboard()) {
             QByteArray pngBytes;
             QBuffer buf(&pngBytes);
@@ -620,6 +669,7 @@ void ShareLyricsExporter::copyImage(QQuickItem *backdropItem,
             return;
         }
         emit copyFinished(false);
+#endif
     });
 }
 
@@ -640,16 +690,37 @@ void ShareLyricsExporter::saveImage(QQuickItem *backdropItem,
         const QString defaultName = sanitizeFilename(title, artist);
 
 #if defined(Q_OS_ANDROID)
-        QString pictures = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
-        if (pictures.isEmpty())
-            pictures = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
-        QDir dir(pictures);
-        dir.mkpath(QStringLiteral("yourLyrics"));
-        const QString target = dir.filePath(QStringLiteral("yourLyrics/") + defaultName);
-        if (card.save(target, "PNG"))
-            emit saveFinished(true, false, QStringLiteral("Saved to Pictures/yourLyrics"));
-        else
-            emit saveFinished(false, false, QStringLiteral("Could not save the image."));
+        const QJniObject ctx = QNativeInterface::QAndroidApplication::context();
+        auto *worker = QThread::create([this, card, defaultName, ctx]() {
+            QByteArray pngBytes;
+            QBuffer buf(&pngBytes);
+            buf.open(QIODevice::WriteOnly);
+            const bool encoded = card.save(&buf, "PNG");
+            bool ok = false;
+            if (encoded && !pngBytes.isEmpty() && ctx.isValid()) {
+                QJniEnvironment env;
+                jbyteArray arr = env->NewByteArray(static_cast<jsize>(pngBytes.size()));
+                if (arr) {
+                    env->SetByteArrayRegion(arr, 0, static_cast<jsize>(pngBytes.size()),
+                                            reinterpret_cast<const jbyte *>(pngBytes.constData()));
+                    QJniObject jName = QJniObject::fromString(defaultName);
+                    ok = QJniObject::callStaticMethod<jboolean>(
+                        "com/nurislamaibekuly/yourlyrics/ShareImageHelper",
+                        "saveImageToGallery",
+                        "(Landroid/content/Context;[BLjava/lang/String;)Z",
+                        ctx.object(), arr, jName.object<jstring>());
+                    env->DeleteLocalRef(arr);
+                }
+            }
+            QMetaObject::invokeMethod(this, [this, ok]() {
+                if (ok)
+                    emit saveFinished(true, false, QStringLiteral("Saved to Pictures/yourLyrics"));
+                else
+                    emit saveFinished(false, false, QStringLiteral("Could not save the image."));
+            }, Qt::QueuedConnection);
+        });
+        connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+        worker->start();
 #else
         auto *worker = QThread::create([this, card, defaultName]() {
             QString savePath;

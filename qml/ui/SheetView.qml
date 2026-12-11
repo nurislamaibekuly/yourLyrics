@@ -50,6 +50,62 @@ Item {
     default property alias contentData: contentHost.data
     property alias overlayData: overlayHost.data
 
+    // iOS-style pushed sub-page: the main list slides out to the left (and
+    // dims) while the sub-page slides in from the right, driven by a
+    // critically damped spring like UINavigationController's push/pop.
+    property alias subPageData: subPageHost.data
+    property string subPageTitle: ""
+    property bool showingSubPage: false
+    property real pageProgress: 0
+    property real pageVel: 0
+    property bool pageSpringRunning: false
+    readonly property real pageResponse: 0.3
+
+    onShowingSubPageChanged: {
+        if (!visible) {
+            pageSpringRunning = false
+            pageProgress = showingSubPage ? 1 : 0
+            pageVel = 0
+            return
+        }
+        pageSpringRunning = true
+    }
+
+    FrameAnimation {
+        running: root.pageSpringRunning
+        onTriggered: {
+            let dt = Math.min(frameTime, 0.05)
+            const w = (2.0 * Math.PI) / root.pageResponse
+            const to = root.showingSubPage ? 1 : 0
+            let x = root.pageProgress
+            let v = root.pageVel
+            while (dt > 0.0) {
+                const h = Math.min(dt, 1.0 / 240.0)
+                v += (-w * w * (x - to) - 2.0 * w * v) * h
+                x += v * h
+                dt -= h
+            }
+            if (Math.abs(x - to) < 0.0005 && Math.abs(v) < 0.01) {
+                root.pageProgress = to
+                root.pageVel = 0
+                root.pageSpringRunning = false
+            } else {
+                root.pageProgress = x
+                root.pageVel = v
+            }
+        }
+    }
+
+    function pushSubPage(pageTitle) {
+        subPageTitle = pageTitle
+        subScrollView.contentY = 0
+        showingSubPage = true
+    }
+
+    function popSubPage() {
+        showingSubPage = false
+    }
+
     readonly property real viewportHeight: Math.max(0, sheetHeight - overshootPad - (headerBar.visible ? 8 : (grabberBar.visible ? 18 : 0)) - (headerBar.visible ? 64 : 8))
     readonly property real sheetCardX: sheetCard.x
     readonly property real sheetCardY: sheetCard.y
@@ -159,6 +215,7 @@ Item {
                 console.log("[sheet] settled title=" + root.title + " state=" + root.sheetState)
                 if (root.sheetState === "closing") {
                     root.sheetState = "closed"
+                    root.showingSubPage = false
                     root.dismissed()
                 } else if (root.sheetState === "open") {
                     root.presented()
@@ -311,6 +368,8 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     y: 20
                     width: parent.width - 136
+                    visible: opacity > 0
+                    opacity: 1 - root.pageProgress
                     text: root.title
                     color: root.inkColor
                     font.family: root.theme.fontFamily
@@ -319,6 +378,113 @@ Item {
                     font.letterSpacing: -0.34
                     horizontalAlignment: Text.AlignHCenter
                     elide: Text.ElideRight
+                }
+
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: 20
+                    width: parent.width - 136
+                    visible: root.pageProgress > 0
+                    opacity: root.pageProgress
+                    text: root.subPageTitle
+                    color: root.inkColor
+                    font.family: root.theme.fontFamily
+                    font.pixelSize: 17
+                    font.weight: Font.Medium
+                    font.letterSpacing: -0.34
+                    horizontalAlignment: Text.AlignHCenter
+                    elide: Text.ElideRight
+                }
+
+                // 42x42 circular back button for a pushed sub-page (mirrors the close button)
+                Item {
+                    id: backBtn
+                    width: 42
+                    height: 42
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.topMargin: 12
+                    anchors.leftMargin: 16
+                    visible: root.pageProgress > 0
+                    opacity: root.pageProgress
+                    enabled: root.showingSubPage
+
+                    transform: [
+                        Scale {
+                            origin.x: backBtn.width * 0.5
+                            origin.y: backBtn.height * 0.5
+                            xScale: root.liquidGlass ? backGlass.hostScaleX : (backMouse.pressed ? 0.94 : 1.0)
+                            yScale: root.liquidGlass ? backGlass.hostScaleY : (backMouse.pressed ? 0.94 : 1.0)
+                        },
+                        Translate {
+                            x: root.liquidGlass ? backGlass.hostTx : 0
+                            y: root.liquidGlass ? backGlass.hostTy : 0
+                        }
+                    ]
+
+                    LiquidGlassView {
+                        id: backGlass
+                        anchors.fill: parent
+                        visible: root.liquidGlass
+                        backdropSource: subPage
+                        backdropColor: root.bgColor
+                        material: "regular"
+                        dark: root.isDark
+                        cornerRadius: 21
+                        capturePad: 16
+                        pressScaleAmount: 0.10
+                        pressTranslateAmount: 9.0
+                        pressGrowPx: 6.0
+                    }
+
+                    Rectangle {
+                        anchors.fill: parent
+                        visible: !root.liquidGlass
+                        radius: 21
+                        color: backMouse.containsMouse ? root.closeHoverColor : root.closeBgColor
+                        Behavior on color { ColorAnimation { duration: 140 } }
+                    }
+
+                    // Back chevron (SF Symbol: chevron.left)
+                    Image {
+                        anchors.centerIn: parent
+                        anchors.horizontalCenterOffset: -0.5
+                        width: 11
+                        height: 18
+                        source: "qrc:/shared/icons/sf-chevron-left.svg"
+                        fillMode: Image.PreserveAspectFit
+                        smooth: true
+                        mipmap: true
+                        sourceSize.width: 34
+                        sourceSize.height: 54
+                        layer.enabled: !root.isDark
+                        layer.smooth: true
+                        layer.effect: MultiEffect {
+                            colorization: 1.0
+                            colorizationColor: root.inkColor
+                        }
+                    }
+
+                    MouseArea {
+                        id: backMouse
+                        anchors.fill: parent
+                        preventStealing: true
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onPressed: function (ev) {
+                            if (!root.liquidGlass) return
+                            const g = mapToItem(headerBar, ev.x, ev.y)
+                            backGlass.beginPress(g.x, g.y, ev.x, ev.y)
+                        }
+                        onPositionChanged: function (ev) {
+                            if (!pressed || !root.liquidGlass) return
+                            const g = mapToItem(headerBar, ev.x, ev.y)
+                            backGlass.updatePress(g.x, g.y, ev.x, ev.y)
+                        }
+                        onReleased: if (root.liquidGlass) backGlass.endPress()
+                        onCanceled: if (root.liquidGlass) backGlass.endPress()
+                        onClicked: root.popSubPage()
+                    }
                 }
 
                 // 42x42 circular close button (Solarium Liquid Glass or solid fallback)
@@ -330,20 +496,33 @@ Item {
                     anchors.right: parent.right
                     anchors.topMargin: 12
                     anchors.rightMargin: 16
-                    scale: closeMouse.pressed && root.liquidGlass ? 1.08 : 1.0
-                    Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+
+                    transform: [
+                        Scale {
+                            origin.x: closeBtn.width * 0.5
+                            origin.y: closeBtn.height * 0.5
+                            xScale: root.liquidGlass ? closeGlass.hostScaleX : (closeMouse.pressed ? 0.94 : 1.0)
+                            yScale: root.liquidGlass ? closeGlass.hostScaleY : (closeMouse.pressed ? 0.94 : 1.0)
+                        },
+                        Translate {
+                            x: root.liquidGlass ? closeGlass.hostTx : 0
+                            y: root.liquidGlass ? closeGlass.hostTy : 0
+                        }
+                    ]
 
                     LiquidGlassView {
+                        id: closeGlass
                         anchors.fill: parent
                         visible: root.liquidGlass
-                        backdropSource: scrollView
+                        backdropSource: root.pageProgress > 0.5 ? subPage : scrollView
                         backdropColor: root.bgColor
                         material: "regular"
                         dark: root.isDark
                         cornerRadius: 21
-                        capturePad: 14
-                        pressProgress: closeMouse.pressed ? 1.0 : 0.0
-                        pressInflate: 0.05
+                        capturePad: 16
+                        pressScaleAmount: 0.10
+                        pressTranslateAmount: 9.0
+                        pressGrowPx: 6.0
                     }
 
                     Rectangle {
@@ -354,33 +533,43 @@ Item {
                         Behavior on color { ColorAnimation { duration: 140 } }
                     }
 
-                    // Crisp 18x18 X icon (stroke-width 2.8, rounded caps)
-                    Canvas {
+                    // Close icon (SF Symbol: xmark)
+                    Image {
                         anchors.centerIn: parent
-                        width: 18
-                        height: 18
-                        property color strokeColor: root.inkColor
-                        onStrokeColorChanged: requestPaint()
-                        onPaint: {
-                            const ctx = getContext("2d")
-                            ctx.clearRect(0, 0, width, height)
-                            ctx.strokeStyle = strokeColor
-                            ctx.lineWidth = 2.1
-                            ctx.lineCap = "round"
-                            ctx.beginPath()
-                            ctx.moveTo(4.9, 4.9)
-                            ctx.lineTo(13.1, 13.1)
-                            ctx.moveTo(13.1, 4.9)
-                            ctx.lineTo(4.9, 13.1)
-                            ctx.stroke()
+                        width: 15
+                        height: 15
+                        source: "qrc:/shared/icons/sf-xmark.svg"
+                        fillMode: Image.PreserveAspectFit
+                        smooth: true
+                        mipmap: true
+                        sourceSize.width: 46
+                        sourceSize.height: 46
+                        layer.enabled: !root.isDark
+                        layer.smooth: true
+                        layer.effect: MultiEffect {
+                            colorization: 1.0
+                            colorizationColor: root.inkColor
                         }
                     }
 
                     MouseArea {
                         id: closeMouse
                         anchors.fill: parent
+                        preventStealing: true
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
+                        onPressed: function (ev) {
+                            if (!root.liquidGlass) return
+                            const g = mapToItem(headerBar, ev.x, ev.y)
+                            closeGlass.beginPress(g.x, g.y, ev.x, ev.y)
+                        }
+                        onPositionChanged: function (ev) {
+                            if (!pressed || !root.liquidGlass) return
+                            const g = mapToItem(headerBar, ev.x, ev.y)
+                            closeGlass.updatePress(g.x, g.y, ev.x, ev.y)
+                        }
+                        onReleased: if (root.liquidGlass) closeGlass.endPress()
+                        onCanceled: if (root.liquidGlass) closeGlass.endPress()
                         onClicked: root.dismiss(0)
                     }
                 }
@@ -405,26 +594,170 @@ Item {
                 }
             }
 
-            // Scrollable content viewport that glides behind the header fade gradient
-            Flickable {
-                id: scrollView
+            // Main list + pushed sub-page; also the source of the header blur
+            Item {
+                id: pages
+                anchors.fill: parent
+
+                // Scrollable content viewport that glides behind the header fade gradient
+                Flickable {
+                    id: scrollView
+                    anchors.top: parent.top
+                    anchors.topMargin: headerBar.visible ? 8 : (grabberBar.visible ? 18 : 0)
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    clip: true
+                    interactive: root.scrollable && !root.showingSubPage
+                    enabled: !root.showingSubPage
+                    contentWidth: width
+                    contentHeight: root.scrollable ? (contentHost.implicitHeight + root.overshootPad + 24) : scrollView.height
+                    boundsBehavior: Flickable.DragAndOvershootBounds
+                    flickableDirection: Flickable.VerticalFlick
+                    pressDelay: Qt.platform.os === "android" ? 80 : 0
+
+                    Column {
+                        id: contentHost
+                        width: scrollView.width
+                        topPadding: headerBar.visible ? 64 : 8
+                        transform: Translate { x: -0.3 * scrollView.width * root.pageProgress }
+                    }
+                }
+
+                // Sheet-shaped mask so the sliding sub-page keeps the rounded top corners
+                Rectangle {
+                    id: subPageMask
+                    anchors.fill: parent
+                    topLeftRadius: root.sheetRadius
+                    topRightRadius: root.sheetRadius
+                    color: "white"
+                    antialiasing: true
+                    visible: false
+                    layer.enabled: true
+                    layer.smooth: true
+                }
+
+                // Pushed sub-page, slides in from the right over the main list
+                Item {
+                    id: subPage
+                    anchors.fill: parent
+                    clip: true
+                    visible: root.pageProgress > 0.0005
+                    enabled: root.showingSubPage
+                    layer.enabled: visible
+                    layer.smooth: true
+                    layer.effect: MultiEffect {
+                        maskEnabled: true
+                        maskSource: subPageMask
+                        maskThresholdMin: 0.5
+                        maskSpreadAtMin: 1.0
+                    }
+
+                    // Dims the main list as it slides away
+                    Rectangle {
+                        anchors.fill: parent
+                        color: "#000000"
+                        opacity: (root.isDark ? 0.4 : 0.15) * root.pageProgress
+                    }
+
+                    Item {
+                        width: parent.width
+                        height: parent.height
+                        transform: Translate { x: subPage.width * (1 - root.pageProgress) }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            color: root.bgColor
+                        }
+
+                        Flickable {
+                            id: subScrollView
+                            anchors.fill: parent
+                            anchors.topMargin: scrollView.anchors.topMargin
+                            clip: true
+                            contentWidth: width
+                            contentHeight: subPageHost.implicitHeight + root.overshootPad + 24
+                            boundsBehavior: Flickable.DragAndOvershootBounds
+                            flickableDirection: Flickable.VerticalFlick
+                            pressDelay: Qt.platform.os === "android" ? 80 : 0
+
+                            Column {
+                                id: subPageHost
+                                width: subScrollView.width
+                                topPadding: contentHost.topPadding
+                            }
+                        }
+                    }
+                }
+            }
+
+            // iOS 26-style progressive blur under the header: a blurred copy of the
+            // content fades from full blur at the top edge to sharp below the title.
+            Item {
+                id: headerBlur
+                // Only runs while content is actually scrolled under the header.
+                visible: headerBar.visible && root.scrollable && !root.fullScreen && root.sheetState !== "closed"
+                    && (scrollView.contentY > 0.5 || (root.pageProgress > 0 && subScrollView.contentY > 0.5))
                 anchors.top: parent.top
-                anchors.topMargin: headerBar.visible ? 8 : (grabberBar.visible ? 18 : 0)
                 anchors.left: parent.left
                 anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                clip: true
-                interactive: root.scrollable
-                contentWidth: width
-                contentHeight: root.scrollable ? (contentHost.implicitHeight + root.overshootPad + 24) : scrollView.height
-                boundsBehavior: Flickable.DragAndOvershootBounds
-                flickableDirection: Flickable.VerticalFlick
-                pressDelay: Qt.platform.os === "android" ? 80 : 0
+                height: 104
+                z: 2
 
-                Column {
-                    id: contentHost
-                    width: scrollView.width
-                    topPadding: headerBar.visible ? 64 : 8
+                // Half resolution: the blur hides it, and the strip fades out before
+                // the sharp content below so the softness never shows.
+                readonly property real dpr: Screen.devicePixelRatio * appSettings.uiScale * 0.5
+                readonly property size texSize: Qt.size(Math.max(1, Math.ceil(width * dpr)),
+                                                        Math.max(1, Math.ceil(height * dpr)))
+
+                ShaderEffectSource {
+                    id: headerBlurSource
+                    anchors.fill: parent
+                    sourceItem: pages
+                    sourceRect: Qt.rect(0, 0, headerBlur.width, headerBlur.height)
+                    textureSize: headerBlur.texSize
+                    live: true
+                    hideSource: false
+                    visible: false
+                }
+
+                // Horizontal pass
+                ShaderEffect {
+                    id: headerBlurH
+                    anchors.fill: parent
+                    visible: false
+                    property var source: headerBlurSource
+                    property color bgColor: root.bgColor
+                    property vector2d direction: Qt.vector2d(1, 0)
+                    property vector2d texel: Qt.vector2d(1 / headerBlur.texSize.width, 1 / headerBlur.texSize.height)
+                    property vector2d itemSize: Qt.vector2d(width, height)
+                    property real sigmaMax: 14 * headerBlur.dpr
+                    property real fadeStart: 0.0
+                    property real fadeEnd: 0.9
+                    property real finalPass: 0
+                    property real cornerRadius: root.sheetRadius
+                    vertexShader: "qrc:/shaders/default_300es.vert.qsb"
+                    fragmentShader: "qrc:/shaders/header_blur.frag.qsb"
+                    layer.enabled: true
+                    layer.smooth: true
+                    layer.textureSize: headerBlur.texSize
+                }
+
+                // Vertical pass, composited over the sheet colour
+                ShaderEffect {
+                    anchors.fill: parent
+                    property var source: headerBlurH
+                    property color bgColor: root.bgColor
+                    property vector2d direction: Qt.vector2d(0, 1)
+                    property vector2d texel: headerBlurH.texel
+                    property vector2d itemSize: Qt.vector2d(width, height)
+                    property real sigmaMax: headerBlurH.sigmaMax
+                    property real fadeStart: headerBlurH.fadeStart
+                    property real fadeEnd: headerBlurH.fadeEnd
+                    property real finalPass: 1
+                    property real cornerRadius: root.sheetRadius
+                    vertexShader: "qrc:/shaders/default_300es.vert.qsb"
+                    fragmentShader: "qrc:/shaders/header_blur.frag.qsb"
                 }
             }
         }

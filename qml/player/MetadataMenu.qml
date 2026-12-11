@@ -164,6 +164,8 @@ Item {
             pressX = ev.x
             pressY = ev.y
             root.openMenu()
+            const p = mapToItem(root.menuView, ev.x, ev.y)
+            root.menuView.beginDragAtRootPos(p.x, p.y)
         }
 
         onPositionChanged: function (ev) {
@@ -180,13 +182,18 @@ Item {
             openedOnPress = false
             const held = (Date.now() - pressTime) > 300
                 || Math.hypot(ev.x - pressX, ev.y - pressY) > 10
-            if (!held) return
+            if (!held) {
+                root.menuView.cancelDrag()
+                return
+            }
             const p = mapToItem(root.menuView, ev.x, ev.y)
             root.menuView.finishDragAtRootPos(p.x, p.y)
         }
 
         onCanceled: {
             openedOnPress = false
+            if (root.menuView)
+                root.menuView.cancelDrag()
         }
     }
 }

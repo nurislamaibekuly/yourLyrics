@@ -12,10 +12,14 @@ class AppSettings : public QObject
     Q_OBJECT
     // Platform
     Q_PROPERTY(bool isAndroidTv READ isAndroidTv CONSTANT)
+    Q_PROPERTY(double displayCornerRadius READ displayCornerRadius NOTIFY displayCornerRadiusChanged)
     // Appearance
     Q_PROPERTY(QString uiStyle READ uiStyle WRITE setUiStyle NOTIFY uiStyleChanged)
+    Q_PROPERTY(double uiScale READ uiScale WRITE setUiScale NOTIFY uiScaleChanged)
     Q_PROPERTY(QString uiTheme READ uiTheme WRITE setUiTheme NOTIFY uiThemeChanged)
     Q_PROPERTY(bool liquidGlass READ liquidGlass WRITE setLiquidGlass NOTIFY liquidGlassChanged)
+    Q_PROPERTY(bool helloSeen READ helloSeen WRITE setHelloSeen NOTIFY helloSeenChanged)
+    Q_PROPERTY(double glassAppearance READ glassAppearance WRITE setGlassAppearance NOTIFY glassAppearanceChanged)
 
     // Typography
     Q_PROPERTY(QString fontFamily READ fontFamily WRITE setFontFamily NOTIFY fontFamilyChanged)
@@ -30,6 +34,7 @@ class AppSettings : public QObject
     // Backdrop & Artwork
     Q_PROPERTY(bool backdropPulse READ backdropPulse WRITE setBackdropPulse NOTIFY backdropPulseChanged)
     Q_PROPERTY(bool desktopWallpaper READ desktopWallpaper WRITE setDesktopWallpaper NOTIFY desktopWallpaperChanged)
+    Q_PROPERTY(bool lockScreenWidget READ lockScreenWidget WRITE setLockScreenWidget NOTIFY lockScreenWidgetChanged)
     Q_PROPERTY(double loudnessGain READ loudnessGain WRITE setLoudnessGain NOTIFY loudnessGainChanged)
     Q_PROPERTY(bool animatedCovers READ animatedCovers WRITE setAnimatedCovers NOTIFY animatedCoversChanged)
     Q_PROPERTY(bool bleedArtwork READ bleedArtwork WRITE setBleedArtwork NOTIFY bleedArtworkChanged)
@@ -51,9 +56,13 @@ public:
     explicit AppSettings(QObject *parent = nullptr);
 
     bool isAndroidTv() const { return m_isAndroidTv; }
+    double displayCornerRadius() const { return m_displayCornerRadius; }
+    Q_INVOKABLE void refreshDisplayCornerRadius();
 
     QString uiStyle() const { return m_uiStyle; }
     void setUiStyle(const QString &style);
+    double uiScale() const { return m_uiScale; }
+    void setUiScale(double scale);
     // Layout the window actually shows ("ios", "phone_landscape", "ipados", ...)
     Q_INVOKABLE void setEffectiveUiStyle(const QString &style);
 
@@ -62,6 +71,12 @@ public:
 
     bool liquidGlass() const { return m_liquidGlass; }
     void setLiquidGlass(bool enabled);
+
+    bool helloSeen() const { return m_helloSeen; }
+    void setHelloSeen(bool seen);
+
+    double glassAppearance() const { return m_glassAppearance; }
+    void setGlassAppearance(double value);
 
     QString fontFamily() const { return m_fontFamily; }
     void setFontFamily(const QString &family);
@@ -85,6 +100,8 @@ public:
     void setBackdropPulse(bool enabled);
     bool desktopWallpaper() const { return m_desktopWallpaper; }
     void setDesktopWallpaper(bool enabled);
+    bool lockScreenWidget() const { return m_lockScreenWidget; }
+    void setLockScreenWidget(bool enabled);
 
     double loudnessGain() const { return m_loudnessGain; }
     void setLoudnessGain(double gain);
@@ -137,8 +154,11 @@ public:
 
 signals:
     void uiStyleChanged();
+    void uiScaleChanged();
     void uiThemeChanged();
     void liquidGlassChanged();
+    void helloSeenChanged();
+    void glassAppearanceChanged();
     void fontFamilyChanged();
     void lyricsWeightChanged();
     void lyricsTextCaseChanged();
@@ -147,6 +167,7 @@ signals:
     void pinnedChanged();
     void backdropPulseChanged();
     void desktopWallpaperChanged();
+    void lockScreenWidgetChanged();
     void loudnessGainChanged();
     void animatedCoversChanged();
     void bleedArtworkChanged();
@@ -162,6 +183,7 @@ signals:
     void animatePronunciationChanged();
     void lyricsProvidersChanged();
     void lyricsFilePicked(const QUrl &url);
+    void displayCornerRadiusChanged();
 
 private:
     void saveLyricsProviders(const QStringList &preferences);
@@ -175,10 +197,14 @@ private:
     QSettings m_settings;
     QStringList m_lyricsProviderPreferences;
     bool m_isAndroidTv = false;
+    double m_displayCornerRadius = 0.0;
     QString m_uiStyle;
     QString m_effectiveUiStyle;
+    double m_uiScale = 1.10;
     QString m_uiTheme = QStringLiteral("dark");
     bool m_liquidGlass = true;
+    bool m_helloSeen = false;
+    double m_glassAppearance = 0.5;
 
     QString m_fontFamily = QStringLiteral("sf-pro");
     int m_lyricsWeight = 700;
@@ -190,6 +216,7 @@ private:
 
     bool m_backdropPulse = true;
     bool m_desktopWallpaper = false;
+    bool m_lockScreenWidget = false;
     double m_loudnessGain = 0.25;
     bool m_animatedCovers = true;
     bool m_bleedArtwork = false;

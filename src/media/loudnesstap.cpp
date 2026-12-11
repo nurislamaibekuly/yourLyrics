@@ -6,6 +6,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#ifdef Q_OS_ANDROID
+#include <QJniObject>
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -104,6 +107,17 @@ void LoudnessTap::start()
 #ifdef Q_OS_ANDROID
     m_started = true;
     m_stopping = false;
+    if (m_enabled) {
+        QJniObject ctx = QNativeInterface::QAndroidApplication::context();
+        if (ctx.isValid()) {
+            QJniObject::callStaticMethod<jboolean>(
+                "com/nurislamaibekuly/yourlyrics/AndroidLoudnessTap",
+                "start",
+                "(Landroid/content/Context;Z)Z",
+                ctx.object(),
+                static_cast<jboolean>(true));
+        }
+    }
     return;
 #endif
     if (m_started)
@@ -121,6 +135,14 @@ void LoudnessTap::stop()
     m_stopping = true;
     m_started = false;
     m_restartTimer.stop();
+#ifdef Q_OS_ANDROID
+    QJniObject::callStaticMethod<void>(
+        "com/nurislamaibekuly/yourlyrics/AndroidLoudnessTap",
+        "stop",
+        "()V");
+    m_hasSample = false;
+    m_rawBands = {0.0, 0.0, 0.0, 0.0};
+#endif
     stopChild();
     m_targetBundleId.clear();
 }
@@ -151,6 +173,34 @@ void LoudnessTap::setEnabled(bool enabled)
         return;
     m_enabled = enabled;
     emit enabledChanged();
+#ifdef Q_OS_ANDROID
+    if (m_started && !m_stopping) {
+        if (m_enabled) {
+            QJniObject ctx = QNativeInterface::QAndroidApplication::context();
+            if (ctx.isValid()) {
+                QJniObject::callStaticMethod<void>(
+                    "com/nurislamaibekuly/yourlyrics/AndroidLoudnessTap",
+                    "requestPermissionIfNeeded",
+                    "(Landroid/content/Context;Z)V",
+                    ctx.object(),
+                    static_cast<jboolean>(true));
+                QJniObject::callStaticMethod<jboolean>(
+                    "com/nurislamaibekuly/yourlyrics/AndroidLoudnessTap",
+                    "start",
+                    "(Landroid/content/Context;Z)Z",
+                    ctx.object(),
+                    static_cast<jboolean>(true));
+            }
+        } else {
+            QJniObject::callStaticMethod<void>(
+                "com/nurislamaibekuly/yourlyrics/AndroidLoudnessTap",
+                "stop",
+                "()V");
+            m_hasSample = false;
+            m_rawBands = {0.0, 0.0, 0.0, 0.0};
+        }
+    }
+#endif
     if (!m_enabled && m_active) {
         // Let step() smoothly decay levels to zero, or keep active until settled.
         emit reactiveChanged();
@@ -294,6 +344,27 @@ double LoudnessTap::laneLevel(double raw) const
 
 void LoudnessTap::step(double dt, bool exciting)
 {
+#ifdef Q_OS_ANDROID
+    if (m_started && !m_stopping && m_enabled) {
+        const jlong packed = QJniObject::callStaticMethod<jlong>(
+            "com/nurislamaibekuly/yourlyrics/AndroidLoudnessTap",
+            "pollBands",
+            "()J");
+        if ((packed & (1LL << 60)) != 0) {
+            constexpr double inv15 = 1.0 / 32767.0;
+            m_rawBands[0] = static_cast<double>((packed >> 45) & 0x7FFFLL) * inv15;
+            m_rawBands[1] = static_cast<double>((packed >> 30) & 0x7FFFLL) * inv15;
+            m_rawBands[2] = static_cast<double>((packed >> 15) & 0x7FFFLL) * inv15;
+            m_rawBands[3] = static_cast<double>(packed & 0x7FFFLL) * inv15;
+            m_sampleAge.restart();
+            m_hasSample = true;
+            if (!m_active) {
+                m_active = true;
+                emit reactiveChanged();
+            }
+        }
+    }
+#endif
     const bool fresh = m_hasSample && m_sampleAge.elapsed() <= kMaxSampleAgeMs;
     const double eLow = fresh ? laneLevel(m_rawBands[0]) : 0.0;
     const double eMid = fresh ? laneLevel(m_rawBands[1]) : 0.0;

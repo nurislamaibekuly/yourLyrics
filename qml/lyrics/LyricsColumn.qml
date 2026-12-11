@@ -20,6 +20,14 @@ Item {
     property real windowHeight: 935
     property bool showPronunciation: false
     property bool showTranslation: false
+    // Overridable for standalone previews (HelloSetup) that run their own
+    // engine instance with settings that are not saved yet.
+    property var engine: lyricsEngine
+    property int fontWeight: appSettings.lyricsWeight
+    property bool useLineBlur: appSettings.lineBlur
+    readonly property string themeFontFamily: theme.fontFamily
+    onFontWeightChanged: scheduleLayout()
+    onThemeFontFamilyChanged: scheduleLayout()
     readonly property bool swapPronunciation: appSettings.swapPronunciation
 
     signal shareLyricRequested(int lineIndex, var sourceGeom)
@@ -158,18 +166,18 @@ Item {
             cursor += h + ((curCredit && nextCredit) ? creditGap : lineSpacing)
         }
         const interludeRowH = root.fontSize
-        lyricsEngine.setLayout(count, offsets, heights, root.height, root.anchorCenter, root.anchorAlignment, interludeRowH, root.lineSpacing, snap)
+        root.engine.setLayout(count, offsets, heights, root.height, root.anchorCenter, root.anchorAlignment, interludeRowH, root.lineSpacing, snap)
         if (!snap) {
             for (let i = 0; i < count; ++i) {
                 const item = linesRepeater.itemAt(i)
                 if (item) {
-                    lyricsEngine.bindItem(i, item, item.lineRenderer)
-                    lyricsEngine.bindPronunciation(i, item.pronRenderer)
+                    root.engine.bindItem(i, item, item.lineRenderer)
+                    root.engine.bindPronunciation(i, item.pronRenderer)
                     if (item.hasBackground)
-                        lyricsEngine.bindBackground(i, item.bgContainer, item.bgRenderer, item.bgContentHeight, item.bgTopSpacing)
+                        root.engine.bindBackground(i, item.bgContainer, item.bgRenderer, item.bgContentHeight, item.bgTopSpacing)
                 }
             }
-            lyricsEngine.updatePlayback(root.lyricsPosition(), nowPlaying.playing, false)
+            root.engine.updatePlayback(root.lyricsPosition(), nowPlaying.playing, false)
         }
     }
 
@@ -182,13 +190,13 @@ Item {
 
     function loadCurrentLines() {
         scrollReturnTimer.stop()
-        lyricsEngine.setLines(root.lines || [])
+        root.engine.setLines(root.lines || [])
         retryTimer.restart()
     }
 
     onLinesChanged: loadCurrentLines()
     onUiStyleChanged: {
-        lyricsEngine.lineDelay = (uiStyle === "tvos") ? 0.06 : 0.05
+        root.engine.lineDelay = (uiStyle === "tvos") ? 0.06 : 0.05
         scheduleLayout()
     }
     onYChanged: scheduleLayout()
@@ -202,17 +210,16 @@ Item {
     onSwapPronunciationChanged: startAnnotationLayoutTrack()
 
     Component.onCompleted: {
-        lyricsEngine.lineDelay = (uiStyle === "tvos") ? 0.06 : 0.05
+        root.engine.lineDelay = (uiStyle === "tvos") ? 0.06 : 0.05
         loadCurrentLines()
     }
 
     Connections {
         target: appSettings
         function onFontFamilyChanged() { root.scheduleLayout() }
-        function onLyricsWeightChanged() { root.scheduleLayout() }
         function onLyricsTextCaseChanged() { root.scheduleLayout() }
         function onLyricsOffsetMsChanged() {
-            lyricsEngine.updatePlayback(root.lyricsPosition(), root.nowPlaying.playing, false)
+            root.engine.updatePlayback(root.lyricsPosition(), root.nowPlaying.playing, false)
         }
     }
 
@@ -221,10 +228,10 @@ Item {
         function onPositionChanged() {
             // Pick up seeks while paused immediately
             if (!root.nowPlaying.playing)
-                lyricsEngine.updatePlayback(root.lyricsPosition(), false, false)
+                root.engine.updatePlayback(root.lyricsPosition(), false, false)
         }
         function onPlayingChanged() {
-            lyricsEngine.updatePlayback(root.lyricsPosition(), root.nowPlaying.playing, false)
+            root.engine.updatePlayback(root.lyricsPosition(), root.nowPlaying.playing, false)
         }
     }
 
@@ -248,15 +255,15 @@ Item {
     Timer {
         id: scrollReturnTimer
         interval: 3000
-        onTriggered: lyricsEngine.endManualScroll()
+        onTriggered: root.engine.endManualScroll()
     }
 
     // Runs at full display refresh rate (60/120Hz) whenever playing or springs are moving.
     FrameAnimation {
         running: root.visible
             && (Qt.platform.os !== "android" || Qt.application.state === Qt.ApplicationActive)
-            && (root.nowPlaying.playing || lyricsEngine.running)
-        onTriggered: lyricsEngine.step(root.lyricsPosition(), root.nowPlaying.playing)
+            && (root.nowPlaying.playing || root.engine.running)
+        onTriggered: root.engine.step(root.lyricsPosition(), root.nowPlaying.playing)
     }
 
     // Locks line Y positions frame-by-frame during the 700ms pronunciation /
@@ -273,13 +280,13 @@ Item {
 
     onControlsIdleChanged: {
         if (controlsIdle)
-            lyricsEngine.setContainerHovered(false)
+            root.engine.setContainerHovered(false)
     }
 
     HoverHandler {
         id: containerHover
         enabled: !root.controlsIdle
-        onHoveredChanged: lyricsEngine.setContainerHovered(!root.controlsIdle && hovered)
+        onHoveredChanged: root.engine.setContainerHovered(!root.controlsIdle && hovered)
     }
 
     WheelHandler {
@@ -290,7 +297,7 @@ Item {
                 : (event.angleDelta.y / 120) * 48
             if (!deltaY)
                 return
-            lyricsEngine.wheelScroll(deltaY)
+            root.engine.wheelScroll(deltaY)
             scrollReturnTimer.restart()
         }
     }
@@ -318,7 +325,7 @@ Item {
             const dy = activeTranslation.y - lastY
             lastY = activeTranslation.y
             if (Math.abs(dy) > 0.01) {
-                lyricsEngine.wheelScroll(dy)
+                root.engine.wheelScroll(dy)
                 scrollReturnTimer.restart()
             }
         }
@@ -360,13 +367,13 @@ Item {
             // Breathing instrumental interlude dots (gaps >= 7s)
             Item {
                 id: interludeDots
-                visible: lyricsEngine.interludeActive && lyricsEngine.interludeOpacity > 0.002
-                x: lyricsEngine.interludeRight ? (track.width - width) : 0
-                y: lyricsEngine.interludeY - height * 0.5
+                visible: root.engine.interludeActive && root.engine.interludeOpacity > 0.002
+                x: root.engine.interludeRight ? (track.width - width) : 0
+                y: root.engine.interludeY - height * 0.5
                 width: dotsRow.implicitWidth
                 height: dotsRow.implicitHeight
-                opacity: lyricsEngine.interludeOpacity
-                scale: lyricsEngine.interludeScale
+                opacity: root.engine.interludeOpacity
+                scale: root.engine.interludeScale
                 transformOrigin: Item.Center
 
                 Row {
@@ -378,21 +385,21 @@ Item {
                         height: width
                         radius: width * 0.5
                         color: "#ffffff"
-                        opacity: lyricsEngine.interludeDot0
+                        opacity: root.engine.interludeDot0
                     }
                     Rectangle {
                         width: dotsRow.dotFont * 0.4
                         height: width
                         radius: width * 0.5
                         color: "#ffffff"
-                        opacity: lyricsEngine.interludeDot1
+                        opacity: root.engine.interludeDot1
                     }
                     Rectangle {
                         width: dotsRow.dotFont * 0.4
                         height: width
                         radius: width * 0.5
                         color: "#ffffff"
-                        opacity: lyricsEngine.interludeDot2
+                        opacity: root.engine.interludeDot2
                     }
                 }
             }
@@ -412,8 +419,8 @@ Item {
                     readonly property string creditUrl: modelData.creditUrl || ""
                     readonly property alias lineRenderer: wordLine
                     readonly property var pronRenderer: pronWordLoader.item
-                    readonly property bool rightAligned: lyricsEngine.isRightAligned(index)
-                    readonly property bool rtlLine: lyricsEngine.isRtlLine(index)
+                    readonly property bool rightAligned: root.engine.isRightAligned(index)
+                    readonly property bool rtlLine: root.engine.isRtlLine(index)
                     readonly property bool hasBackground: !isCredit && (Boolean(modelData.backgroundText)
                         || Boolean(modelData.backgroundWords && modelData.backgroundWords.length > 0))
                     readonly property real bgTopSpacing: Math.max(15, root.fontSize * 0.44)
@@ -488,7 +495,7 @@ Item {
                     property real lineOpacity: 0.55
                     property bool lineActive: false
                     property real blurPx: 0.0
-                    readonly property bool useBlur: appSettings.lineBlur
+                    readonly property bool useBlur: root.useLineBlur
 
                     x: rightAligned ? (track.width - width) : 0
                     width: root.lineWidth
@@ -566,7 +573,7 @@ Item {
                             fontFamily: root.theme.fontFamily
                             arabicFontFamily: root.theme.arabicFontFamily
                             fontSize: root.fontSize
-                            fontWeight: appSettings.lyricsWeight
+                            fontWeight: root.fontWeight
                             textCase: appSettings.lyricsTextCase
                             lineHeightFactor: root.effectiveLineHeight
                             lineWidth: lineItem.width
@@ -574,7 +581,7 @@ Item {
                             fillFeather: (root.uiStyle === "ios" || root.uiStyle === "phone_landscape" || root.uiStyle === "ipados") ? 15.0 : 0.0
                             rightAligned: lineItem.rightAligned
                             rtl: (!lineItem.useWordPronunciation && lineItem.swapped) ? lineItem.pronIsRtl : lineItem.rtlLine
-                            dpr: Screen.devicePixelRatio
+                            dpr: Screen.devicePixelRatio * appSettings.uiScale
                         }
 
                         // Line-level TTML pronunciation fallback (used for Arabic/RTL lines
@@ -603,17 +610,17 @@ Item {
                                     fontFamily: subIsRtl ? root.theme.arabicFontFamily : root.theme.fontFamily
                                     arabicFontFamily: root.theme.arabicFontFamily
                                     fontSize: root.fontSize * (lineItem.swapped ? (subIsRtl ? 0.56 : 0.52) : (subIsRtl ? 0.56 : 0.48))
-                                    fontWeight: appSettings.lyricsWeight
+                                    fontWeight: root.fontWeight
                                     textCase: appSettings.lyricsTextCase
                                     lineHeightFactor: subIsRtl ? 1.35 : 1.22
                                     lineWidth: lineItem.width
                                     rightAligned: lineItem.rightAligned
                                     rtl: subIsRtl
                                     animateMotion: appSettings.animatePronunciation
-                                    dpr: Screen.devicePixelRatio
+                                    dpr: Screen.devicePixelRatio * appSettings.uiScale
                                     opacity: lineItem.pronAlpha * (lineItem.swapped ? 0.72 : 1.0)
-                                    Component.onCompleted: lyricsEngine.bindPronunciation(lineItem.index, this)
-                                    Component.onDestruction: lyricsEngine.bindPronunciation(lineItem.index, null)
+                                    Component.onCompleted: root.engine.bindPronunciation(lineItem.index, this)
+                                    Component.onDestruction: root.engine.bindPronunciation(lineItem.index, null)
                                 }
                             }
 
@@ -631,7 +638,7 @@ Item {
                                     ? root.theme.arabicFontFamily
                                     : (lineItem.swapped && lineItem.rtlLine ? root.theme.arabicFontFamily : root.theme.fontFamily)
                                 font.pixelSize: Math.max(10, root.fontSize * (lineItem.swapped ? 0.52 : (lineItem.pronIsRtl ? 0.56 : 0.48)))
-                                font.weight: appSettings.lyricsWeight
+                                font.weight: root.fontWeight
                                 font.letterSpacing: root.fontSize * 0.48 * 0.005
                                 lineHeight: (!lineItem.swapped && lineItem.pronIsRtl) ? 1.35 : 1.22
                                 wrapMode: Text.Wrap
@@ -658,7 +665,7 @@ Item {
                                 opacity: lineItem.lineOpacity * (lineItem.lineActive ? 0.62 : 1.0) * lineItem.transAlpha
                                 font.family: lineItem.transIsRtl ? root.theme.arabicFontFamily : root.theme.fontFamily
                                 font.pixelSize: Math.max(10, root.fontSize * 0.48)
-                                font.weight: appSettings.lyricsWeight
+                                font.weight: root.fontWeight
                                 font.letterSpacing: root.fontSize * 0.48 * 0.005
                                 lineHeight: 1.22
                                 wrapMode: Text.Wrap
@@ -694,12 +701,12 @@ Item {
                                 layer.enabled: true
                                 layer.smooth: true
                                 property var sourceTexture: lineTex
-                                property real sigma: lineItem.blurPx * Screen.devicePixelRatio
+                                property real sigma: lineItem.blurPx * Screen.devicePixelRatio * appSettings.uiScale
                                 property int radius: sigma > 0.05 ? Math.min(48, Math.ceil(2.5 * sigma)) : 0
                                 property vector2d direction: Qt.vector2d(1, 0)
                                 property vector2d texel: Qt.vector2d(
-                                    1.0 / Math.max(1.0, width * Screen.devicePixelRatio),
-                                    1.0 / Math.max(1.0, height * Screen.devicePixelRatio))
+                                    1.0 / Math.max(1.0, width * Screen.devicePixelRatio * appSettings.uiScale),
+                                    1.0 / Math.max(1.0, height * Screen.devicePixelRatio * appSettings.uiScale))
                                 vertexShader: "qrc:/shaders/default_300es.vert.qsb"
                                 fragmentShader: "qrc:/shaders/line_blur.frag.qsb"
                             }
@@ -708,12 +715,12 @@ Item {
                                 id: blurV
                                 anchors.fill: parent
                                 property var sourceTexture: blurH
-                                property real sigma: lineItem.blurPx * Screen.devicePixelRatio
+                                property real sigma: lineItem.blurPx * Screen.devicePixelRatio * appSettings.uiScale
                                 property int radius: sigma > 0.05 ? Math.min(48, Math.ceil(2.5 * sigma)) : 0
                                 property vector2d direction: Qt.vector2d(0, 1)
                                 property vector2d texel: Qt.vector2d(
-                                    1.0 / Math.max(1.0, width * Screen.devicePixelRatio),
-                                    1.0 / Math.max(1.0, height * Screen.devicePixelRatio))
+                                    1.0 / Math.max(1.0, width * Screen.devicePixelRatio * appSettings.uiScale),
+                                    1.0 / Math.max(1.0, height * Screen.devicePixelRatio * appSettings.uiScale))
                                 vertexShader: "qrc:/shaders/default_300es.vert.qsb"
                                 fragmentShader: "qrc:/shaders/line_blur.frag.qsb"
                             }
@@ -747,23 +754,23 @@ Item {
                                 fontFamily: root.theme.fontFamily
                                 arabicFontFamily: root.theme.arabicFontFamily
                                 fontSize: root.fontSize * 0.5417
-                                fontWeight: appSettings.lyricsWeight
+                                fontWeight: root.fontWeight
                                 textCase: appSettings.lyricsTextCase
                                 lineHeightFactor: root.effectiveLineHeight
                                 lineWidth: bgBox.width
                                 rightAligned: lineItem.rightAligned
                                 rtl: lineItem.rtlLine
                                 backgroundLine: true
-                                dpr: Screen.devicePixelRatio
+                                dpr: Screen.devicePixelRatio * appSettings.uiScale
                                 onContentHeightChanged: {
-                                    lyricsEngine.bindBackground(
+                                    root.engine.bindBackground(
                                         lineItem.index, bgBox, bgWordLine,
                                         bgWordLine.contentHeight, lineItem.bgTopSpacing)
                                 }
                             }
 
                             Component.onCompleted: {
-                                lyricsEngine.bindBackground(
+                                root.engine.bindBackground(
                                     lineItem.index, bgBox, bgWordLine,
                                     bgWordLine.contentHeight, lineItem.bgTopSpacing)
                             }
@@ -783,15 +790,15 @@ Item {
                         cursorShape: (lineItem.isCredit && lineItem.creditUrl.length > 0)
                             ? Qt.PointingHandCursor
                             : Qt.ArrowCursor
-                        onEntered: if (!lineItem.isCredit && appSettings.tapToSeek) lyricsEngine.setLineHovered(lineItem.index, true)
-                        onExited: if (!lineItem.isCredit) lyricsEngine.setLineHovered(lineItem.index, false)
+                        onEntered: if (!lineItem.isCredit && appSettings.tapToSeek) root.engine.setLineHovered(lineItem.index, true)
+                        onExited: if (!lineItem.isCredit) root.engine.setLineHovered(lineItem.index, false)
                         onPressed: function (ev) {
                             heldForShare = false
                             holdMoved = false
                             holdStartX = ev.x
                             holdStartY = ev.y
                             if (!lineItem.isCredit)
-                                lyricsEngine.setLinePressed(lineItem.index, true)
+                                root.engine.setLinePressed(lineItem.index, true)
                         }
                         onPositionChanged: function (ev) {
                             if (pressed && !holdMoved && Math.hypot(ev.x - holdStartX, ev.y - holdStartY) > 10)
@@ -823,7 +830,7 @@ Item {
                                 textRight: p1.x,
                                 fontPx: paintedFontPx
                             }
-                            lyricsEngine.setLinePressed(lineItem.index, false)
+                            root.engine.setLinePressed(lineItem.index, false)
                             root.shareLyricRequested(lineItem.index, geom)
                         }
                         onReleased: {
@@ -836,24 +843,24 @@ Item {
                                     Qt.openUrlExternally(lineItem.creditUrl)
                                 return
                             }
-                            lyricsEngine.setLinePressed(lineItem.index, false)
+                            root.engine.setLinePressed(lineItem.index, false)
                             if (containsMouse && appSettings.tapToSeek) {
                                 scrollReturnTimer.stop()
                                 const lyricTime = Number(lineItem.modelData.time) || 0
                                 const audioTime = Math.max(0, lyricTime - appSettings.lyricsOffsetMs / 1000.0)
                                 root.nowPlaying.seek(audioTime)
-                                lyricsEngine.updatePlayback(lyricTime, root.nowPlaying.playing, true)
+                                root.engine.updatePlayback(lyricTime, root.nowPlaying.playing, true)
                             }
                         }
                         onCanceled: {
                             heldForShare = false
-                            if (!lineItem.isCredit) lyricsEngine.setLinePressed(lineItem.index, false)
+                            if (!lineItem.isCredit) root.engine.setLinePressed(lineItem.index, false)
                         }
                     }
 
                     Component.onCompleted: {
-                        lyricsEngine.bindItem(index, lineItem, wordLine)
-                        lyricsEngine.bindPronunciation(index, pronWordLoader.item)
+                        root.engine.bindItem(index, lineItem, wordLine)
+                        root.engine.bindPronunciation(index, pronWordLoader.item)
                         root.scheduleLayout()
                     }
                     onHeightChanged: {

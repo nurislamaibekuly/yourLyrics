@@ -22,7 +22,7 @@ Rectangle {
     signal laterClicked()
     signal learnMoreClicked()
 
-    readonly property real screenDpr: Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 2.0
+    readonly property real screenDpr: (Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 2.0) * appSettings.uiScale
 
     function cleanInline(text) {
         return String(text || "")

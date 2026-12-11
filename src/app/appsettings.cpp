@@ -35,6 +35,23 @@ bool detectAndroidTv()
 #endif
 }
 
+double detectDisplayCornerRadius()
+{
+#ifdef Q_OS_ANDROID
+    QJniObject ctx = QNativeInterface::QAndroidApplication::context();
+    if (!ctx.isValid())
+        return 0.0;
+    const jfloat dp = QJniObject::callStaticMethod<jfloat>(
+        "com/nurislamaibekuly/yourlyrics/ImmersiveHelper",
+        "getDisplayCornerRadiusDp",
+        "(Landroid/content/Context;)F",
+        ctx.object());
+    return (std::isfinite(dp) && dp > 0.0f) ? static_cast<double>(dp) : 0.0;
+#else
+    return 0.0;
+#endif
+}
+
 QString defaultUiStyle()
 {
 #ifdef Q_OS_ANDROID
@@ -97,9 +114,13 @@ AppSettings::AppSettings(QObject *parent)
     , m_lyricsProviderPreferences(LyricsProvider::normalizeSourcePreferences(
           m_settings.value(QString::fromLatin1(LyricsProvider::preferencesKey)).toStringList()))
     , m_isAndroidTv(detectAndroidTv())
+    , m_displayCornerRadius(detectDisplayCornerRadius())
     , m_uiStyle(normalizeUiStyle(m_settings.value(QStringLiteral("appearance/uiStyle"), defaultUiStyle()).toString()))
+    , m_uiScale(std::clamp(m_settings.value(QStringLiteral("ui/scale"), 1.10).toDouble(), 0.75, 2.0))
     , m_uiTheme(m_settings.value(QStringLiteral("appearance/uiTheme"), QStringLiteral("dark")).toString())
     , m_liquidGlass(m_settings.value(QStringLiteral("appearance/liquidGlass"), true).toBool())
+    , m_helloSeen(m_settings.value(QStringLiteral("app/helloSeen"), false).toBool())
+    , m_glassAppearance(std::round(std::clamp(m_settings.value(QStringLiteral("appearance/glassAppearance"), 0.5).toDouble(), 0.0, 1.0) * 20.0) * 0.05)
     , m_fontFamily(normalizeFontFamily(m_settings.value(QStringLiteral("typography/fontFamily"), QStringLiteral("sf-pro")).toString()))
     , m_lyricsWeight(normalizeLyricsWeight(m_settings.value(QStringLiteral("typography/lyricsWeight"), 700).toInt()))
     , m_lyricsTextCase(normalizeTextCase(m_settings.value(QStringLiteral("typography/lyricsTextCase"), QStringLiteral("original")).toString()))
@@ -108,6 +129,7 @@ AppSettings::AppSettings(QObject *parent)
     , m_pinned(m_settings.value(QStringLiteral("window/pinned"), false).toBool())
     , m_backdropPulse(m_settings.value(QStringLiteral("backdrop/pulse"), true).toBool())
     , m_desktopWallpaper(m_settings.value(QStringLiteral("backdrop/wallpaper"), false).toBool())
+    , m_lockScreenWidget(m_settings.value(QStringLiteral("lockscreen/nowPlaying"), false).toBool())
     , m_loudnessGain(std::clamp(m_settings.value(QStringLiteral("backdrop/loudnessGain"), 0.25).toDouble(), 0.0, 1.0))
     , m_animatedCovers(m_settings.value(QStringLiteral("artwork/animatedCovers"), true).toBool())
     , m_bleedArtwork(m_settings.value(QStringLiteral("artwork/bleedArtwork"), false).toBool())
@@ -228,6 +250,26 @@ void AppSettings::setLiquidGlass(bool enabled)
     emit liquidGlassChanged();
 }
 
+void AppSettings::setHelloSeen(bool seen)
+{
+    if (m_helloSeen == seen)
+        return;
+    m_helloSeen = seen;
+    m_settings.setValue(QStringLiteral("app/helloSeen"), m_helloSeen);
+    emit helloSeenChanged();
+}
+
+void AppSettings::setGlassAppearance(double value)
+{
+    const double clamped = std::clamp(std::isfinite(value) ? value : 0.5, 0.0, 1.0);
+    const double quantized = std::round(clamped * 20.0) * 0.05;
+    if (qFuzzyCompare(m_glassAppearance + 1.0, quantized + 1.0))
+        return;
+    m_glassAppearance = quantized;
+    m_settings.setValue(QStringLiteral("appearance/glassAppearance"), m_glassAppearance);
+    emit glassAppearanceChanged();
+}
+
 void AppSettings::setFontFamily(const QString &family)
 {
     const QString normalized = normalizeFontFamily(family);
@@ -296,6 +338,15 @@ void AppSettings::setDesktopWallpaper(bool enabled)
     emit desktopWallpaperChanged();
 }
 
+void AppSettings::setLockScreenWidget(bool enabled)
+{
+    if (m_lockScreenWidget == enabled)
+        return;
+    m_lockScreenWidget = enabled;
+    m_settings.setValue(QStringLiteral("lockscreen/nowPlaying"), m_lockScreenWidget);
+    emit lockScreenWidgetChanged();
+}
+
 void AppSettings::setBackdropPulse(bool enabled)
 {
     if (m_backdropPulse == enabled)
@@ -303,6 +354,16 @@ void AppSettings::setBackdropPulse(bool enabled)
     m_backdropPulse = enabled;
     m_settings.setValue(QStringLiteral("backdrop/pulse"), m_backdropPulse);
     emit backdropPulseChanged();
+}
+
+void AppSettings::setUiScale(double scale)
+{
+    const double clamped = std::clamp(std::isfinite(scale) ? scale : 1.10, 0.75, 2.0);
+    if (qFuzzyCompare(m_uiScale, clamped))
+        return;
+    m_uiScale = clamped;
+    m_settings.setValue(QStringLiteral("ui/scale"), m_uiScale);
+    emit uiScaleChanged();
 }
 
 void AppSettings::setLoudnessGain(double gain)
@@ -489,7 +550,9 @@ void AppSettings::resetDefaults()
 {
     setUiTheme(QStringLiteral("dark"));
     setUiStyle(defaultUiStyle());
+    setUiScale(1.10);
     setLiquidGlass(true);
+    setGlassAppearance(0.5);
     setFontFamily(QStringLiteral("sf-pro"));
     setLyricsWeight(700);
     setLyricsTextCase(QStringLiteral("original"));
@@ -498,6 +561,7 @@ void AppSettings::resetDefaults()
     setPinned(false);
     setBackdropPulse(true);
     setDesktopWallpaper(false);
+    setLockScreenWidget(false);
     setLoudnessGain(0.25);
     setAnimatedCovers(true);
     setBleedArtwork(false);
@@ -591,4 +655,13 @@ void AppSettings::pickLyricsFile()
         QStringLiteral("--file-filter=All files | *"),
     });
 #endif
+}
+
+void AppSettings::refreshDisplayCornerRadius()
+{
+    const double next = detectDisplayCornerRadius();
+    if (std::abs(next - m_displayCornerRadius) < 0.01)
+        return;
+    m_displayCornerRadius = next;
+    emit displayCornerRadiusChanged();
 }

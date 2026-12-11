@@ -36,8 +36,8 @@ Item {
     readonly property bool isTvos: uiStyle === "tvos"
     readonly property bool isMacos: !isIos && !isPhoneLandscape && !isIpados && !isTvos
     readonly property bool iosCompact: isIos && lyricsVisible
-    // One shared spring (0.32 s response, 0.95 damping) drives artwork,
-    // title, artist and menu together, so they collapse and expand in step.
+    // One shared critically damped spring (0.32 s response, 1.0 damping) drives
+    // artwork, extended animated artwork morph, title, artist, and menu together.
     property real iosCompactProgress: iosCompact ? 1.0 : 0.0
     property var _compactSpring: null
     onIosCompactChanged: {
@@ -48,9 +48,9 @@ Item {
             return
         }
         if (_compactSpring)
-            Springs.retargetAnalyticalSpring(_compactSpring, target, 0.32, 0.95)
+            Springs.retargetAnalyticalSpring(_compactSpring, target, 0.32, 1.0)
         else
-            _compactSpring = Springs.makeAnalyticalSpring(iosCompactProgress, target, 0.32, 0.95)
+            _compactSpring = Springs.makeAnalyticalSpring(iosCompactProgress, target, 0.32, 1.0)
         compactAnim.running = true
     }
     FrameAnimation {
@@ -252,6 +252,9 @@ Item {
     readonly property real albumSlideX: isTvos ? slideOffsetX : columnSlideX
 
     // Title & artist computed positions (synchronized with iosCompactProgress)
+    // Marquee labels extend this far past the text column on each side; the
+    // scrolling text fades out over it.
+    readonly property real marqueeInset: 15
     readonly property real titleX: {
         if (isIos) return iosInset
         if (isPhoneLandscape) return phoneRightX
@@ -295,18 +298,16 @@ Item {
     // Keep the video fetched & loaded while toggling lyrics; only pause playback once compact.
     readonly property string desiredAnimatedAspect: (isIos && width <= height) ? "tall" : "square"
     readonly property bool wantAnimatedArt: hasMultimedia && appSettings.animatedCovers
-    readonly property bool playAnimatedArt: wantAnimatedArt && (!iosCompact || iosCompactProgress < 0.999)
+    readonly property bool playAnimatedArt: wantAnimatedArt && (!iosCompact || iosCompactProgress < 0.995)
     readonly property bool animatedVideoReady: animArtLoader.item ? Boolean(animArtLoader.item.ready) : false
     readonly property real animatedFrameAspect: animArtLoader.item ? animArtLoader.item.frameAspect : 1
     readonly property bool supportsExtendedArt: isIos && (width > height || animatedFrameAspect < 0.99)
-    readonly property bool extendedAnimatedArt: supportsExtendedArt && !lyricsVisible && animatedVideoReady
-    property real extendedProgress: extendedAnimatedArt ? 1.0 : 0.0
-    Behavior on extendedProgress {
-        NumberAnimation {
-            duration: 500
-            easing.type: Easing.BezierSpline
-            easing.bezierCurve: [0.32, 0.72, 0, 1, 1, 1]
-        }
+    readonly property bool extendedAnimatedArt: supportsExtendedArt && animatedVideoReady
+    // Crossfades the extended animated artwork in when a track's video first becomes ready;
+    // collapse/uncollapse itself is driven exclusively by iosCompactProgress (0.32 s spring).
+    property real extendedReadyMix: extendedAnimatedArt ? 1.0 : 0.0
+    Behavior on extendedReadyMix {
+        NumberAnimation { duration: 320; easing.type: Easing.OutCubic }
     }
 
     function syncAnimatedArt() {
@@ -330,6 +331,58 @@ Item {
         function onTrackChanged() { root.syncAnimatedArt() }
     }
 
+    // Portrait iOS extended animated artwork morph layer:
+    // Scales uniformly at full viewport aspect from (0, 0, W, H) down onto the
+    // compact square cover's top-left (t * artX, t * artY) with border radius
+    // matching the window corner radius, staying fully opaque through the first
+    // half (t <= 0.5) and fading smoothly over the second half (t: 0.5 -> 1.0).
+    Item {
+        id: extendedMorphLayer
+        readonly property real t: Springs.clamp(root.iosCompactProgress, 0.0, 1.0)
+        readonly property real morphScale: 1.0 - t + t * (root.artworkSize / Math.max(1, root.width))
+        readonly property real morphAlpha: Springs.clamp(2.0 - 2.0 * t, 0.0, 1.0) * root.extendedReadyMix
+        readonly property real windowRadius: root.appWindow
+            ? (root.appWindow.displayCornerRadius / Math.max(0.01, root.appWindow.uiScale))
+            : 0.0
+
+        x: t * root.artworkLeft
+        y: t * root.artworkTop
+        width: root.width
+        height: root.height
+        transformOrigin: Item.TopLeft
+        scale: morphScale
+        opacity: morphAlpha
+        visible: root.isIos && root.supportsExtendedArt && opacity > 0.001
+
+        layer.enabled: visible && t > 0.001 && windowRadius > 0.1
+        layer.smooth: true
+        layer.effect: ShaderEffect {
+            vertexShader: "qrc:/shaders/default_300es.vert.qsb"
+            fragmentShader: "qrc:/shaders/artwork_mask.frag.qsb"
+            blending: true
+            property vector2d size: Qt.vector2d(Math.max(1, extendedMorphLayer.width), Math.max(1, extendedMorphLayer.height))
+            property real radius: extendedMorphLayer.windowRadius
+            property real bleedProgress: 0.0
+            property real fadeX: 0.0
+        }
+
+        Item {
+            id: extendedMorphContent
+            anchors.fill: parent
+        }
+
+        // Extended animated artwork bottom shade (scales & fades with the morphing card)
+        Rectangle {
+            anchors.fill: parent
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: "transparent" }
+                GradientStop { position: 0.24; color: "transparent" }
+                GradientStop { position: 0.58; color: "#29000000" }
+                GradientStop { position: 1.0; color: "#61000000" }
+            }
+        }
+    }
+
     Item {
         id: artworkGroup
         objectName: "artworkGroup"
@@ -344,17 +397,23 @@ Item {
         readonly property real stdW: root.artworkSize + (bleedW - root.artworkSize) * root.bleedProgress
         readonly property real stdH: root.artworkSize + (bleedH - root.artworkSize) * root.bleedProgress
 
-        x: stdX * (1.0 - root.extendedProgress)
-        y: stdY * (1.0 - root.extendedProgress)
-        width: stdW + (root.width - stdW) * root.extendedProgress
-        height: stdH + (root.height - stdH) * root.extendedProgress
+        x: stdX
+        y: stdY
+        width: stdW
+        height: stdH
+        // When full-screen extended animated artwork is active on portrait iOS,
+        // crossfade the square cover in linearly with t (0 -> 1) on top of the
+        // shrinking extended canvas so it arrives cleanly as the compact thumbnail.
+        opacity: (root.isIos && root.supportsExtendedArt)
+            ? (1.0 - root.extendedReadyMix * (1.0 - Springs.clamp(root.iosCompactProgress, 0.0, 1.0)))
+            : 1.0
 
         property real springVelocity: 0
         property bool moving: false
         property real playbackScale: 1
         readonly property real flatScaleMix: root.isTvos
             ? 1.0
-            : Math.max(root.bleedProgress, root.extendedProgress, root.isIos ? root.iosCompactProgress : 0.0)
+            : Math.max(root.bleedProgress, root.extendedReadyMix, root.isIos ? root.iosCompactProgress : 0.0)
         scale: playbackScale + (1.0 - playbackScale) * flatScaleMix
         Component.onCompleted: playbackScale = root.nowPlaying.playing ? 1 : 0.73
         Connections {
@@ -375,8 +434,8 @@ Item {
         }
         readonly property real shadowProgress: Math.max(0, (playbackScale - 0.73) / 0.27)
         readonly property real shadowUnit: root.artworkRadius / 10 / Math.max(0.5, scale)
-        readonly property real effectiveRadius: root.artworkRadius * (1.0 - Math.max(root.bleedProgress, root.extendedProgress))
-        readonly property real surfaceAlphaMask: 1.0 - Math.max(root.bleedProgress, root.extendedProgress)
+        readonly property real effectiveRadius: root.artworkRadius * (1.0 - root.bleedProgress)
+        readonly property real surfaceAlphaMask: 1.0 - root.bleedProgress
 
         SoftShadow {
             anchors.fill: parent
@@ -416,8 +475,14 @@ Item {
 
             Loader {
                 id: animArtLoader
-                anchors.fill: parent
-                opacity: root.isIos ? 1 - Math.min(1, root.iosCompactProgress / 0.55) : 1
+                parent: root.supportsExtendedArt ? extendedMorphContent : artworkSurface
+                x: 0
+                y: 0
+                width: parent ? parent.width : 0
+                height: parent ? parent.height : 0
+                opacity: (!root.isIos || root.supportsExtendedArt)
+                    ? 1.0
+                    : Springs.clamp(2.0 - 2.0 * root.iosCompactProgress, 0.0, 1.0)
                 active: root.wantAnimatedArt && animatedArtProvider && animatedArtProvider.videoUrl.length > 0
                 source: "AnimatedArtworkLayer.qml"
                 onLoaded: {
@@ -425,21 +490,8 @@ Item {
                     item.active = Qt.binding(function () { return root.wantAnimatedArt })
                     item.playing = Qt.binding(function () { return root.playAnimatedArt })
                     item.extendedArtwork = Qt.binding(function () { return root.supportsExtendedArt })
-                    item.extendedMix = Qt.binding(function () { return root.extendedProgress })
+                    item.extendedMix = Qt.binding(function () { return root.supportsExtendedArt ? 1.0 : 0.0 })
                 }
-            }
-        }
-
-        // Extended animated artwork bottom shade
-        Rectangle {
-            anchors.fill: parent
-            visible: root.extendedProgress > 0.001
-            opacity: root.extendedProgress
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: "transparent" }
-                GradientStop { position: 0.24; color: "transparent" }
-                GradientStop { position: 0.58; color: "#29000000" }
-                GradientStop { position: 1.0; color: "#61000000" }
             }
         }
 
@@ -457,10 +509,13 @@ Item {
     }
 
     MarqueeLabel {
+        id: titleMarquee
         visible: !root.isTvos
-        x: root.titleX
+        x: root.titleX - inset * scale
         y: root.titleY
-        width: root.titleW
+        width: root.titleW + 2 * inset
+        inset: root.marqueeInset
+        syncGroup: [artistMarquee]
         height: Math.ceil(root.titleSize * 1.35)
         transformOrigin: Item.TopLeft
         scale: root.iosTitleScale
@@ -473,8 +528,8 @@ Item {
         layer.enabled: true
         layer.smooth: true
         layer.textureSize: Qt.size(
-            Math.max(1, Math.ceil(width * Math.max(1, scale) * Screen.devicePixelRatio)),
-            Math.max(1, Math.ceil(height * Math.max(1, scale) * Screen.devicePixelRatio)))
+            Math.max(1, Math.ceil(width * Math.max(1, scale) * Screen.devicePixelRatio * appSettings.uiScale)),
+            Math.max(1, Math.ceil(height * Math.max(1, scale) * Screen.devicePixelRatio * appSettings.uiScale)))
         layer.effect: ShaderEffect {
             vertexShader: "qrc:/shaders/default_300es.vert.qsb"
             fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
@@ -482,10 +537,13 @@ Item {
     }
 
     MarqueeLabel {
+        id: artistMarquee
         visible: !root.isTvos
-        x: root.titleX
+        x: root.titleX - inset * scale
         y: root.artistY
-        width: root.titleW
+        width: root.titleW + 2 * inset
+        inset: root.marqueeInset
+        syncGroup: [titleMarquee]
         height: Math.ceil(root.artistSize * 1.35)
         transformOrigin: Item.TopLeft
         scale: root.iosArtistScale
@@ -498,8 +556,8 @@ Item {
         layer.enabled: true
         layer.smooth: true
         layer.textureSize: Qt.size(
-            Math.max(1, Math.ceil(width * Math.max(1, scale) * Screen.devicePixelRatio)),
-            Math.max(1, Math.ceil(height * Math.max(1, scale) * Screen.devicePixelRatio)))
+            Math.max(1, Math.ceil(width * Math.max(1, scale) * Screen.devicePixelRatio * appSettings.uiScale)),
+            Math.max(1, Math.ceil(height * Math.max(1, scale) * Screen.devicePixelRatio * appSettings.uiScale)))
         layer.effect: ShaderEffect {
             vertexShader: "qrc:/shaders/default_300es.vert.qsb"
             fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
@@ -508,11 +566,14 @@ Item {
 
     // Compact title/artist beside the small artwork (portrait iOS only)
     MarqueeLabel {
+        id: compactTitleMarquee
         visible: root.isIos && opacity > 0.001
         opacity: root.iosCompactMetaAlpha
-        x: root.iosCompactMetaX
+        x: root.iosCompactMetaX - inset
         y: root.iosCompactTitleY + root.iosCompactMetaDY
-        width: Math.max(100, root.iosInset + root.iosContentW - 44 - root.iosCompactTitleX)
+        width: Math.max(100, root.iosInset + root.iosContentW - 44 - root.iosCompactTitleX) + 2 * inset
+        inset: root.marqueeInset
+        syncGroup: [compactArtistMarquee]
         height: Math.ceil(16.5 * 1.35)
         text: root.nowPlaying.title
         fontFamily: root.theme.fontFamily
@@ -528,11 +589,14 @@ Item {
     }
 
     MarqueeLabel {
+        id: compactArtistMarquee
         visible: root.isIos && opacity > 0.001
         opacity: root.iosCompactMetaAlpha
-        x: root.iosCompactMetaX
+        x: root.iosCompactMetaX - inset
         y: root.iosCompactArtistY + root.iosCompactMetaDY
-        width: Math.max(100, root.iosInset + root.iosContentW - 44 - root.iosCompactTitleX)
+        width: Math.max(100, root.iosInset + root.iosContentW - 44 - root.iosCompactTitleX) + 2 * inset
+        inset: root.marqueeInset
+        syncGroup: [compactTitleMarquee]
         height: Math.ceil(15 * 1.35)
         text: root.nowPlaying.artist
         fontFamily: root.theme.fontFamily
@@ -559,8 +623,8 @@ Item {
         layer.enabled: root.isTvos
         layer.smooth: true
         layer.textureSize: Qt.size(
-            Math.max(1, Math.ceil(width * Screen.devicePixelRatio)),
-            Math.max(1, Math.ceil(Math.max(1, height) * Screen.devicePixelRatio)))
+            Math.max(1, Math.ceil(width * Screen.devicePixelRatio * appSettings.uiScale)),
+            Math.max(1, Math.ceil(Math.max(1, height) * Screen.devicePixelRatio * appSettings.uiScale)))
         layer.effect: ShaderEffect {
             vertexShader: "qrc:/shaders/default_300es.vert.qsb"
             fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
@@ -772,7 +836,7 @@ Item {
         stiffness: 210
         damping: 20.8
         staggerMs: 10
-        dpr: Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 2.0
+        dpr: (Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 2.0) * appSettings.uiScale
     }
 
     NumericTextItem {
@@ -799,7 +863,7 @@ Item {
         stiffness: 210
         damping: 20.8
         staggerMs: 10
-        dpr: Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 2.0
+        dpr: (Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 2.0) * appSettings.uiScale
     }
 
     Connections {

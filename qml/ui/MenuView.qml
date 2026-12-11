@@ -74,6 +74,7 @@ Item {
     property real liveContentScale: 1.0
     property real liveContentBlur: 0
     property real liveLens: 0
+    property real liveLensExtent: 0
     property real liveContentOffsetX: 0
     property real liveContentOffsetY: 0
     property bool solariumTransitioning: false
@@ -132,6 +133,7 @@ Item {
         liveContentScale = v.contentScale
         liveContentBlur = v.contentBlur
         liveLens = v.lens
+        liveLensExtent = v.lensExtent
         liveContentOffsetX = v.contentOffsetX
         liveContentOffsetY = v.contentOffsetY
         animMenuOpacity = 1.0
@@ -211,8 +213,8 @@ Item {
 
         const fromObj = { left: tL, top: tT, width: tW, height: tH, radius: Math.min(tW, tH) * 0.5 }
         const toObj = { left: left, top: top, width: w, height: h, radius: menuRadius }
-        const padX = Math.max(20, (toObj.left - fromObj.left) + 12, (fromObj.left + fromObj.width) - (toObj.left + toObj.width) + 12)
-        const padY = Math.max(36, (toObj.top - fromObj.top) + 12, (fromObj.top + fromObj.height) - (toObj.top + toObj.height) + 12)
+        const padX = Math.max(24, (toObj.left - fromObj.left) + 12, (fromObj.left + fromObj.width) - (toObj.left + toObj.width) + 12)
+        const padY = Math.max(40, (toObj.top - fromObj.top) + 12, (fromObj.top + fromObj.height) - (toObj.top + toObj.height) + 12)
         surfX = toObj.left - padX
         surfY = toObj.top - padY
         surfW = Math.ceil(toObj.width + padX * 2)
@@ -221,6 +223,7 @@ Item {
 
         animElapsed = 0.0
         animSettled = false
+        menuGlass.resetPress()
         if (liquidGlass) {
             morphState = MenuMorph.init(morphGeo, null, true)
             solariumTransitioning = true
@@ -273,8 +276,20 @@ Item {
         return -1
     }
 
+    function beginDragAtRootPos(rx, ry) {
+        if (liquidGlass && menuState === "open")
+            menuGlass.beginPress(rx, ry, rx - menuX, ry - menuY)
+    }
+
     function highlightAtRootPos(rx, ry) {
         activeIndex = itemIndexAtRootPos(rx, ry)
+        if (liquidGlass && menuState === "open")
+            menuGlass.updatePress(rx, ry, rx - menuX, ry - menuY)
+    }
+
+    function cancelDrag() {
+        if (liquidGlass)
+            menuGlass.endPress()
     }
 
     function moveSelection(direction) {
@@ -316,6 +331,8 @@ Item {
     }
 
     function finishDragAtRootPos(rx, ry) {
+        if (liquidGlass)
+            menuGlass.endPress()
         const idx = itemIndexAtRootPos(rx, ry)
         if (idx >= 0)
             selectIndex(idx)
@@ -348,12 +365,25 @@ Item {
                 const done = MenuMorph.step(root.morphState, root.morphGeo, dt)
                 root.applySolariumVisual()
                 menuGlass.syncSourceRect()
-                if (done || root.animElapsed > 1.2) {
+                if (done || root.animElapsed > 1.5) {
                     console.log("[menu] solarium morph finished state=" + root.menuState + " elapsedMs=" + Math.round(root.animElapsed * 1000))
                     root.solariumTransitioning = false
                     if (root.menuState === "closing") {
                         root.menuState = "closed"
                     } else {
+                        root.livePlatterX = root.menuX
+                        root.livePlatterY = root.menuY
+                        root.livePlatterW = root.menuWidth
+                        root.livePlatterH = root.targetMenuHeight
+                        root.livePlatterR = Math.min(root.menuRadius, Math.min(root.menuWidth, root.targetMenuHeight) * 0.5)
+                        root.liveUnionWeight = 0
+                        root.liveSmoothPx = 0
+                        root.liveContentAlpha = 1.0
+                        root.liveContentScale = 1.0
+                        root.liveContentBlur = 0.0
+                        root.liveLens = 0.0
+                        root.liveContentOffsetX = 0.0
+                        root.liveContentOffsetY = 0.0
                         root.animSettled = true
                     }
                 }
@@ -436,7 +466,7 @@ Item {
             blur: root.liquidGlass ? 34 : 44
             spread: 0
             color: root.liquidGlass ? (root.isDark ? "#59000000" : "#26000000") : "#26000000"
-            opacity: root.liquidGlass ? Springs.clamp(root.livePlatterH / Math.max(1, root.targetMenuHeight), 0, 1) : 1.0
+            opacity: root.liquidGlass ? root.liveContentAlpha : 1.0
         }
 
         // Solarium 2-blob Liquid Glass surface covering both trigger + panel
@@ -459,11 +489,12 @@ Item {
             auxRadius: root.liveAuxR
             auxOpacity: root.liveUnionWeight
             smoothK: root.liveSmoothPx
+            glassOpacity: Math.max(root.liveContentAlpha, root.liveUnionWeight)
             capturePad: 24
-            pressScaleAmount: 0.036
-            pressTranslateAmount: 16.0
-            // The menu barely grows on press (~1.5 pt); its motion is the drag stretch
-            pressGrowPx: 1.5
+            menuTouchPhysics: true
+            menuAnchorY: Springs.clamp(root.originY / Math.max(1, root.targetMenuHeight), 0.0, 1.0)
+            touchBoundsOffset: Qt.vector2d(root.menuX - root.surfX, root.menuY - root.surfY)
+            touchBoundsSize: Qt.vector2d(root.menuWidth, root.targetMenuHeight)
             fixedTextureWidth: root.surfW + 48
             fixedTextureHeight: root.surfH + 48
             liveCapture: root.visible
@@ -481,14 +512,14 @@ Item {
             layer.smooth: true
         }
 
-        // Content container (clipped to live platter in Solarium, masked in non-LiquidGlass)
+        // Content container (fixed-size lens host in Solarium, masked card in non-LiquidGlass)
         Item {
             id: surfaceClip
-            x: root.liquidGlass ? Math.max(0, root.livePlatterX - root.menuX) : 0
-            y: root.liquidGlass ? Math.max(0, root.livePlatterY - root.menuY) : 0
-            width: root.liquidGlass ? Math.min(menuCard.width, root.livePlatterW) : menuCard.width
-            height: root.liquidGlass ? Math.min(menuCard.height, root.livePlatterH) : menuCard.height
-            clip: root.liquidGlass
+            x: root.liquidGlass ? (root.surfX - root.menuX) : 0
+            y: root.liquidGlass ? (root.surfY - root.menuY) : 0
+            width: root.liquidGlass ? root.surfW : menuCard.width
+            height: root.liquidGlass ? root.surfH : menuCard.height
+            clip: false
             layer.enabled: !root.liquidGlass
             layer.smooth: true
             layer.effect: MultiEffect {
@@ -532,39 +563,49 @@ Item {
                 color: root.bgColor
             }
 
-            Column {
-                id: itemColumn
-                x: root.liquidGlass ? (root.liveContentOffsetX - surfaceClip.x) : 0
-                y: root.liquidGlass ? (root.liveContentOffsetY - surfaceClip.y) : 0
-                width: root.menuWidth
-                topPadding: root.liquidGlass ? 12 : 0
-                bottomPadding: root.liquidGlass ? 12 : 0
-                spacing: root.liquidGlass ? 2 : 0
-                opacity: root.liquidGlass ? root.liveContentAlpha : root.animItemsOpacity
-
-                // While the droplet morphs, rows are seen *through* the glass:
-                // blurred and refracted around the platter rim.
+            // Fixed-size lens layer covering the morph surface so scaled menu rows
+            // are refracted and squircle-masked in live platter coordinates with
+            // zero per-frame FBO reallocation.
+            Item {
+                id: lensHost
+                anchors.fill: parent
                 readonly property bool lensActive: root.liquidGlass
-                    && (root.liveLens > 0.003 || root.liveContentBlur > 0.03)
+                    && (root.solariumTransitioning
+                        || root.liveLens > 0.001
+                        || root.liveContentBlur > 0.03
+                        || Math.abs(root.liveContentScale - 1.0) > 0.001)
                 layer.enabled: lensActive
                 layer.smooth: true
                 layer.effect: ShaderEffect {
                     fragmentShader: "qrc:/shaders/menu_lens.frag.qsb"
-                    property vector2d itemSize: Qt.vector2d(itemColumn.width, itemColumn.height)
+                    property vector2d itemSize: Qt.vector2d(lensHost.width, lensHost.height)
                     property vector4d platterRect: Qt.vector4d(
-                        root.livePlatterX - root.menuX - root.liveContentOffsetX,
-                        root.livePlatterY - root.menuY - root.liveContentOffsetY,
-                        root.livePlatterW, root.livePlatterH)
+                        root.livePlatterX - root.surfX,
+                        root.livePlatterY - root.surfY,
+                        root.livePlatterW,
+                        root.livePlatterH)
                     property real platterRadius: root.livePlatterR
                     property real lens: root.liveLens
                     property real blurPx: root.liveContentBlur
+                    property real lensExtent: root.liveLensExtent
                 }
-                transform: Scale {
-                    origin.x: root.alignMode === "end" ? root.menuWidth - 12 : 12
-                    origin.y: root.isAbove ? root.targetMenuHeight - 12 : 12
-                    xScale: root.liquidGlass ? root.liveContentScale : 1.0
-                    yScale: root.liquidGlass ? root.liveContentScale : 1.0
-                }
+
+                Column {
+                    id: itemColumn
+                    x: root.liquidGlass ? (root.menuX - root.surfX + root.liveContentOffsetX) : 0
+                    y: root.liquidGlass ? (root.menuY - root.surfY + root.liveContentOffsetY) : 0
+                    width: root.menuWidth
+                    topPadding: root.liquidGlass ? 12 : 0
+                    bottomPadding: root.liquidGlass ? 12 : 0
+                    spacing: root.liquidGlass ? 2 : 0
+                    opacity: root.liquidGlass ? root.liveContentAlpha : root.animItemsOpacity
+
+                    transform: Scale {
+                        origin.x: itemColumn.width * 0.5
+                        origin.y: itemColumn.height * 0.5
+                        xScale: root.liquidGlass ? root.liveContentScale : 1.0
+                        yScale: root.liquidGlass ? root.liveContentScale : 1.0
+                    }
 
                 Repeater {
                     model: root.items
@@ -668,22 +709,34 @@ Item {
                             hoverEnabled: true
                             cursorShape: Qt.ArrowCursor
                             onPressed: function (ev) {
+                                root.activeIndex = rowItem.index
                                 if (!root.liquidGlass) return
                                 const gp = mapToItem(root, ev.x, ev.y)
-                                const lp = mapToItem(menuGlass, ev.x, ev.y)
-                                menuGlass.beginPress(gp.x, gp.y, lp.x, lp.y)
+                                menuGlass.beginPress(gp.x, gp.y, gp.x - root.menuX, gp.y - root.menuY)
                             }
                             onPositionChanged: function (ev) {
-                                if (!pressed || !root.liquidGlass) return
+                                if (!pressed) return
                                 const gp = mapToItem(root, ev.x, ev.y)
-                                const lp = mapToItem(menuGlass, ev.x, ev.y)
-                                menuGlass.updatePress(gp.x, gp.y, lp.x, lp.y)
+                                root.activeIndex = root.itemIndexAtRootPos(gp.x, gp.y)
+                                if (root.liquidGlass)
+                                    menuGlass.updatePress(gp.x, gp.y, gp.x - root.menuX, gp.y - root.menuY)
                             }
-                            onReleased: if (root.liquidGlass) menuGlass.endPress()
-                            onCanceled: if (root.liquidGlass) menuGlass.endPress()
-                            onClicked: root.selectIndex(rowItem.index)
+                            onReleased: function (ev) {
+                                const gp = mapToItem(root, ev.x, ev.y)
+                                if (root.liquidGlass) menuGlass.endPress()
+                                const idx = root.itemIndexAtRootPos(gp.x, gp.y)
+                                if (idx >= 0)
+                                    root.selectIndex(idx)
+                                else
+                                    root.activeIndex = -1
+                            }
+                            onCanceled: {
+                                if (root.liquidGlass) menuGlass.endPress()
+                                root.activeIndex = -1
+                            }
                         }
                     }
+                }
                 }
             }
         }

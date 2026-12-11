@@ -126,6 +126,12 @@ public:
                           double accelEnd);
     bool hasSettlingMotion() const { return m_hasSettlingMotion; }
 
+    // Drives the fill from QML for standalone previews (no LyricsSpringEngine).
+    Q_INVOKABLE void previewPlayback(double position, double dt, double brightAlpha, double darkAlpha, bool active)
+    {
+        updatePlayback(position, dt, brightAlpha, darkAlpha, active, false, 0.0, 0.0);
+    }
+
 signals:
     void layoutChanged();
     void contentHeightChanged();
