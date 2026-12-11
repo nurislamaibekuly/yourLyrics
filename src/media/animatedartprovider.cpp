@@ -33,7 +33,7 @@
 namespace {
 
 constexpr const char *kLyricsFlowRoot = "https://api.trylyricsflow.com";
-constexpr const char *kUserAgent = "yourLyrics/0.7.0";
+constexpr const char *kUserAgent = "yourLyrics/0.7.1";
 constexpr int kRequestTimeoutMs = 15000;
 constexpr qint64 kCacheTtlMs = 14LL * 24 * 60 * 60 * 1000;
 constexpr qint64 kNegativeCacheTtlMs = 24LL * 60 * 60 * 1000;
@@ -81,12 +81,39 @@ QString normalizeName(const QString &value)
     return out.trimmed();
 }
 
+constexpr int kCacheSchemaVersion = 3;
+
 QString coreTitle(const QString &value)
 {
-    static const QRegularExpression featRe(QStringLiteral("\\b(?:feat|ft|featuring)\\b.*$"));
-    QString s = normalizeName(value);
+    static const QRegularExpression parenSuffixRe(
+        QStringLiteral(R"(\s*[\(\[](?:[^)\]]*\b(?:feat|ft|featuring|with|remaster(?:ed)?|explicit|clean|deluxe|version|edit|bonus|anniversary|radio|single)\b[^)\]]*)[\)\]])"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression dashSuffixRe(
+        QStringLiteral(R"(\s+[-–—]\s+(?:remaster(?:ed)?|explicit|clean|deluxe|bonus|single|radio|album).*$)"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression featRe(QStringLiteral("\\b(?:feat|ft|featuring|with)\\b.*$"));
+    QString raw = value;
+    raw.remove(parenSuffixRe);
+    raw.remove(dashSuffixRe);
+    QString s = normalizeName(raw);
     s.remove(featRe);
     return s.trimmed();
+}
+
+QStringList splitArtists(const QString &value)
+{
+    static const QRegularExpression sepRe(
+        QStringLiteral(R"(\s*(?:,|&|;|/|\bfeat\.?|\bft\.?|\bfeaturing|\bwith|\band\b|\bx\b)\s*)"),
+        QRegularExpression::CaseInsensitiveOption);
+    const QStringList rawParts = value.split(sepRe, Qt::SkipEmptyParts);
+    QStringList out;
+    out.reserve(rawParts.size());
+    for (const QString &p : rawParts) {
+        const QString n = normalizeName(p);
+        if (!n.isEmpty() && !out.contains(n))
+            out.append(n);
+    }
+    return out;
 }
 
 double matchTitle(const QString &candidate, const QString &query)
@@ -98,7 +125,7 @@ double matchTitle(const QString &candidate, const QString &query)
     if (left == right)
         return 5.0;
     if (left.startsWith(right + QLatin1Char(' ')) || right.startsWith(left + QLatin1Char(' ')))
-        return 3.0;
+        return 3.5;
     if (left.contains(right) || right.contains(left))
         return 2.0;
     return 0.0;
@@ -113,7 +140,22 @@ double matchArtist(const QString &candidate, const QString &query)
     if (left == right)
         return 3.0;
     if (left.contains(right) || right.contains(left))
-        return 1.5;
+        return 2.0;
+
+    const QStringList leftParts = splitArtists(candidate);
+    const QStringList rightParts = splitArtists(query);
+    if (!leftParts.isEmpty() && !rightParts.isEmpty()) {
+        if (leftParts.first() == rightParts.first())
+            return 2.5;
+        for (const QString &lp : leftParts) {
+            for (const QString &rp : rightParts) {
+                if (lp == rp)
+                    return 2.0;
+                if (lp.size() >= 4 && rp.size() >= 4 && (lp.contains(rp) || rp.contains(lp)))
+                    return 1.5;
+            }
+        }
+    }
     return 0.0;
 }
 
@@ -126,13 +168,14 @@ QString albumIdFromUrl(const QString &value)
 
 QStringList storefronts()
 {
-    QStringList out;
+    // Prefer the US catalog first: Apple Music's US storefront has the broadest
+    // animated artwork coverage and matches the backend's default storefront.
+    // Still include the user's system storefront for regional-only releases.
+    QStringList out{QStringLiteral("us")};
     const QString cc = QLocale::territoryToCode(QLocale::system().territory()).toLower();
     static const QRegularExpression twoLetter(QStringLiteral("^[a-z]{2}$"));
-    if (twoLetter.match(cc).hasMatch())
+    if (twoLetter.match(cc).hasMatch() && !out.contains(cc))
         out.append(cc);
-    if (!out.contains(QStringLiteral("us")))
-        out.append(QStringLiteral("us"));
     return out;
 }
 
@@ -244,6 +287,10 @@ QString downloadHlsToLocalCache(const QString &playlistUrlStr,
         qint64 bestAvcBw = -1;
         QString bestAnyUri;
         qint64 bestAnyBw = -1;
+        QString fallbackAvcUri;
+        int fallbackAvcW = 999999;
+        QString fallbackAnyUri;
+        int fallbackAnyW = 999999;
         static const QRegularExpression bwRe(QStringLiteral("BANDWIDTH=(\\d+)"));
         static const QRegularExpression resRe(QStringLiteral("RESOLUTION=(\\d+)x(\\d+)"));
 #ifdef Q_OS_ANDROID
@@ -269,8 +316,18 @@ QString downloadHlsToLocalCache(const QString &playlistUrlStr,
             const qint64 bw = bm.hasMatch() ? bm.captured(1).toLongLong() : 0;
             const bool isAvc = line.contains(QStringLiteral("avc1"), Qt::CaseInsensitive);
             const auto rm = resRe.match(line);
-            if (rm.hasMatch() && rm.captured(1).toInt() > kMaxWidth)
+            const int resW = rm.hasMatch() ? rm.captured(1).toInt() : 0;
+            if (resW > kMaxWidth) {
+                if (isAvc && resW < fallbackAvcW) {
+                    fallbackAvcW = resW;
+                    fallbackAvcUri = nextUri;
+                }
+                if (resW < fallbackAnyW) {
+                    fallbackAnyW = resW;
+                    fallbackAnyUri = nextUri;
+                }
                 continue;
+            }
             if (isAvc && bw > bestAvcBw) {
                 bestAvcBw = bw;
                 bestAvcUri = nextUri;
@@ -280,7 +337,10 @@ QString downloadHlsToLocalCache(const QString &playlistUrlStr,
                 bestAnyUri = nextUri;
             }
         }
-        const QString chosen = !bestAvcUri.isEmpty() ? bestAvcUri : bestAnyUri;
+        const QString chosen = !bestAvcUri.isEmpty() ? bestAvcUri
+                             : !bestAnyUri.isEmpty() ? bestAnyUri
+                             : !fallbackAvcUri.isEmpty() ? fallbackAvcUri
+                             : fallbackAnyUri;
         if (chosen.isEmpty())
             return {};
         mediaUrl = mediaUrl.resolved(QUrl(chosen));
@@ -376,74 +436,283 @@ HttpJsonResult httpGetJson(const QUrl &url, const std::shared_ptr<std::atomic<bo
     return out;
 }
 
-QString resolveAlbumId(const QString &title,
-                       const QString &artist,
-                       const QString &album,
-                       double durationSec,
-                       const std::shared_ptr<std::atomic<bool>> &cancelled)
+struct AlbumCandidateResult {
+    QStringList albumIds;
+    QString matchedAlbumName;
+};
+
+AlbumCandidateResult resolveAlbumCandidates(const QString &title,
+                                            const QString &artist,
+                                            const QString &album,
+                                            double durationSec,
+                                            const std::shared_ptr<std::atomic<bool>> &cancelled)
 {
+    const QStringList primaryArtist = splitArtists(artist);
+    const QString searchArtist = !primaryArtist.isEmpty() ? primaryArtist.first() : artist;
+
+    QHash<QString, double> scored;
+    QString bestMatchedAlbum = album;
+    double bestMatchedAlbumScore = -1.0;
+
+    auto record = [&](const QString &albumId, double score, const QString &candAlbumName) {
+        if (albumId.isEmpty() || score <= 0.0)
+            return;
+        auto it = scored.find(albumId);
+        if (it == scored.end() || score > it.value())
+            scored.insert(albumId, score);
+        if (!candAlbumName.isEmpty() && score > bestMatchedAlbumScore) {
+            bestMatchedAlbumScore = score;
+            if (bestMatchedAlbum.isEmpty())
+                bestMatchedAlbum = candAlbumName;
+        }
+    };
+
+    const QStringList sfs = storefronts();
+
+    // 1. Direct album search when album metadata is available.
+    if (!album.isEmpty()) {
+        QStringList albumTerms;
+        albumTerms.append(album);
+        if (!searchArtist.isEmpty())
+            albumTerms.append(searchArtist);
+        const QString albumTerm = albumTerms.join(QLatin1Char(' '));
+
+        for (int sfIdx = 0; sfIdx < sfs.size(); ++sfIdx) {
+            if (cancelled && cancelled->load(std::memory_order_acquire))
+                return {};
+            QUrl url(QString::fromLatin1(kLyricsFlowRoot) + QStringLiteral("/search"));
+            QUrlQuery q;
+            q.addQueryItem(QStringLiteral("term"), albumTerm);
+            q.addQueryItem(QStringLiteral("types"), QStringLiteral("albums"));
+            q.addQueryItem(QStringLiteral("storefront"), sfs[sfIdx]);
+            q.addQueryItem(QStringLiteral("limit"), QStringLiteral("15"));
+            url.setQuery(q);
+
+            const HttpJsonResult res = httpGetJson(url, cancelled);
+            if (res.status != 200)
+                continue;
+            const QJsonArray rows = res.object
+                .value(QStringLiteral("results")).toObject()
+                .value(QStringLiteral("albums")).toObject()
+                .value(QStringLiteral("data")).toArray();
+
+            for (const QJsonValue &v : rows) {
+                const QJsonObject item = v.toObject();
+                const QJsonObject attrs = item.value(QStringLiteral("attributes")).toObject();
+                QString albumId = item.value(QStringLiteral("id")).toString().trimmed();
+                if (albumId.isEmpty())
+                    albumId = albumIdFromUrl(attrs.value(QStringLiteral("url")).toString());
+                if (albumId.isEmpty())
+                    continue;
+                const QString candAlb = attrs.value(QStringLiteral("name")).toString();
+                const double albScore = matchTitle(candAlb, album);
+                if (albScore < 2.0)
+                    continue;
+                const double aScore = matchArtist(attrs.value(QStringLiteral("artistName")).toString(), artist);
+                if (!artist.isEmpty() && aScore == 0.0)
+                    continue;
+                const bool isSingle = attrs.value(QStringLiteral("isSingle")).toBool(false);
+                const bool isCompilation = attrs.value(QStringLiteral("isCompilation")).toBool(false);
+                const bool isExplicit = attrs.value(QStringLiteral("contentRating")).toString()
+                    == QLatin1String("explicit");
+
+                double score = 3.0 + albScore + aScore;
+                if (isExplicit)
+                    score += 0.35;
+                if (isSingle)
+                    score -= 1.0;
+                if (isCompilation)
+                    score -= 1.5;
+                if (sfIdx == 0)
+                    score += 0.25;
+                record(albumId, score, candAlb);
+            }
+            if (!scored.isEmpty() && sfIdx == 0)
+                break;
+        }
+    }
+
+    // 2. Song search — resolves tracks without album metadata and adds any album
+    // editions containing this exact track.
     QStringList parts;
     if (!title.isEmpty())
         parts.append(title);
-    if (!artist.isEmpty())
-        parts.append(artist);
+    if (!searchArtist.isEmpty())
+        parts.append(searchArtist);
     const QString term = parts.join(QLatin1Char(' '));
-    if (term.isEmpty())
+
+    if (!term.isEmpty()) {
+        for (int sfIdx = 0; sfIdx < sfs.size(); ++sfIdx) {
+            if (cancelled && cancelled->load(std::memory_order_acquire))
+                return {};
+            QUrl url(QString::fromLatin1(kLyricsFlowRoot) + QStringLiteral("/search"));
+            QUrlQuery q;
+            q.addQueryItem(QStringLiteral("term"), term);
+            q.addQueryItem(QStringLiteral("types"), QStringLiteral("songs"));
+            q.addQueryItem(QStringLiteral("storefront"), sfs[sfIdx]);
+            q.addQueryItem(QStringLiteral("limit"), QStringLiteral("25"));
+            url.setQuery(q);
+
+            const HttpJsonResult res = httpGetJson(url, cancelled);
+            if (res.status != 200)
+                continue;
+            const QJsonArray rows = res.object
+                .value(QStringLiteral("results")).toObject()
+                .value(QStringLiteral("songs")).toObject()
+                .value(QStringLiteral("data")).toArray();
+
+            for (const QJsonValue &v : rows) {
+                const QJsonObject attrs = v.toObject().value(QStringLiteral("attributes")).toObject();
+                const QString albumId = albumIdFromUrl(attrs.value(QStringLiteral("url")).toString());
+                if (albumId.isEmpty())
+                    continue;
+                const double tScore = matchTitle(attrs.value(QStringLiteral("name")).toString(), title);
+                if (tScore < 2.0)
+                    continue;
+                const double aScore = matchArtist(attrs.value(QStringLiteral("artistName")).toString(), artist);
+                if (!artist.isEmpty() && aScore == 0.0)
+                    continue;
+
+                const QString candAlb = attrs.value(QStringLiteral("albumName")).toString();
+                double score = tScore + aScore;
+                if (!album.isEmpty()) {
+                    const double albScore = matchTitle(candAlb, album);
+                    if (albScore > 0.0)
+                        score += 2.5 + albScore * 0.3;
+                }
+                if (attrs.value(QStringLiteral("contentRating")).toString() == QLatin1String("explicit"))
+                    score += 0.35;
+                const double durMs = attrs.value(QStringLiteral("durationInMillis")).toDouble(0.0);
+                if (durationSec > 0.0 && durMs > 0.0) {
+                    const double delta = std::abs(durMs / 1000.0 - durationSec);
+                    if (delta > 25.0)
+                        continue;
+                    score += std::max(0.0, 2.5 - delta / 6.0);
+                }
+                if (sfIdx == 0)
+                    score += 0.25;
+                record(albumId, score, candAlb);
+            }
+            if (scored.size() >= 3 && sfIdx == 0)
+                break;
+        }
+    }
+
+    QList<QPair<QString, double>> ranked;
+    ranked.reserve(scored.size());
+    for (auto it = scored.constBegin(); it != scored.constEnd(); ++it)
+        ranked.append({it.key(), it.value()});
+    std::sort(ranked.begin(), ranked.end(), [](const auto &a, const auto &b) {
+        return a.second > b.second;
+    });
+
+    AlbumCandidateResult out;
+    out.matchedAlbumName = bestMatchedAlbum;
+    const int cap = std::min<int>(ranked.size(), 6);
+    out.albumIds.reserve(cap);
+    for (int i = 0; i < cap; ++i)
+        out.albumIds.append(ranked[i].first);
+    return out;
+}
+
+// Apple Music / iTunes search endpoints often return only the "clean" edition of
+// explicit albums (which lacks animated artwork), while the artist's full album
+// catalog via iTunes /lookup includes both Explicit and Clean editions.
+QStringList lookupSiblingAlbumsByArtist(const QString &artist,
+                                        const QString &album,
+                                        const QStringList &alreadyTried,
+                                        const std::shared_ptr<std::atomic<bool>> &cancelled)
+{
+    if (artist.isEmpty() || album.isEmpty())
         return {};
 
-    QString bestAlbumId;
-    double bestScore = -1.0;
+    const QStringList primaryArtists = splitArtists(artist);
+    const QString searchArtist = !primaryArtists.isEmpty() ? primaryArtists.first() : artist;
 
-    for (const QString &sf : storefronts()) {
-        if (cancelled && cancelled->load(std::memory_order_acquire))
-            return {};
-        QUrl url(QString::fromLatin1(kLyricsFlowRoot) + QStringLiteral("/search"));
+    // Step 1: resolve Apple Music artistId via public iTunes artist search (or album search).
+    QString artistId;
+    {
+        QUrl url(QStringLiteral("https://itunes.apple.com/search"));
         QUrlQuery q;
-        q.addQueryItem(QStringLiteral("term"), term);
-        q.addQueryItem(QStringLiteral("types"), QStringLiteral("songs"));
-        q.addQueryItem(QStringLiteral("storefront"), sf);
-        q.addQueryItem(QStringLiteral("limit"), QStringLiteral("25"));
+        q.addQueryItem(QStringLiteral("term"), searchArtist);
+        q.addQueryItem(QStringLiteral("entity"), QStringLiteral("musicArtist"));
+        q.addQueryItem(QStringLiteral("country"), QStringLiteral("us"));
+        q.addQueryItem(QStringLiteral("limit"), QStringLiteral("10"));
         url.setQuery(q);
 
         const HttpJsonResult res = httpGetJson(url, cancelled);
-        if (res.status != 200)
-            continue;
-        const QJsonArray rows = res.object
-            .value(QStringLiteral("results")).toObject()
-            .value(QStringLiteral("songs")).toObject()
-            .value(QStringLiteral("data")).toArray();
-
-        for (const QJsonValue &v : rows) {
-            const QJsonObject attrs = v.toObject().value(QStringLiteral("attributes")).toObject();
-            const QString albumId = albumIdFromUrl(attrs.value(QStringLiteral("url")).toString());
-            if (albumId.isEmpty())
-                continue;
-            const double tScore = matchTitle(attrs.value(QStringLiteral("name")).toString(), title);
-            if (tScore < 2.0)
-                continue;
-            const double aScore = matchArtist(attrs.value(QStringLiteral("artistName")).toString(), artist);
-            if (!artist.isEmpty() && aScore == 0.0)
-                continue;
-
-            double score = tScore + aScore;
-            if (!album.isEmpty() && matchTitle(attrs.value(QStringLiteral("albumName")).toString(), album) > 0.0)
-                score += 1.5;
-            const double durMs = attrs.value(QStringLiteral("durationInMillis")).toDouble(0.0);
-            if (durationSec > 0.0 && durMs > 0.0) {
-                const double delta = std::abs(durMs / 1000.0 - durationSec);
-                if (delta > 10.0)
+        if (cancelled && cancelled->load(std::memory_order_acquire))
+            return {};
+        if (res.status == 200) {
+            double bestScore = 0.0;
+            const QJsonArray rows = res.object.value(QStringLiteral("results")).toArray();
+            for (const QJsonValue &v : rows) {
+                const QJsonObject o = v.toObject();
+                const qint64 idNum = static_cast<qint64>(o.value(QStringLiteral("artistId")).toDouble(0));
+                if (idNum <= 0)
                     continue;
-                score += std::max(0.0, 2.5 - delta / 4.0);
-            }
-            if (score > bestScore) {
-                bestScore = score;
-                bestAlbumId = albumId;
+                const double s = matchArtist(o.value(QStringLiteral("artistName")).toString(), searchArtist);
+                if (s > bestScore) {
+                    bestScore = s;
+                    artistId = QString::number(idNum);
+                }
             }
         }
-        if (bestScore >= 9.0)
-            break;
     }
-    return bestAlbumId;
+    if (artistId.isEmpty())
+        return {};
+
+    // Step 2: fetch the artist's album catalog and find all editions of this album,
+    // ranking Explicit editions ahead of Clean/other editions.
+    QUrl lookupUrl(QStringLiteral("https://itunes.apple.com/lookup"));
+    QUrlQuery lq;
+    lq.addQueryItem(QStringLiteral("id"), artistId);
+    lq.addQueryItem(QStringLiteral("entity"), QStringLiteral("album"));
+    lq.addQueryItem(QStringLiteral("country"), QStringLiteral("us"));
+    lq.addQueryItem(QStringLiteral("limit"), QStringLiteral("200"));
+    lookupUrl.setQuery(lq);
+
+    const HttpJsonResult lookupRes = httpGetJson(lookupUrl, cancelled);
+    if (cancelled && cancelled->load(std::memory_order_acquire))
+        return {};
+    if (lookupRes.status != 200)
+        return {};
+
+    QList<QPair<QString, double>> matches;
+    const QJsonArray rows = lookupRes.object.value(QStringLiteral("results")).toArray();
+    for (const QJsonValue &v : rows) {
+        const QJsonObject o = v.toObject();
+        if (o.value(QStringLiteral("wrapperType")).toString() != QLatin1String("collection"))
+            continue;
+        const qint64 cidNum = static_cast<qint64>(o.value(QStringLiteral("collectionId")).toDouble(0));
+        if (cidNum <= 0)
+            continue;
+        const QString cid = QString::number(cidNum);
+        if (alreadyTried.contains(cid))
+            continue;
+        const double albScore = matchTitle(o.value(QStringLiteral("collectionName")).toString(), album);
+        if (albScore < 2.0)
+            continue;
+
+        double score = albScore;
+        const QString explicitness = o.value(QStringLiteral("collectionExplicitness")).toString().toLower();
+        if (explicitness == QLatin1String("explicit"))
+            score += 2.0; // Apple Music attaches motion art to the primary Explicit edition first
+        else if (explicitness == QLatin1String("cleaned"))
+            score -= 0.5;
+        matches.append({cid, score});
+    }
+
+    std::sort(matches.begin(), matches.end(), [](const auto &a, const auto &b) {
+        return a.second > b.second;
+    });
+
+    QStringList out;
+    const int cap = std::min<int>(matches.size(), 6);
+    out.reserve(cap);
+    for (int i = 0; i < cap; ++i)
+        out.append(matches[i].first);
+    return out;
 }
 
 bool isCachedUrlValid(const QString &urlStr)
@@ -470,11 +739,14 @@ AnimatedArtProvider::AnimatedArtProvider(QObject *parent)
         if (doc.isObject()) {
             const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
             const QJsonObject root = doc.object();
+            const int schemaVer = root.value(QStringLiteral("v")).toInt(1);
             const QJsonObject tracks = root.value(QStringLiteral("tracks")).toObject();
             for (auto it = tracks.constBegin(); it != tracks.constEnd(); ++it) {
                 const QJsonObject obj = it.value().toObject();
                 const qint64 exp = static_cast<qint64>(obj.value(QStringLiteral("exp")).toDouble(0));
                 const QString u = obj.value(QStringLiteral("url")).toString();
+                if (schemaVer < kCacheSchemaVersion && u.isEmpty())
+                    continue; // discard stale negative entries from older resolver
                 if (exp > nowMs && isCachedUrlValid(u))
                     m_cache->trackCache.insert(it.key(), {u, exp});
             }
@@ -598,12 +870,12 @@ void AnimatedArtProvider::request(const QString &title,
 
     QThread *worker = QThread::create([self, reqId, key, cleanTitle, cleanArtist, cleanAlbum, durationSeconds, aspect, cancelled, cache]() {
         const qint64 tNow = QDateTime::currentMSecsSinceEpoch();
-        auto deliver = [&](const QString &url) {
+        auto deliver = [&](const QString &url, const QString &resolvedAspect) {
             if (cancelled->load(std::memory_order_acquire) || !self)
                 return;
-            QMetaObject::invokeMethod(self.data(), [self, reqId, url, aspect]() {
+            QMetaObject::invokeMethod(self.data(), [self, reqId, url, resolvedAspect]() {
                 if (self)
-                    self->applyResult(reqId, url, aspect);
+                    self->applyResult(reqId, url, resolvedAspect);
             }, Qt::QueuedConnection);
         };
 
@@ -628,6 +900,7 @@ void AnimatedArtProvider::request(const QString &title,
                 }
             }
             QJsonObject root;
+            root.insert(QStringLiteral("v"), kCacheSchemaVersion);
             root.insert(QStringLiteral("tracks"), tracks);
             root.insert(QStringLiteral("urls"), urls);
             const QString indexPath = animatedArtCacheDir() + QStringLiteral("/index.json");
@@ -641,93 +914,133 @@ void AnimatedArtProvider::request(const QString &title,
             }
         };
 
-        const QString albumId = resolveAlbumId(cleanTitle, cleanArtist, cleanAlbum, durationSeconds, cancelled);
+        const AlbumCandidateResult searchRes = resolveAlbumCandidates(cleanTitle, cleanArtist, cleanAlbum, durationSeconds, cancelled);
         if (cancelled->load(std::memory_order_acquire))
             return;
-        if (albumId.isEmpty())
+        QStringList candidates = searchRes.albumIds;
+        const QString resolvedAlbumName = !cleanAlbum.isEmpty() ? cleanAlbum : searchRes.matchedAlbumName;
+
+        // Try each candidate album edition for the requested aspect. If initial search
+        // results (which often return clean-only editions) have no motion art, expand
+        // with sibling editions from the artist's full iTunes catalog before falling back
+        // from tall -> square.
+        QString videoUrl;
+        QString resolvedAspect = aspect;
+        bool allDefinitiveMissing = true;
+
+        auto probeCandidates = [&](const QStringList &ids, const QString &tryAspect, int maxCount) {
+            const int limit = std::min<int>(ids.size(), maxCount);
+            for (int ci = 0; ci < limit; ++ci) {
+                if (cancelled->load(std::memory_order_acquire))
+                    return;
+                const QString &albumId = ids[ci];
+                const QString cacheId = albumId + QLatin1Char('-') + tryAspect;
+
+                {
+                    QMutexLocker lock(&cache->mutex);
+                    if (cache->negativeCache.contains(cacheId))
+                        continue;
+                    const auto it = cache->urlCache.constFind(cacheId);
+                    if (it != cache->urlCache.constEnd() && it->expiresAtMs > tNow && isCachedUrlValid(it->url)) {
+                        videoUrl = it->url;
+                        resolvedAspect = tryAspect;
+                        cache->trackCache.insert(key, {videoUrl, it->expiresAtMs});
+                        saveIndexLocked();
+                        return;
+                    }
+                }
+
+                QUrl url(QString::fromLatin1(kLyricsFlowRoot) + QStringLiteral("/animatedart"));
+                QUrlQuery q;
+                q.addQueryItem(QStringLiteral("album"), albumId);
+                q.addQueryItem(QStringLiteral("quality"), QStringLiteral("high"));
+                q.addQueryItem(QStringLiteral("aspect"), tryAspect);
+                url.setQuery(q);
+
+                const HttpJsonResult res = httpGetJson(url, cancelled);
+                if (cancelled->load(std::memory_order_acquire))
+                    return;
+                qInfo() << "[animated-art] animatedart status" << res.status << "album" << albumId
+                        << "aspect" << tryAspect
+                        << "hasMotion" << res.object.value(QStringLiteral("hasMotion")).toBool(false);
+
+                bool missing = false;
+                if (res.status == 404) {
+                    missing = true;
+                } else if (res.status == 200) {
+                    if (res.object.value(QStringLiteral("hasMotion")).isBool()
+                        && !res.object.value(QStringLiteral("hasMotion")).toBool()) {
+                        missing = true;
+                    } else if (res.object.value(QStringLiteral("hasMotion")).toBool(false)) {
+                        const QString candidate = res.object.value(QStringLiteral("video")).toString().trimmed();
+                        const QUrl parsed(candidate);
+                        if (parsed.isValid() && parsed.scheme() == QLatin1String("https")
+                            && parsed.userName().isEmpty() && parsed.password().isEmpty()) {
+                            videoUrl = downloadHlsToLocalCache(parsed.toString(), cacheId, cancelled);
+                            if (videoUrl.isEmpty()) {
+                                qWarning() << "[animated-art] HLS local cache failed for" << parsed.toString();
+#ifndef Q_OS_ANDROID
+                                videoUrl = parsed.toString();
+#endif
+                            }
+                        }
+                    } else {
+                        allDefinitiveMissing = false;
+                    }
+                } else {
+                    allDefinitiveMissing = false;
+                }
+
+                if (!videoUrl.isEmpty()) {
+                    resolvedAspect = tryAspect;
+                    QMutexLocker lock(&cache->mutex);
+                    cache->urlCache.insert(cacheId, {videoUrl, tNow + kCacheTtlMs});
+                    cache->trackCache.insert(key, {videoUrl, tNow + kCacheTtlMs});
+                    saveIndexLocked();
+                    return;
+                }
+                if (missing) {
+                    QMutexLocker lock(&cache->mutex);
+                    cache->negativeCache.insert(cacheId);
+                }
+            }
+        };
+
+        probeCandidates(candidates, aspect, candidates.size());
+
+        // Sibling edition expansion: Apple search often hides Explicit editions in favor of Clean.
+        if (videoUrl.isEmpty() && !cancelled->load(std::memory_order_acquire)
+            && !cleanArtist.isEmpty() && !resolvedAlbumName.isEmpty()) {
+            const QStringList siblings = lookupSiblingAlbumsByArtist(cleanArtist, resolvedAlbumName, candidates, cancelled);
+            if (!siblings.isEmpty()) {
+                qInfo() << "[animated-art] trying sibling editions for" << resolvedAlbumName << ":" << siblings;
+                probeCandidates(siblings, aspect, siblings.size());
+                for (const QString &s : siblings)
+                    candidates.prepend(s); // prioritize Explicit siblings for square fallback too
+            }
+        }
+
+        // Tall -> square fallback for albums that only publish 1:1 animated artwork.
+        if (videoUrl.isEmpty() && !cancelled->load(std::memory_order_acquire)
+            && aspect == QLatin1String("tall") && !candidates.isEmpty()) {
+            probeCandidates(candidates, QStringLiteral("square"), 4);
+        }
+
+        if (cancelled->load(std::memory_order_acquire))
+            return;
+
+        if (candidates.isEmpty())
             qInfo() << "[animated-art] no album match for" << cleanTitle << cleanArtist;
-        if (albumId.isEmpty()) {
+
+        if (videoUrl.isEmpty() && allDefinitiveMissing) {
             QMutexLocker lock(&cache->mutex);
             cache->trackCache.insert(key, {QString(), tNow + kNegativeCacheTtlMs});
             saveIndexLocked();
-            lock.unlock();
-            deliver({});
-            return;
-        }
-
-        const QString cacheId = albumId + QLatin1Char('-') + aspect;
-        {
-            QMutexLocker lock(&cache->mutex);
-            if (cache->negativeCache.contains(cacheId)) {
-                cache->trackCache.insert(key, {QString(), tNow + kNegativeCacheTtlMs});
-                saveIndexLocked();
-                lock.unlock();
-                deliver({});
-                return;
-            }
-            const auto it = cache->urlCache.constFind(cacheId);
-            if (it != cache->urlCache.constEnd() && it->expiresAtMs > tNow && isCachedUrlValid(it->url)) {
-                const QString existing = it->url;
-                cache->trackCache.insert(key, {existing, it->expiresAtMs});
-                saveIndexLocked();
-                lock.unlock();
-                deliver(existing);
-                return;
-            }
-        }
-
-        QUrl url(QString::fromLatin1(kLyricsFlowRoot) + QStringLiteral("/animatedart"));
-        QUrlQuery q;
-        q.addQueryItem(QStringLiteral("album"), albumId);
-        q.addQueryItem(QStringLiteral("quality"), QStringLiteral("high"));
-        q.addQueryItem(QStringLiteral("aspect"), aspect);
-        url.setQuery(q);
-
-        const HttpJsonResult res = httpGetJson(url, cancelled);
-        if (cancelled->load(std::memory_order_acquire))
-            return;
-        qInfo() << "[animated-art] animatedart status" << res.status << "album" << albumId
-                << "hasMotion" << res.object.value(QStringLiteral("hasMotion")).toBool(false);
-
-        QString videoUrl;
-        bool missing = false;
-        if (res.status == 404) {
-            missing = true;
-        } else if (res.status == 200) {
-            if (res.object.value(QStringLiteral("hasMotion")).isBool()
-                && !res.object.value(QStringLiteral("hasMotion")).toBool()) {
-                missing = true;
-            } else if (res.object.value(QStringLiteral("hasMotion")).toBool(false)) {
-                const QString candidate = res.object.value(QStringLiteral("video")).toString().trimmed();
-                const QUrl parsed(candidate);
-                if (parsed.isValid() && parsed.scheme() == QLatin1String("https")
-                    && parsed.userName().isEmpty() && parsed.password().isEmpty()) {
-                    videoUrl = downloadHlsToLocalCache(parsed.toString(), cacheId, cancelled);
-                    if (videoUrl.isEmpty()) {
-                        qWarning() << "[animated-art] HLS local cache failed for" << parsed.toString();
-#ifndef Q_OS_ANDROID
-                        videoUrl = parsed.toString();
-#endif
-                    }
-                }
-            }
-        }
-
-        {
-            QMutexLocker lock(&cache->mutex);
-            if (missing)
-                cache->negativeCache.insert(cacheId);
-            if (!videoUrl.isEmpty())
-                cache->urlCache.insert(cacheId, {videoUrl, tNow + kCacheTtlMs});
-            if (!videoUrl.isEmpty() || missing) {
-                cache->trackCache.insert(key, {videoUrl, tNow + (missing ? kNegativeCacheTtlMs : kCacheTtlMs)});
-                saveIndexLocked();
-            }
         }
 
         if (!videoUrl.isEmpty())
-            qInfo() << "[animated-art] resolved" << aspect << "for" << cleanTitle << "->" << videoUrl;
-        deliver(videoUrl);
+            qInfo() << "[animated-art] resolved" << resolvedAspect << "for" << cleanTitle << "->" << videoUrl;
+        deliver(videoUrl, resolvedAspect);
     });
 
     m_liveThreads.append(worker);

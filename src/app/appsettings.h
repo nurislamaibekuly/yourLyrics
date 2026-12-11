@@ -34,7 +34,6 @@ class AppSettings : public QObject
     // Backdrop & Artwork
     Q_PROPERTY(bool backdropPulse READ backdropPulse WRITE setBackdropPulse NOTIFY backdropPulseChanged)
     Q_PROPERTY(bool desktopWallpaper READ desktopWallpaper WRITE setDesktopWallpaper NOTIFY desktopWallpaperChanged)
-    Q_PROPERTY(bool lockScreenWidget READ lockScreenWidget WRITE setLockScreenWidget NOTIFY lockScreenWidgetChanged)
     Q_PROPERTY(double loudnessGain READ loudnessGain WRITE setLoudnessGain NOTIFY loudnessGainChanged)
     Q_PROPERTY(bool animatedCovers READ animatedCovers WRITE setAnimatedCovers NOTIFY animatedCoversChanged)
     Q_PROPERTY(bool bleedArtwork READ bleedArtwork WRITE setBleedArtwork NOTIFY bleedArtworkChanged)
@@ -100,8 +99,6 @@ public:
     void setBackdropPulse(bool enabled);
     bool desktopWallpaper() const { return m_desktopWallpaper; }
     void setDesktopWallpaper(bool enabled);
-    bool lockScreenWidget() const { return m_lockScreenWidget; }
-    void setLockScreenWidget(bool enabled);
 
     double loudnessGain() const { return m_loudnessGain; }
     void setLoudnessGain(double gain);
@@ -167,7 +164,6 @@ signals:
     void pinnedChanged();
     void backdropPulseChanged();
     void desktopWallpaperChanged();
-    void lockScreenWidgetChanged();
     void loudnessGainChanged();
     void animatedCoversChanged();
     void bleedArtworkChanged();
@@ -216,7 +212,6 @@ private:
 
     bool m_backdropPulse = true;
     bool m_desktopWallpaper = false;
-    bool m_lockScreenWidget = false;
     double m_loudnessGain = 0.25;
     bool m_animatedCovers = true;
     bool m_bleedArtwork = false;

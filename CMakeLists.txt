@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(yourLyrics VERSION 0.7.0 LANGUAGES CXX)
+project(yourLyrics VERSION 0.7.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -213,7 +213,6 @@ qt_add_resources(yourLyrics "qml_sources"
         qml/chrome/ResizeHandles.qml
         qml/chrome/VolumePill.qml
         qml/chrome/WallpaperWindows.qml
-        qml/chrome/LockScreenWidget.qml
         qml/chrome/WindowChrome.qml
         qml/lyrics/LyricsColumn.qml
         qml/lyrics/LyricsSpinner.qml
@@ -262,12 +261,10 @@ endif()
 target_sources(yourLyrics PRIVATE
     src/ui/wallpaperhost.cpp
     src/ui/wallpaperhost.h
-    src/ui/lockscreenhost.cpp
-    src/ui/lockscreenhost.h
 )
 if(APPLE)
     enable_language(OBJCXX)
-    target_sources(yourLyrics PRIVATE src/ui/wallpaperhost_mac.mm src/ui/lockscreenhost_mac.mm)
+    target_sources(yourLyrics PRIVATE src/ui/wallpaperhost_mac.mm)
     target_link_libraries(yourLyrics PRIVATE "-framework AppKit")
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
     # Desktop wallpaper mode: X11 via xcb, Wayland via layer-shell (both optional)

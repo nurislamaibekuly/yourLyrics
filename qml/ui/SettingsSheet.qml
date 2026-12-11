@@ -1739,17 +1739,6 @@ SheetView {
                 }
 
                 SwitchRow {
-                    visible: lockScreenHost.supported && Qt.platform.os === "osx"
-                    label: "Now Playing on lock screen"
-                    checked: appSettings.lockScreenWidget
-                    onToggled: function (next) { appSettings.lockScreenWidget = next }
-                }
-
-                Divider {
-                    visible: lockScreenHost.supported && Qt.platform.os === "osx"
-                }
-
-                SwitchRow {
                     label: "Backdrop pulse"
                     checked: appSettings.backdropPulse
                     onToggled: function (next) { appSettings.backdropPulse = next }
