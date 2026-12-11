@@ -57,7 +57,7 @@ SheetView {
     property bool launchPending: false
 
     // Synchronous reactive screen coordinates locked to SheetView.sheetCardY on the exact same frame
-    readonly property real screenDpr: Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 2.0
+    readonly property real screenDpr: (Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 2.0) * appSettings.uiScale
     readonly property real _sceneScale: 1.0 - 0.08 * root.progress
     readonly property vector4d bgRect: Qt.vector4d(
         root.width * 0.5 * (1.0 - _sceneScale),

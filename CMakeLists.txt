@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(yourLyrics VERSION 0.6.9 LANGUAGES CXX)
+project(yourLyrics VERSION 0.7.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -43,6 +43,8 @@ qt_add_executable(yourLyrics
     src/media/artworkprovider.h
     src/media/loudnesstap.cpp
     src/media/loudnesstap.h
+    src/ui/helloimageprovider.cpp
+    src/ui/helloimageprovider.h
     src/ui/motioncurves.cpp
     src/ui/motioncurves.h
     src/ui/numerictextitem.cpp
@@ -110,6 +112,20 @@ else()
             "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/window-maximize.png"
             "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/window-restore.png"
             "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/window-pin.png"
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sf-filter.svg"
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sf-search.svg"
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sf-glass-clear.svg"
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sf-glass-clear-back.svg"
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sf-glass-clear-front.svg"
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sf-glass-tinted.svg"
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sf-glass-tinted-back.svg"
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sf-glass-tinted-front.svg"
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sf-chevron-left.svg"
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sf-xmark.svg"
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/preview/apple-park.jpg"
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/preview/architecture.jpg"
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/preview/pond.jpg"
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/preview/rainbow.jpg"
     )
 endif()
 
@@ -131,6 +147,7 @@ qt_add_shaders(yourLyrics "amlbg_shaders"
         assets/shaders/word_sweep.vert
         assets/shaders/word_sweep.frag
         assets/shaders/solarium_glass.frag
+        assets/shaders/hello_glass.frag
         assets/shaders/menu_lens.frag
         assets/shaders/artwork_mask.frag
         assets/shaders/extended_artwork.frag
@@ -139,6 +156,8 @@ qt_add_shaders(yourLyrics "amlbg_shaders"
         assets/shaders/share_pill.frag
         assets/shaders/share_stage_mask.frag
         assets/shaders/soft_shadow.frag
+        assets/shaders/header_blur.frag
+        assets/shaders/marquee_fade.frag
         assets/shaders/default_300es.vert
 )
 
@@ -177,6 +196,7 @@ qt_add_resources(yourLyrics "qt_assets"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/ios-device.svg"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/star.svg"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/star-filled.svg"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.icon/Assets/icon.svg"
 )
 
 qt_add_resources(yourLyrics "qml_sources"
@@ -193,6 +213,7 @@ qt_add_resources(yourLyrics "qml_sources"
         qml/chrome/ResizeHandles.qml
         qml/chrome/VolumePill.qml
         qml/chrome/WallpaperWindows.qml
+        qml/chrome/LockScreenWidget.qml
         qml/chrome/WindowChrome.qml
         qml/lyrics/LyricsColumn.qml
         qml/lyrics/LyricsSpinner.qml
@@ -213,6 +234,8 @@ qt_add_resources(yourLyrics "qml_sources"
         qml/solarium/SolariumMaterials.js
         qml/solarium/SolariumSprings.js
         qml/ui/AlertView.qml
+        qml/ui/HelloScreen.qml
+        qml/ui/HelloSetup.qml
         qml/ui/LyricsSheet.qml
         qml/ui/MenuView.qml
         qml/ui/SettingsSheet.qml
@@ -239,10 +262,12 @@ endif()
 target_sources(yourLyrics PRIVATE
     src/ui/wallpaperhost.cpp
     src/ui/wallpaperhost.h
+    src/ui/lockscreenhost.cpp
+    src/ui/lockscreenhost.h
 )
 if(APPLE)
     enable_language(OBJCXX)
-    target_sources(yourLyrics PRIVATE src/ui/wallpaperhost_mac.mm)
+    target_sources(yourLyrics PRIVATE src/ui/wallpaperhost_mac.mm src/ui/lockscreenhost_mac.mm)
     target_link_libraries(yourLyrics PRIVATE "-framework AppKit")
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
     # Desktop wallpaper mode: X11 via xcb, Wayland via layer-shell (both optional)

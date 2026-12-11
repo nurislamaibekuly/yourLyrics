@@ -19,8 +19,8 @@ Item {
         live: root.live
         mipmap: true
         smooth: true
-        textureSize: Qt.size(Math.max(1, Math.min(1024, root.sourceItem.width * Screen.devicePixelRatio)),
-                             Math.max(1, Math.min(2048, root.sourceItem.height * Screen.devicePixelRatio)))
+        textureSize: Qt.size(Math.max(1, Math.min(1024, root.sourceItem.width * Screen.devicePixelRatio * appSettings.uiScale)),
+                             Math.max(1, Math.min(2048, root.sourceItem.height * Screen.devicePixelRatio * appSettings.uiScale)))
     }
 
     ShaderEffect {

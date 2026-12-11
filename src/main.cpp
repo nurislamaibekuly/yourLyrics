@@ -16,9 +16,11 @@
 #else
 #include "media/mediaremotebackend.h"
 #endif
+#include "ui/helloimageprovider.h"
 #include "ui/motioncurves.h"
 #include "ui/numerictextitem.h"
 #include "ui/wallpaperhost.h"
+#include "ui/lockscreenhost.h"
 #include "ui/windowcontroller.h"
 
 #include <QColorSpace>
@@ -144,7 +146,7 @@ int main(int argc, char *argv[])
     }
     QGuiApplication::setApplicationName(QStringLiteral("yourLyrics"));
     QGuiApplication::setApplicationDisplayName(QStringLiteral("yourLyrics"));
-    QGuiApplication::setApplicationVersion(QStringLiteral("0.6.9"));
+    QGuiApplication::setApplicationVersion(QStringLiteral("0.7.0"));
     QGuiApplication::setOrganizationName(QStringLiteral("yourLyrics"));
     QGuiApplication::setOrganizationDomain(QStringLiteral("yourlyrics.necois.fun"));
     QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/shared/icon.png")));
@@ -155,6 +157,7 @@ int main(int argc, char *argv[])
 #endif
 
     qmlRegisterType<LyricLineItem>("YourLyrics", 1, 0, "LyricLineItem");
+    qmlRegisterType<LyricsSpringEngine>("YourLyrics", 1, 0, "LyricsSpringEngine");
     qmlRegisterType<NumericTextItem>("YourLyrics", 1, 0, "NumericTextItem");
 
     auto *artworkProvider = new ArtworkImageProvider();
@@ -163,7 +166,6 @@ int main(int argc, char *argv[])
 #ifdef Q_OS_ANDROID
     auto androidMedia = std::make_unique<AndroidMediaBackend>(artworkProvider);
     androidMedia->start();
-    loudnessTap.start();
     auto *backend = androidMedia.get();
 #else
     auto mediaRemote = std::make_unique<MediaRemoteBackend>(artworkProvider);
@@ -196,6 +198,7 @@ int main(int argc, char *argv[])
     MotionCurves motionCurves;
     WindowController windowController;
     WallpaperHost wallpaperHost;
+    LockScreenHost lockScreenHost;
     LyricsSpringEngine lyricsEngine;
     lyricsEngine.setLineBlur(appSettings.lineBlur());
     lyricsEngine.setLineScale(appSettings.lineScale());
@@ -206,6 +209,9 @@ int main(int argc, char *argv[])
 
     loudnessTap.setEnabled(appSettings.backdropPulse());
     loudnessTap.setGain(appSettings.loudnessGain());
+#ifdef Q_OS_ANDROID
+    loudnessTap.start();
+#endif
 
     QObject::connect(&appSettings, &AppSettings::lineBlurChanged, &lyricsEngine, [&appSettings, &lyricsEngine]() {
         lyricsEngine.setLineBlur(appSettings.lineBlur());
@@ -239,12 +245,14 @@ int main(int argc, char *argv[])
     // Declare engine AFTER context objects so QML tears down before they are destroyed.
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("artwork"), artworkProvider);
+    engine.addImageProvider(QStringLiteral("hello"), new HelloImageProvider());
 
     engine.rootContext()->setContextProperty(QStringLiteral("appSettings"), &appSettings);
     engine.rootContext()->setContextProperty(QStringLiteral("playerBackend"), backend);
     engine.rootContext()->setContextProperty(QStringLiteral("motionCurves"), &motionCurves);
     engine.rootContext()->setContextProperty(QStringLiteral("windowController"), &windowController);
     engine.rootContext()->setContextProperty(QStringLiteral("wallpaperHost"), &wallpaperHost);
+    engine.rootContext()->setContextProperty(QStringLiteral("lockScreenHost"), &lockScreenHost);
     engine.rootContext()->setContextProperty(QStringLiteral("lyricsEngine"), &lyricsEngine);
     engine.rootContext()->setContextProperty(QStringLiteral("loudnessTap"), &loudnessTap);
     engine.rootContext()->setContextProperty(QStringLiteral("animatedArtProvider"), &animatedArtProvider);
@@ -290,15 +298,21 @@ int main(int argc, char *argv[])
         }
     };
     hideAndroidStatusBar();
+    appSettings.refreshDisplayCornerRadius();
 
     if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0))) {
         window->setPersistentSceneGraph(false);
         window->setPersistentGraphics(false);
         AndroidMediaBackend *androidMediaPtr = androidMedia.get();
         LoudnessTap *loudnessPtr = &loudnessTap;
+        AppSettings *settingsPtr = &appSettings;
         auto backgrounded = std::make_shared<bool>(false);
+        QTimer::singleShot(250, window, [settingsPtr]() {
+            if (settingsPtr)
+                settingsPtr->refreshDisplayCornerRadius();
+        });
         QObject::connect(&app, &QGuiApplication::applicationStateChanged, window,
-            [window, androidMediaPtr, loudnessPtr, hideAndroidStatusBar, backgrounded](Qt::ApplicationState state) {
+            [window, androidMediaPtr, loudnessPtr, settingsPtr, hideAndroidStatusBar, backgrounded](Qt::ApplicationState state) {
                 if (state == Qt::ApplicationSuspended || state == Qt::ApplicationHidden) {
                     if (*backgrounded)
                         return;
@@ -320,6 +334,8 @@ int main(int argc, char *argv[])
                     const bool wasBackgrounded = *backgrounded;
                     *backgrounded = false;
                     hideAndroidStatusBar();
+                    if (settingsPtr)
+                        settingsPtr->refreshDisplayCornerRadius();
                     if (androidMediaPtr)
                         androidMediaPtr->setBackgrounded(false);
                     if (loudnessPtr) {

@@ -240,8 +240,8 @@ Item {
                 layer.enabled: true
                 layer.smooth: true
                 layer.textureSize: Qt.size(
-                    Math.max(1, Math.ceil(width * Screen.devicePixelRatio)),
-                    Math.max(1, Math.ceil(height * Screen.devicePixelRatio)))
+                    Math.max(1, Math.ceil(width * Screen.devicePixelRatio * appSettings.uiScale)),
+                    Math.max(1, Math.ceil(height * Screen.devicePixelRatio * appSettings.uiScale)))
                 layer.effect: ShaderEffect {
                     vertexShader: "qrc:/shaders/default_300es.vert.qsb"
                     fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
@@ -594,8 +594,8 @@ Item {
                     layer.enabled: rowItem.heading
                     layer.smooth: true
                     layer.textureSize: Qt.size(
-                        Math.max(1, Math.ceil(width * Screen.devicePixelRatio)),
-                        Math.max(1, Math.ceil(height * Screen.devicePixelRatio)))
+                        Math.max(1, Math.ceil(width * Screen.devicePixelRatio * appSettings.uiScale)),
+                        Math.max(1, Math.ceil(height * Screen.devicePixelRatio * appSettings.uiScale)))
                     layer.effect: ShaderEffect {
                         vertexShader: "qrc:/shaders/default_300es.vert.qsb"
                         fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
@@ -646,8 +646,8 @@ Item {
                     layer.enabled: rowItem.focusAmount < 0.48 && visible
                     layer.smooth: true
                     layer.textureSize: Qt.size(
-                        Math.max(1, Math.ceil(width * Screen.devicePixelRatio)),
-                        Math.max(1, Math.ceil(height * Screen.devicePixelRatio)))
+                        Math.max(1, Math.ceil(width * Screen.devicePixelRatio * appSettings.uiScale)),
+                        Math.max(1, Math.ceil(height * Screen.devicePixelRatio * appSettings.uiScale)))
                     layer.effect: ShaderEffect {
                         vertexShader: "qrc:/shaders/default_300es.vert.qsb"
                         fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
@@ -671,8 +671,8 @@ Item {
                     layer.enabled: rowItem.focusAmount < 0.48 && text.length > 0
                     layer.smooth: true
                     layer.textureSize: Qt.size(
-                        Math.max(1, Math.ceil(width * Screen.devicePixelRatio)),
-                        Math.max(1, Math.ceil(height * Screen.devicePixelRatio)))
+                        Math.max(1, Math.ceil(width * Screen.devicePixelRatio * appSettings.uiScale)),
+                        Math.max(1, Math.ceil(height * Screen.devicePixelRatio * appSettings.uiScale)))
                     layer.effect: ShaderEffect {
                         vertexShader: "qrc:/shaders/default_300es.vert.qsb"
                         fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
@@ -715,8 +715,8 @@ Item {
                     layer.enabled: rowItem.focusAmount < 0.48 && visible
                     layer.smooth: true
                     layer.textureSize: Qt.size(
-                        Math.max(1, Math.ceil(width * Screen.devicePixelRatio)),
-                        Math.max(1, Math.ceil(height * Screen.devicePixelRatio)))
+                        Math.max(1, Math.ceil(width * Screen.devicePixelRatio * appSettings.uiScale)),
+                        Math.max(1, Math.ceil(height * Screen.devicePixelRatio * appSettings.uiScale)))
                     layer.effect: ShaderEffect {
                         vertexShader: "qrc:/shaders/default_300es.vert.qsb"
                         fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
@@ -781,8 +781,8 @@ Item {
         layer.enabled: text.length > 0
         layer.smooth: true
         layer.textureSize: Qt.size(
-            Math.max(1, Math.ceil(width * Screen.devicePixelRatio)),
-            Math.max(1, Math.ceil(height * Screen.devicePixelRatio)))
+            Math.max(1, Math.ceil(width * Screen.devicePixelRatio * appSettings.uiScale)),
+            Math.max(1, Math.ceil(height * Screen.devicePixelRatio * appSettings.uiScale)))
         layer.effect: ShaderEffect {
             vertexShader: "qrc:/shaders/default_300es.vert.qsb"
             fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"

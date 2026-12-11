@@ -1,4 +1,5 @@
 #include "lyricsspringengine.h"
+#include "lyrics/lyricsparser.h"
 #include "lyriclineitem.h"
 
 #include <QDebug>
@@ -1513,4 +1514,9 @@ void LyricsSpringEngine::step(double position, bool playing)
 
     if (!anyActive && !playing && m_fillTails.isEmpty())
         setRunning(false);
+}
+
+QVariantList LyricsSpringEngine::parseLyricsText(const QString &text, const QString &formatHint) const
+{
+    return LyricsParser::parseLyrics(text, formatHint);
 }

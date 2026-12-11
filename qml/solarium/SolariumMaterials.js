@@ -50,20 +50,50 @@ function buildTintMatrix(tint, saturation, brightness) {
     return rows
 }
 
-// Gaussian frost radius (points) applied once to the whole capture.
-// 0 = no frost pass (lens-like materials keep per-pixel mip sampling).
-function frostRadius(preset) {
-    if (preset === "regular") return 18.0
+function _clamp01(v) {
+    return (v !== undefined && isFinite(v)) ? Math.max(0.0, Math.min(1.0, v)) : 0.5
+}
+
+function _lerp(a, b, t) {
+    return a + (b - a) * t
+}
+
+function _blendFaceRows(rows, tintRgb, amount) {
+    if (amount <= 0.0001) return rows
+    const inv = 1.0 - amount
+    return [
+        Qt.vector4d(rows[0].x * inv, rows[0].y * inv, rows[0].z * inv, rows[0].w * inv + tintRgb[0] * amount),
+        Qt.vector4d(rows[1].x * inv, rows[1].y * inv, rows[1].z * inv, rows[1].w * inv + tintRgb[1] * amount),
+        Qt.vector4d(rows[2].x * inv, rows[2].y * inv, rows[2].z * inv, rows[2].w * inv + tintRgb[2] * amount)
+    ]
+}
+
+function _lerpRows(a, b, t) {
+    return [
+        Qt.vector4d(_lerp(a[0].x, b[0].x, t), _lerp(a[0].y, b[0].y, t), _lerp(a[0].z, b[0].z, t), _lerp(a[0].w, b[0].w, t)),
+        Qt.vector4d(_lerp(a[1].x, b[1].x, t), _lerp(a[1].y, b[1].y, t), _lerp(a[1].z, b[1].z, t), _lerp(a[1].w, b[1].w, t)),
+        Qt.vector4d(_lerp(a[2].x, b[2].x, t), _lerp(a[2].y, b[2].y, t), _lerp(a[2].z, b[2].z, t), _lerp(a[2].w, b[2].w, t))
+    ]
+}
+
+// Broad Gaussian blurFill radius (points) applied once to the whole capture.
+// Refracted face sampling always reads crisp sourceTex with size-ramped blurRadius.
+function frostRadius(preset, glassAppearance) {
+    if (preset === "regular") return 16.0
     if (preset === "alert") return 14.0
     return 0.0
 }
 
-function resolve(preset, isDark, width, height, sourceWidth, sourceHeight, tintOverride) {
+function resolve(preset, isDark, width, height, sourceWidth, sourceHeight, tintOverride, glassAppearance, controlWidth, controlHeight) {
     const w = Math.max(1, width)
     const h = Math.max(1, height)
     const sw = Math.max(1, sourceWidth)
     const sh = Math.max(1, sourceHeight)
     const texelsPerPoint = Math.sqrt((sw * sh) / (w * h))
+    const appearance = _clamp01(glassAppearance)
+    const cw = (controlWidth !== undefined && controlWidth > 0) ? controlWidth : w
+    const ch = (controlHeight !== undefined && controlHeight > 0) ? controlHeight : h
+    const minDim = Math.min(cw, ch)
 
     if (preset === "thumb") {
         const tint = tintOverride || [0.9, 0.95, 1.0, 0.035]
@@ -276,43 +306,77 @@ function resolve(preset, isDark, width, height, sourceWidth, sourceHeight, tintO
         }
     }
 
-    // Default: "regular" — exact recovered Apple Liquid Glass platter recipe
-    const face = tintOverride ? buildTintMatrix(tintOverride, 1.0, 1.0)
-               : (isDark ? FACE_DARK : FACE_LIGHT)
+    // Default: "regular" — iOS 27 dual-layer Liquid Glass optical recipe:
+    // Sharp refracted backdrop (blurRadius = 4 * sizeRamp, 0pt for <= 64pt controls)
+    // blended with 16pt broad Gaussian blurFill modulated by glassAppearance (0 Clear / 0.5 Medium / 1 Tinted).
+    const sizeRamp = Math.max(0.0, Math.min(1.0, (minDim - 64.0) / 96.0))
+    const baseFace = tintOverride ? buildTintMatrix(tintOverride, 1.0, 1.0)
+                   : (isDark ? FACE_DARK : FACE_LIGHT)
+
+    let face = baseFace
+    let faceOp = 1.0
+    let bfLighten = isDark ? 0.0 : 0.90
+    let bfDarken = isDark ? 0.90 : 0.0
+    let bfNormal = 0.50
+
+    if (appearance < 0.4997) {
+        const u = Math.max(0.0, Math.min(1.0, appearance * 2.0))
+        const bfScale = 0.75 + 0.25 * u
+        bfLighten *= bfScale
+        bfDarken *= bfScale
+        bfNormal = (1.0 - u) * 0.25 + u * 0.50
+        faceOp = _lerp(0.72, 1.0, u)
+    } else if (appearance > 0.5003) {
+        const v = Math.max(0.0, Math.min(1.0, (appearance - 0.5) * 2.0))
+        const inv = 1.0 - v
+        bfLighten = inv * bfLighten + v * 0.90
+        bfDarken = inv * bfDarken + v * 0.90
+        bfNormal = inv * bfNormal + v * 1.0
+        const targetRgb = isDark ? [0.125, 0.125, 0.125] : [1.0, 1.0, 1.0]
+        face = _blendFaceRows(baseFace, targetRgb, 0.50 * v)
+    }
+
+    const innerH = Math.max(4.0, Math.min(0.25 * minDim, 20.0))
+    const innerRefract = Math.max(-0.5 * minDim, -60.0)
+    const outerH = Math.max(4.0, Math.min(0.20 * minDim, 16.0))
+    const outerRefract = Math.min(0.25 * minDim, 16.0)
+    const faceBlurPx = 4.0 * sizeRamp * texelsPerPoint
+    const maxLumaComp = isDark ? (0.6 - 0.2 * sizeRamp) : 0.0
+    const diffRimH = 8.0 * sizeRamp
+
     return {
         cornerRoundness: 4.0,
         pressGlow: 0.3,
-        innerRefractionAmount: -24.0,
-        innerRefractionInvH: 1.0 / 12.0,
-        outerRefractionAmount: 16.0,
-        outerRefractionInvH: 1.0 / 16.0,
+        innerRefractionAmount: innerRefract,
+        innerRefractionInvH: 1.0 / innerH,
+        outerRefractionAmount: outerRefract,
+        outerRefractionInvH: 1.0 / outerH,
         refractionThresh0: -1.0,
         refractionThresh1: 0.0,
-        refractionOpacity: 0.60009765625,
+        refractionOpacity: 0.6,
         hasOuterRefraction: 1.0,
-        // Face blur comes from the shared Gaussian frost pass (frostRadius)
-        blurRadius: 0.0,
+        blurRadius: faceBlurPx,
         blurAlpha: Qt.vector4d(1, 0.5, 0, -0.5),
-        blurDistance: Qt.vector4d(-24, -1, 0, 0),
+        blurDistance: Qt.vector4d(-0.5 * minDim, -1, 0, 0),
         blurFillEnabled: 1.0,
-        blurFillBlurRadius: 8.0 * texelsPerPoint,
-        blurFillLightenOpacity: isDark ? 0.0 : 0.89990234375,
-        blurFillDarkenOpacity: isDark ? 0.89990234375 : 0.0,
-        blurFillNormalOpacity: 0.5,
+        blurFillBlurRadius: 16.0 * texelsPerPoint,
+        blurFillLightenOpacity: bfLighten,
+        blurFillDarkenOpacity: bfDarken,
+        blurFillNormalOpacity: bfNormal,
         hasAberration: 0.0,
         aberrationAmount: 0.0,
-        invAberrationHeight: 1.0 / 12.0,
+        invAberrationHeight: 1.0 / innerH,
         aberrationDirection: Qt.vector2d(0, 1),
         faceCM0: face[0],
         faceCM1: face[1],
         faceCM2: face[2],
-        faceOpacity: 1.0,
-        faceMaxLumaComplement: isDark ? 0.4 : 0.0,
+        faceOpacity: faceOp,
+        faceMaxLumaComplement: maxLumaComp,
         preserveHue: 0.0,
         kfDirection: Qt.vector2d(1, 0),
         kfHeight: 2.0,
         kfSpread: isDark ? 0.2587890625 : -0.275634765625,
-        kfAmount: 0.5,
+        kfAmount: 0.40,
         kfEffectOffset: -2.0,
         kfColorBias: -0.25,
         wantsBiasCorrection: 1.0,
@@ -328,13 +392,13 @@ function resolve(preset, isDark, width, height, sourceWidth, sourceHeight, tintO
         hlFillColor: Qt.vector4d(1, 1, 1, 1),
         hlCurvature: 0.75,
         hlEffectOffset: 0.0,
-        hlDiffuseKeyHeight: 8.0,
-        hlDiffuseFillHeight: 8.0,
+        hlDiffuseKeyHeight: diffRimH,
+        hlDiffuseFillHeight: diffRimH,
         hlDiffuseKeySpread: 0.6156615614891052,
         hlDiffuseFillSpread: 0.6156615614891052,
         hlDiffuseKeyAmount: 11.333333015441895,
         hlDiffuseFillAmount: 11.333333015441895,
-        hlHasDiffuse: 1.0,
+        hlHasDiffuse: sizeRamp > 0.01 ? 1.0 : 0.0,
         hlEffectiveGain: 1.2000000476837158,
         hlGroupOpacity: 1.0,
         hlGroupBlend: 1.0,

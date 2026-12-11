@@ -87,6 +87,9 @@ public:
                                qreal lineSpacing = 24.0,
                                bool snapY = false);
     Q_INVOKABLE void updatePlayback(double position, bool playing, bool forceSeek = false);
+    // Parses TTML / QRC / LRC text into the line schema (used by the Hello
+    // setup's lyrics preview, which runs outside this engine).
+    Q_INVOKABLE QVariantList parseLyricsText(const QString &text, const QString &formatHint = QString()) const;
     Q_INVOKABLE void setContainerHovered(bool hovered);
     Q_INVOKABLE void setLineHovered(int index, bool hovered);
     Q_INVOKABLE void setLinePressed(int index, bool pressed);

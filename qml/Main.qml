@@ -82,7 +82,10 @@ Window {
     property string uiTheme: appSettings.uiTheme // "dark" | "light"
     property string uiStyle: appSettings.uiStyle // "auto" | "macos" | "ios" | "ipados" | "tvos"
     readonly property bool isLandscape: width > height
-    readonly property bool isTablet: Math.min(width, height) >= 600
+    readonly property real uiScale: appSettings.uiScale
+    readonly property real uiWidth: width / uiScale
+    readonly property real uiHeight: height / uiScale
+    readonly property bool isTablet: Math.min(uiWidth, uiHeight) >= 600
     readonly property string effectiveUiStyle: {
         if (uiStyle === "auto") {
             if (isAndroid) {
@@ -103,6 +106,18 @@ Window {
         return uiStyle
     }
     property bool liquidGlass: appSettings.liquidGlass
+    // First-launch Hello onboarding (ui/HelloScreen.qml). helloActive covers the
+    // intro and setup; helloMounted also spans its exit while the player reveals.
+    property bool helloActive: false
+    property bool helloMounted: false
+    property real helloRevealProgress: 1
+    property bool helloDeferredUpdateCheck: false
+    readonly property string helloInitialUiStyle: {
+        const styles = ["macos", "tvos", "ios", "ipados"]
+        if (styles.indexOf(uiStyle) >= 0) return uiStyle
+        if (effectiveUiStyle === "phone_landscape") return "ios"
+        return styles.indexOf(effectiveUiStyle) >= 0 ? effectiveUiStyle : "macos"
+    }
     property bool playbackSpaceHeld: false
     property bool maximized: visibility === Window.Maximized
     property bool fullscreen: visibility === Window.FullScreen
@@ -111,6 +126,14 @@ Window {
         : uiStyle === "ipados" ? Math.min(Math.min(width, 460) * 0.08, 64)
         : effectiveUiStyle === "ios" ? Math.min(Math.min(width, 460) * 0.14, 64)
         : appTheme.windowRadius
+    // Physical/display corner radius (in window dp): uses Android hardware
+    // RoundedCorner radius when available, falling back cleanly on older phones,
+    // and mirrors windowCornerRadius on desktop.
+    readonly property real displayCornerRadius: isAndroid
+        ? (appSettings.displayCornerRadius > 0
+            ? appSettings.displayCornerRadius
+            : (isAndroidTv ? 0 : Math.min(Math.min(width, 460) * 0.10, 44)))
+        : windowCornerRadius
     readonly property bool remoteNavigation: isAndroidTv || effectiveUiStyle === "tvos"
     property bool remoteFocusVisible: isAndroidTv
     property string remotePlayerTarget: "progress"
@@ -244,7 +267,7 @@ Window {
     Timer {
         id: controlsIdleTimer
         interval: 2500
-        running: mainWindow.controlsIdleEligible && !mainWindow.controlsIdle
+        running: mainWindow.controlsIdleEligible && !mainWindow.controlsIdle && !mainWindow.helloActive
         onTriggered: {
             if (mainWindow.controlsIdleEligible)
                 mainWindow.controlsIdle = true
@@ -281,6 +304,11 @@ Window {
     }
 
     Component.onCompleted: {
+        if (!appSettings.helloSeen) {
+            helloActive = true
+            helloMounted = true
+            helloRevealProgress = 0
+        }
         appSettings.setEffectiveUiStyle(effectiveUiStyle)
         if (!isAndroid) Qt.callLater(applyWindowStyle)
         if (pinned)
@@ -292,7 +320,77 @@ Window {
         interval: 3000
         running: true
         repeat: false
+        onTriggered: {
+            if (mainWindow.helloActive) {
+                mainWindow.helloDeferredUpdateCheck = true
+                return
+            }
+            updateChecker.check(false)
+        }
+    }
+
+    function applyHelloSettings(settings) {
+        liquidGlass = settings.liquidGlass
+        uiTheme = settings.theme
+        // Keep "auto" when the preselected (resolved) style was left as is.
+        if (uiStyle !== "auto" || settings.uiStyle !== helloInitialUiStyle)
+            uiStyle = settings.uiStyle
+        appSettings.glassAppearance = settings.glassAppearance
+        appSettings.fontFamily = settings.fontFamily
+        appSettings.lyricsWeight = settings.lyricsWeight
+        appSettings.lineBlur = settings.lineBlur
+        appSettings.lineScale = settings.lineScale
+        appSettings.animatedCovers = settings.animatedCovers
+        appSettings.bleedArtwork = settings.bleedArtwork
+        appSettings.backdropPulse = settings.backdropPulse
+    }
+
+    function beginHelloReveal() {
+        appSettings.helloSeen = true
+        helloActive = false
+        helloRevealAnimation.start()
+        shell.forceActiveFocus()
+        if (helloDeferredUpdateCheck) {
+            helloDeferredUpdateCheck = false
+            helloUpdateCheckTimer.start()
+        }
+    }
+
+    // The player scales and sharpens in as the Hello overlay zooms away.
+    SequentialAnimation {
+        id: helloRevealAnimation
+        PauseAnimation { duration: 140 }
+        NumberAnimation {
+            target: mainWindow
+            property: "helloRevealProgress"
+            from: 0
+            to: 1
+            duration: 900
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: [0.16, 1, 0.3, 1, 1, 1]
+        }
+    }
+
+    Timer {
+        id: helloUpdateCheckTimer
+        interval: 1200
         onTriggered: updateChecker.check(false)
+    }
+
+    // A layer.effect item's own opacity/scale are ignored, so they go on a child.
+    component HelloRevealEffect: Item {
+        property var source
+        property real progress: 1
+        MultiEffect {
+            anchors.fill: parent
+            source: parent.source
+            visible: parent.progress > 0
+            opacity: parent.progress
+            scale: 0.94 + 0.06 * parent.progress
+            blurEnabled: true
+            blurMax: 48
+            blur: 0.75 * (1 - parent.progress)
+        }
     }
 
     Connections {
@@ -373,6 +471,16 @@ Window {
         active: appSettings.desktopWallpaper && wallpaperHost.supported
             && Qt.platform.os !== "android" && Qt.platform.os !== "ios"
         sourceComponent: WallpaperWindows {
+            nowPlaying: playerBackend
+            theme: appTheme
+        }
+    }
+
+    // Now Playing card on the macOS lock screen
+    Loader {
+        active: appSettings.lockScreenWidget && lockScreenHost.supported
+            && Qt.platform.os === "osx"
+        sourceComponent: LockScreenWidget {
             nowPlaying: playerBackend
             theme: appTheme
         }
@@ -552,446 +660,493 @@ Window {
             event.accepted = true
         }
 
-        Rectangle {
-            id: pageMask
-            anchors.fill: parent
-            radius: mainWindow.windowCornerRadius > 0
-                ? mainWindow.windowCornerRadius
-                : 12 * mainWindow.sheetProgress
-            color: "white"
-            antialiasing: true
-            visible: false
-            layer.enabled: true
-            layer.smooth: true
-        }
-
+        // App-wide UI scale (Settings > UI Scaling). Content lays out in a
+        // logical size of window / uiScale and is scaled back up to fill the
+        // window; window resize handles stay in window coordinates.
         Item {
-            id: menuBackdropRoot
-            anchors.fill: parent
+            id: uiScaleRoot
+            width: shell.width / mainWindow.uiScale
+            height: shell.height / mainWindow.uiScale
+            scale: mainWindow.uiScale
+            transformOrigin: Item.TopLeft
+
+            Rectangle {
+                id: pageMask
+                anchors.fill: parent
+                radius: mainWindow.displayCornerRadius > 0
+                    ? mainWindow.displayCornerRadius / mainWindow.uiScale
+                    : 12 * mainWindow.sheetProgress
+                color: "white"
+                antialiasing: true
+                visible: false
+                layer.enabled: true
+                layer.smooth: true
+            }
 
             Item {
-                id: sceneRoot
+                id: menuBackdropRoot
                 anchors.fill: parent
-                enabled: !mainWindow.anySheetOpen
-                layer.enabled: mainWindow.sheetProgress > 0.001 || mainWindow.tvSettingsOpen
-                layer.smooth: true
-                layer.effect: MultiEffect {
-                    maskEnabled: !mainWindow.tvSettingsOpen
-                    blurEnabled: mainWindow.tvSettingsOpen
-                    blurMax: 64
-                    blurMultiplier: 1.8
-                    blur: Math.max(settingsSheet.fullScreenOpacity, lyricsSheet.fullScreenOpacity, updateSheet.fullScreenOpacity)
-                    autoPaddingEnabled: false
-                    maskSource: pageMask
-                    maskThresholdMin: 0.5
-                    maskSpreadAtMin: 1.0
-                }
-                transform: [
-                    Scale {
-                        origin.x: sceneRoot.width * 0.5
-                        origin.y: 0
-                        xScale: 1.0 - 0.08 * mainWindow.sheetProgress
-                        yScale: 1.0 - 0.08 * mainWindow.sheetProgress
-                    },
-                    Translate {
-                        y: 8.0 * mainWindow.sheetProgress
-                    }
-                ]
 
-                Backdrop {
-                    id: backdrop
-                    objectName: "backdrop"
+                Item {
+                    id: sceneRoot
                     anchors.fill: parent
-                    uiStyle: mainWindow.effectiveUiStyle
-                    forcePortrait: mainWindow.effectiveUiStyle === "ios"
-                    nowPlaying: playerBackend
-                    lyricsVisible: mainWindow.lyricsVisible
-                    theme: appTheme
-                }
-
-                // Passive activity watchers to wake iOS/tvOS auto-hidden controls on real pointer/touch/wheel activity
-                HoverHandler {
-                    property bool hasLast: false
-                    property real lastX: -1
-                    property real lastY: -1
-                    onHoveredChanged: if (!hovered) hasLast = false
-                    onPointChanged: {
-                        if (!hovered) return
-                        const px = point.position.x
-                        const py = point.position.y
-                        if (!hasLast) {
-                            lastX = px
-                            lastY = py
-                            hasLast = true
-                            return
+                    enabled: !mainWindow.anySheetOpen
+                    layer.enabled: mainWindow.sheetProgress > 0.001 || mainWindow.tvSettingsOpen
+                    layer.smooth: true
+                    layer.effect: MultiEffect {
+                        maskEnabled: !mainWindow.tvSettingsOpen
+                        blurEnabled: mainWindow.tvSettingsOpen
+                        blurMax: 64
+                        blurMultiplier: 1.8
+                        blur: Math.max(settingsSheet.fullScreenOpacity, lyricsSheet.fullScreenOpacity, updateSheet.fullScreenOpacity)
+                        autoPaddingEnabled: false
+                        maskSource: pageMask
+                        maskThresholdMin: 0.5
+                        maskSpreadAtMin: 1.0
+                    }
+                    transform: [
+                        Scale {
+                            origin.x: sceneRoot.width * 0.5
+                            origin.y: 0
+                            xScale: 1.0 - 0.08 * mainWindow.sheetProgress
+                            yScale: 1.0 - 0.08 * mainWindow.sheetProgress
+                        },
+                        Translate {
+                            y: 8.0 * mainWindow.sheetProgress
                         }
-                        if (Math.hypot(px - lastX, py - lastY) > 2) {
-                            lastX = px
-                            lastY = py
+                    ]
+
+                    Backdrop {
+                        id: backdrop
+                        objectName: "backdrop"
+                        anchors.fill: parent
+                        uiStyle: mainWindow.effectiveUiStyle
+                        forcePortrait: mainWindow.effectiveUiStyle === "ios"
+                        nowPlaying: playerBackend
+                        lyricsVisible: mainWindow.lyricsVisible
+                        theme: appTheme
+                    }
+
+                    // Passive activity watchers to wake iOS/tvOS auto-hidden controls on real pointer/touch/wheel activity
+                    HoverHandler {
+                        property bool hasLast: false
+                        property real lastX: -1
+                        property real lastY: -1
+                        onHoveredChanged: if (!hovered) hasLast = false
+                        onPointChanged: {
+                            if (!hovered) return
+                            const px = point.position.x
+                            const py = point.position.y
+                            if (!hasLast) {
+                                lastX = px
+                                lastY = py
+                                hasLast = true
+                                return
+                            }
+                            if (Math.hypot(px - lastX, py - lastY) > 2) {
+                                lastX = px
+                                lastY = py
+                                mainWindow.wakeIosControls()
+                            }
+                        }
+                    }
+                    PointHandler {
+                        target: null
+                        grabPermissions: PointerHandler.TakeOverForbidden
+                        onActiveChanged: if (active) mainWindow.wakeIosControls()
+                    }
+                    WheelHandler {
+                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                        onWheel: function (event) {
+                            event.accepted = false
                             mainWindow.wakeIosControls()
                         }
                     }
-                }
-                PointHandler {
-                    target: null
-                    grabPermissions: PointerHandler.TakeOverForbidden
-                    onActiveChanged: if (active) mainWindow.wakeIosControls()
-                }
-                WheelHandler {
-                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                    onWheel: function (event) {
-                        event.accepted = false
-                        mainWindow.wakeIosControls()
-                    }
-                }
 
-                component RemoteRing: Rectangle {
-                    property bool active: false
-                    anchors.fill: parent
-                    anchors.margins: -4
-                    color: "transparent"
-                    border.color: "#f5f6ff"
-                    border.width: 2
-                    radius: Math.min(height * 0.42, 11)
-                    antialiasing: true
-                    opacity: active ? 1.0 : 0.0
-                    visible: opacity > 0.001
-                    Behavior on opacity {
-                        NumberAnimation {
-                            duration: 220
-                            easing.type: Easing.BezierSpline
-                            easing.bezierCurve: [0.22, 1, 0.36, 1, 1, 1]
-                        }
-                    }
-                }
-
-                RemoteRing {
-                    parent: playerColumn.remoteProgressBar
-                    anchors.topMargin: 4
-                    anchors.bottomMargin: 4
-                    active: mainWindow.showPlayerRemoteFocus && mainWindow.remotePlayerTarget === "progress"
-                }
-
-                PlayerColumn {
-                    id: playerColumn
-                    objectName: "playerColumn"
-                    anchors.fill: parent
-                    nowPlaying: playerBackend
-                    theme: appTheme
-                    backdropSource: backdrop
-                    appWindow: mainWindow
-                    uiStyle: mainWindow.effectiveUiStyle
-                    lyricsVisible: mainWindow.lyricsVisible
-                    iosControlsIdle: mainWindow.iosControlsIdle
-                    tvosControlsIdle: mainWindow.tvosControlsIdle
-                    menuFocused: mainWindow.showPlayerRemoteFocus && mainWindow.remotePlayerTarget === "menu"
-                    menuView: appMenuView
-                    onOpenSettings: settingsSheet.present()
-                    onOpenLyrics: lyricsSheet.present()
-                    onToggleLyrics: {
-                        mainWindow.lyricsVisible = !mainWindow.lyricsVisible
-                        mainWindow.wakeIosControls()
-                    }
-                    z: 4
-                }
-
-                LyricsColumn {
-                    id: lyricsColumn
-                    objectName: "lyricsColumn"
-                    readonly property real iosCluster: Math.min(mainWindow.width, 460)
-                    readonly property real iosInset: mainWindow.width * 0.085
-                    readonly property real iosHeaderBottom: mainWindow.height * 0.08 + iosCluster * 0.174 + 16
-                    uiStyle: mainWindow.effectiveUiStyle
-                    controlsIdle: mainWindow.controlsIdle
-                    x: {
-                        if (uiStyle === "ios") return Math.round(iosInset)
-                        if (uiStyle === "phone_landscape") return Math.round(playerColumn.phoneRightX)
-                        if (uiStyle === "ipados") return Math.round(mainWindow.width * 0.485)
-                        if (uiStyle === "tvos") return Math.round(mainWindow.width * 0.4375)
-                        return Math.round(mainWindow.width * 0.5 + appTheme.lyricsLeftInset)
-                    }
-                    y: {
-                        if (uiStyle === "ios") return Math.round(iosHeaderBottom)
-                        if (uiStyle === "phone_landscape") return Math.round(playerColumn.phoneLyricsTop)
-                        if (uiStyle === "ipados" || uiStyle === "tvos") return 0
-                        return appTheme.titlebarHeight
-                    }
-                    width: {
-                        if (uiStyle === "ios") return Math.round(mainWindow.width * 0.83)
-                        if (uiStyle === "phone_landscape") return Math.round(playerColumn.phoneRightW)
-                        if (uiStyle === "ipados") return Math.round(mainWindow.width * 0.44 - 16)
-                        if (uiStyle === "tvos") return Math.round(mainWindow.width * 0.49)
-                        return Math.round(mainWindow.width * appTheme.lyricsWidthRatio)
-                    }
-                    height: {
-                        if (uiStyle === "ios") return Math.max(140, Math.round(mainWindow.height - iosHeaderBottom))
-                        if (uiStyle === "phone_landscape") return Math.round(playerColumn.phoneLyricsHeight)
-                        if (uiStyle === "ipados" || uiStyle === "tvos") return mainWindow.height
-                        return mainWindow.height - appTheme.titlebarHeight
-                    }
-                    nowPlaying: playerBackend
-                    theme: appTheme
-                    windowWidth: mainWindow.width
-                    windowHeight: mainWindow.height
-                    showPronunciation: mainWindow.showPronunciation
-                    showTranslation: mainWindow.showTranslation
-                    onShareLyricRequested: function (lineIndex, sourceGeom) {
-                        if (!mainWindow.anySheetOpen)
-                            shareLyricsSheet.openForLine(lineIndex, sourceGeom)
-                    }
-                    transformOrigin: Item.Center
-                    opacity: 1
-                    scale: 1
-                    visible: opacity > 0.001
-                    enabled: mainWindow.lyricsVisible
-                    z: 3
-
-                    Connections {
-                        target: mainWindow
-                        function onLyricsVisibleChanged() {
-                            console.log("[anim] lyricsVisible -> " + mainWindow.lyricsVisible)
-                            lyricsShowAnim.stop()
-                            lyricsHideAnim.stop()
-                            if (mainWindow.lyricsVisible)
-                                lyricsShowAnim.start()
-                            else
-                                lyricsHideAnim.start()
+                    component RemoteRing: Rectangle {
+                        property bool active: false
+                        anchors.fill: parent
+                        anchors.margins: -4
+                        color: "transparent"
+                        border.color: "#f5f6ff"
+                        border.width: 2
+                        radius: Math.min(height * 0.42, 11)
+                        antialiasing: true
+                        opacity: active ? 1.0 : 0.0
+                        visible: opacity > 0.001
+                        Behavior on opacity {
+                            NumberAnimation {
+                                duration: 220
+                                easing.type: Easing.BezierSpline
+                                easing.bezierCurve: [0.22, 1, 0.36, 1, 1, 1]
+                            }
                         }
                     }
 
-                    // Show: 100ms delay so the player column leads, then 500ms cubic-bezier(0.22, 1, 0.36, 1).
-                    SequentialAnimation {
-                        id: lyricsShowAnim
-                        PauseAnimation { duration: mainWindow.effectiveUiStyle === "phone_landscape" ? 0 : appTheme.toggleDelay }
+                    RemoteRing {
+                        parent: playerColumn.remoteProgressBar
+                        anchors.topMargin: 4
+                        anchors.bottomMargin: 4
+                        active: mainWindow.showPlayerRemoteFocus && mainWindow.remotePlayerTarget === "progress"
+                    }
+
+                    PlayerColumn {
+                        id: playerColumn
+                        layer.enabled: mainWindow.helloRevealProgress < 1
+                        layer.effect: HelloRevealEffect { progress: mainWindow.helloRevealProgress }
+                        objectName: "playerColumn"
+                        anchors.fill: parent
+                        nowPlaying: playerBackend
+                        theme: appTheme
+                        backdropSource: backdrop
+                        appWindow: mainWindow
+                        uiStyle: mainWindow.effectiveUiStyle
+                        lyricsVisible: mainWindow.lyricsVisible
+                        iosControlsIdle: mainWindow.iosControlsIdle
+                        tvosControlsIdle: mainWindow.tvosControlsIdle
+                        menuFocused: mainWindow.showPlayerRemoteFocus && mainWindow.remotePlayerTarget === "menu"
+                        menuView: appMenuView
+                        onOpenSettings: settingsSheet.present()
+                        onOpenLyrics: lyricsSheet.present()
+                        onToggleLyrics: {
+                            mainWindow.lyricsVisible = !mainWindow.lyricsVisible
+                            mainWindow.wakeIosControls()
+                        }
+                        z: 4
+                    }
+
+                    LyricsColumn {
+                        id: lyricsColumn
+                        layer.enabled: mainWindow.helloRevealProgress < 1
+                        layer.effect: HelloRevealEffect { progress: mainWindow.helloRevealProgress }
+                        objectName: "lyricsColumn"
+                        readonly property real iosCluster: Math.min(mainWindow.uiWidth, 460)
+                        readonly property real iosInset: mainWindow.uiWidth * 0.085
+                        readonly property real iosHeaderBottom: mainWindow.uiHeight * 0.08 + iosCluster * 0.174 + 16
+                        uiStyle: mainWindow.effectiveUiStyle
+                        controlsIdle: mainWindow.controlsIdle
+                        x: {
+                            if (uiStyle === "ios") return Math.round(iosInset)
+                            if (uiStyle === "phone_landscape") return Math.round(playerColumn.phoneRightX)
+                            if (uiStyle === "ipados") return Math.round(mainWindow.uiWidth * 0.485)
+                            if (uiStyle === "tvos") return Math.round(mainWindow.uiWidth * 0.4375)
+                            return Math.round(mainWindow.uiWidth * 0.5 + appTheme.lyricsLeftInset)
+                        }
+                        y: {
+                            if (uiStyle === "ios") return Math.round(iosHeaderBottom)
+                            if (uiStyle === "phone_landscape") return Math.round(playerColumn.phoneLyricsTop)
+                            if (uiStyle === "ipados" || uiStyle === "tvos") return 0
+                            return appTheme.titlebarHeight
+                        }
+                        width: {
+                            if (uiStyle === "ios") return Math.round(mainWindow.uiWidth * 0.83)
+                            if (uiStyle === "phone_landscape") return Math.round(playerColumn.phoneRightW)
+                            if (uiStyle === "ipados") return Math.round(mainWindow.uiWidth * 0.44 - 16)
+                            if (uiStyle === "tvos") return Math.round(mainWindow.uiWidth * 0.49)
+                            return Math.round(mainWindow.uiWidth * appTheme.lyricsWidthRatio)
+                        }
+                        height: {
+                            if (uiStyle === "ios") return Math.max(140, Math.round(mainWindow.uiHeight - iosHeaderBottom))
+                            if (uiStyle === "phone_landscape") return Math.round(playerColumn.phoneLyricsHeight)
+                            if (uiStyle === "ipados" || uiStyle === "tvos") return mainWindow.uiHeight
+                            return mainWindow.uiHeight - appTheme.titlebarHeight
+                        }
+                        nowPlaying: playerBackend
+                        theme: appTheme
+                        windowWidth: mainWindow.uiWidth
+                        windowHeight: mainWindow.uiHeight
+                        showPronunciation: mainWindow.showPronunciation
+                        showTranslation: mainWindow.showTranslation
+                        onShareLyricRequested: function (lineIndex, sourceGeom) {
+                            if (mainWindow.anySheetOpen)
+                                return
+                            // Window coordinates -> the scaled UI root the sheet lives in.
+                            const geom = {}
+                            for (const key in sourceGeom)
+                                geom[key] = sourceGeom[key] / mainWindow.uiScale
+                            shareLyricsSheet.openForLine(lineIndex, geom)
+                        }
+                        transformOrigin: Item.Center
+                        opacity: 1
+                        scale: 1
+                        visible: opacity > 0.001
+                        enabled: mainWindow.lyricsVisible
+                        z: 3
+
+                        Connections {
+                            target: mainWindow
+                            function onLyricsVisibleChanged() {
+                                console.log("[anim] lyricsVisible -> " + mainWindow.lyricsVisible)
+                                lyricsShowAnim.stop()
+                                lyricsHideAnim.stop()
+                                if (mainWindow.lyricsVisible)
+                                    lyricsShowAnim.start()
+                                else
+                                    lyricsHideAnim.start()
+                            }
+                        }
+
+                        // Show: 100ms delay so the player column leads, then 500ms cubic-bezier(0.22, 1, 0.36, 1).
+                        SequentialAnimation {
+                            id: lyricsShowAnim
+                            PauseAnimation { duration: mainWindow.effectiveUiStyle === "phone_landscape" ? 0 : appTheme.toggleDelay }
+                            ParallelAnimation {
+                                NumberAnimation {
+                                    target: lyricsColumn
+                                    property: "opacity"
+                                    to: 1
+                                    duration: appTheme.toggleDuration
+                                    easing.type: Easing.BezierSpline
+                                    easing.bezierCurve: [0.22, 1, 0.36, 1, 1, 1]
+                                }
+                                NumberAnimation {
+                                    target: lyricsColumn
+                                    property: "scale"
+                                    to: 1
+                                    duration: appTheme.toggleDuration
+                                    easing.type: Easing.BezierSpline
+                                    easing.bezierCurve: [0.22, 1, 0.36, 1, 1, 1]
+                                }
+                            }
+                        }
+
+                        // Hide: 0ms delay, 200ms cubic-bezier(0.22, 1, 0.36, 1) to scale 0.95 & opacity 0.
                         ParallelAnimation {
+                            id: lyricsHideAnim
                             NumberAnimation {
                                 target: lyricsColumn
                                 property: "opacity"
-                                to: 1
-                                duration: appTheme.toggleDuration
+                                to: 0
+                                // Portrait iOS: lyrics vanish almost at once as the artwork expands
+                                duration: mainWindow.effectiveUiStyle === "ios" ? 60 : appTheme.toggleDisableDuration
                                 easing.type: Easing.BezierSpline
                                 easing.bezierCurve: [0.22, 1, 0.36, 1, 1, 1]
                             }
                             NumberAnimation {
                                 target: lyricsColumn
                                 property: "scale"
-                                to: 1
-                                duration: appTheme.toggleDuration
+                                to: 0.95
+                                duration: appTheme.toggleDisableDuration
                                 easing.type: Easing.BezierSpline
                                 easing.bezierCurve: [0.22, 1, 0.36, 1, 1, 1]
                             }
                         }
                     }
 
-                    // Hide: 0ms delay, 200ms cubic-bezier(0.22, 1, 0.36, 1) to scale 0.95 & opacity 0.
-                    ParallelAnimation {
-                        id: lyricsHideAnim
-                        NumberAnimation {
-                            target: lyricsColumn
-                            property: "opacity"
-                            to: 0
-                            // Portrait iOS: lyrics vanish almost at once as the artwork expands
-                            duration: mainWindow.effectiveUiStyle === "ios" ? 60 : appTheme.toggleDisableDuration
-                            easing.type: Easing.BezierSpline
-                            easing.bezierCurve: [0.22, 1, 0.36, 1, 1, 1]
+                    LyricsPill {
+                        id: lyricsPill
+                        layer.enabled: mainWindow.helloRevealProgress < 1
+                        layer.effect: HelloRevealEffect { progress: mainWindow.helloRevealProgress }
+                        opacity: mainWindow.tvosControlsIdle ? 0.0 : 1.0
+                        Behavior on opacity {
+                            enabled: mainWindow.effectiveUiStyle === "tvos"
+                            NumberAnimation { duration: 300; easing.type: Easing.InOutQuad }
                         }
-                        NumberAnimation {
-                            target: lyricsColumn
-                            property: "scale"
-                            to: 0.95
-                            duration: appTheme.toggleDisableDuration
-                            easing.type: Easing.BezierSpline
-                            easing.bezierCurve: [0.22, 1, 0.36, 1, 1, 1]
+                        visible: mainWindow.effectiveUiStyle !== "ios" && mainWindow.effectiveUiStyle !== "phone_landscape" && opacity > 0.001
+                        enabled: !mainWindow.tvosControlsIdle
+                        uiStyle: mainWindow.effectiveUiStyle
+                        x: {
+                            if (uiStyle === "tvos") return Math.round(parent.width * 0.958 - width)
+                            return parent.width - width - 8
                         }
+                        y: {
+                            if (uiStyle === "tvos") return Math.round(parent.height * 0.962 - height)
+                            return parent.height - height - 8
+                        }
+                        backdropSource: backdrop
+                        liquidGlass: mainWindow.liquidGlass
+                        windowHeight: mainWindow.uiHeight
+                        tvButtonSize: playerColumn.remoteMenuButton.height
+                        lyricsVisible: mainWindow.lyricsVisible
+                        translationAvailable: mainWindow.hasTtmlAnnotations
+                        translationEnabled: mainWindow.showPronunciation || mainWindow.showTranslation
+                        lyricsFocused: mainWindow.showPlayerRemoteFocus && mainWindow.remotePlayerTarget === "lyrics"
+                        translationFocused: mainWindow.showPlayerRemoteFocus && mainWindow.remotePlayerTarget === "translation"
+                        theme: appTheme
+                        onToggleLyrics: mainWindow.lyricsVisible = !mainWindow.lyricsVisible
+                        onOpenTranslateMenu: function (anchor) { mainWindow.openTranslateMenu(anchor, "top-end") }
+                        z: 16
+                    }
+
+                    IosBottomBar {
+                        id: iosBottomBar
+                        layer.enabled: mainWindow.helloRevealProgress < 1
+                        layer.effect: HelloRevealEffect { progress: mainWindow.helloRevealProgress }
+                        visible: mainWindow.effectiveUiStyle === "ios" || mainWindow.effectiveUiStyle === "phone_landscape"
+                        anchors.fill: parent
+                        theme: appTheme
+                        lyricsVisible: mainWindow.lyricsVisible
+                        translationAvailable: mainWindow.hasTtmlAnnotations
+                        translationEnabled: mainWindow.showPronunciation || mainWindow.showTranslation
+                        controlsIdle: mainWindow.iosControlsIdle
+                        isAndroid: mainWindow.isAndroid
+                        phoneLandscape: mainWindow.effectiveUiStyle === "phone_landscape"
+                        barX: playerColumn.phoneRightX
+                        barWidth: playerColumn.phoneRightW
+                        barCenterY: playerColumn.phoneActionsY
+                        progressTop: playerColumn.remoteProgressBar.y
+                        windowWidth: mainWindow.uiWidth
+                        windowHeight: mainWindow.uiHeight
+                        onToggleLyrics: mainWindow.lyricsVisible = !mainWindow.lyricsVisible
+                        onOpenTranslateMenu: function (anchor) { mainWindow.openTranslateMenu(anchor, "top-start") }
+                        z: 16
+                    }
+
+                    VolumePill {
+                        id: volumePill
+                        visible: mainWindow.effectiveUiStyle === "macos" && !mainWindow.helloActive
+                        layer.enabled: mainWindow.helloRevealProgress < 1
+                        layer.effect: HelloRevealEffect { progress: mainWindow.helloRevealProgress }
+                        anchors.top: parent.top
+                        anchors.right: parent.right
+                        anchors.topMargin: 8
+                        anchors.rightMargin: 8
+                        backdropSource: backdrop
+                        liquidGlass: mainWindow.liquidGlass
+                        value: playerBackend.volume
+                        theme: appTheme
+                        onVolumeChanged: function (fraction) { playerBackend.setVolume(fraction) }
+                        z: 60
+                    }
+
+                    Loader {
+                        id: helloLoader
+                        anchors.fill: parent
+                        active: mainWindow.helloMounted
+                        // Above the window chrome and volume pill: only the backdrop shows.
+                        z: 66
+                        sourceComponent: HelloScreen {
+                            backdropSource: backdrop
+                            theme: appTheme
+                            appWindow: mainWindow.isAndroid ? null : mainWindow
+                        fontResolver: mainWindow.resolvedFontFamily
+                            initialUiStyle: mainWindow.helloInitialUiStyle
+                            initialTheme: mainWindow.uiTheme
+                            initialLiquidGlass: mainWindow.liquidGlass
+                            onSetupFinished: function (settings) { mainWindow.applyHelloSettings(settings) }
+                            onDismissStarted: mainWindow.beginHelloReveal()
+                            onFinished: mainWindow.helloMounted = false
+                        }
+                        onLoaded: item.forceActiveFocus()
+                    }
+
+                    WindowChrome {
+                        visible: !mainWindow.isAndroid
+                        anchors.fill: parent
+                        window: mainWindow
+                        appWindow: mainWindow
+                        theme: appTheme
+                        z: 50
+                    }
+
+                    // When iOS/tvOS controls are auto-hidden, hide the cursor and block
+                    // hover/clicks on underlying controls & lyrics until real user activity.
+                    MouseArea {
+                        id: idleShield
+                        anchors.fill: parent
+                        visible: mainWindow.controlsIdle
+                        enabled: visible
+                        hoverEnabled: true
+                        acceptedButtons: Qt.AllButtons
+                        cursorShape: Qt.BlankCursor
+                        property bool hasAnchor: false
+                        property real anchorX: 0
+                        property real anchorY: 0
+                        onVisibleChanged: hasAnchor = false
+                        onPositionChanged: function (mouse) {
+                            if (!hasAnchor) {
+                                anchorX = mouse.x
+                                anchorY = mouse.y
+                                hasAnchor = true
+                                return
+                            }
+                            if (Math.hypot(mouse.x - anchorX, mouse.y - anchorY) > 3)
+                                mainWindow.wakeIosControls()
+                        }
+                        onPressed: mainWindow.wakeIosControls()
+                        onWheel: mainWindow.wakeIosControls()
+                        z: 65
+                    }
+
+                    // Dims the scaled-back page under a presented SheetView (matching .sheetview__dim)
+                    Rectangle {
+                        anchors.fill: parent
+                        color: "#000000"
+                        opacity: 0.3 * mainWindow.sheetProgress
+                        visible: opacity > 0.001
+                        z: 70
                     }
                 }
 
-                LyricsPill {
-                    id: lyricsPill
-                    opacity: mainWindow.tvosControlsIdle ? 0.0 : 1.0
-                    Behavior on opacity {
-                        enabled: mainWindow.effectiveUiStyle === "tvos"
-                        NumberAnimation { duration: 300; easing.type: Easing.InOutQuad }
-                    }
-                    visible: mainWindow.effectiveUiStyle !== "ios" && mainWindow.effectiveUiStyle !== "phone_landscape" && opacity > 0.001
-                    enabled: !mainWindow.tvosControlsIdle
-                    uiStyle: mainWindow.effectiveUiStyle
-                    x: {
-                        if (uiStyle === "tvos") return Math.round(parent.width * 0.958 - width)
-                        return parent.width - width - 8
-                    }
-                    y: {
-                        if (uiStyle === "tvos") return Math.round(parent.height * 0.962 - height)
-                        return parent.height - height - 8
-                    }
-                    backdropSource: backdrop
-                    liquidGlass: mainWindow.liquidGlass
-                    windowHeight: mainWindow.height
-                    tvButtonSize: playerColumn.remoteMenuButton.height
-                    lyricsVisible: mainWindow.lyricsVisible
-                    translationAvailable: mainWindow.hasTtmlAnnotations
-                    translationEnabled: mainWindow.showPronunciation || mainWindow.showTranslation
-                    lyricsFocused: mainWindow.showPlayerRemoteFocus && mainWindow.remotePlayerTarget === "lyrics"
-                    translationFocused: mainWindow.showPlayerRemoteFocus && mainWindow.remotePlayerTarget === "translation"
+                SettingsSheet {
+                    id: settingsSheet
+                    objectName: "settingsSheet"
                     theme: appTheme
-                    onToggleLyrics: mainWindow.lyricsVisible = !mainWindow.lyricsVisible
-                    onOpenTranslateMenu: function (anchor) { mainWindow.openTranslateMenu(anchor, "top-end") }
-                    z: 16
-                }
-
-                IosBottomBar {
-                    id: iosBottomBar
-                    visible: mainWindow.effectiveUiStyle === "ios" || mainWindow.effectiveUiStyle === "phone_landscape"
-                    anchors.fill: parent
-                    theme: appTheme
-                    lyricsVisible: mainWindow.lyricsVisible
-                    translationAvailable: mainWindow.hasTtmlAnnotations
-                    translationEnabled: mainWindow.showPronunciation || mainWindow.showTranslation
-                    controlsIdle: mainWindow.iosControlsIdle
-                    isAndroid: mainWindow.isAndroid
-                    phoneLandscape: mainWindow.effectiveUiStyle === "phone_landscape"
-                    barX: playerColumn.phoneRightX
-                    barWidth: playerColumn.phoneRightW
-                    barCenterY: playerColumn.phoneActionsY
-                    progressTop: playerColumn.remoteProgressBar.y
-                    windowWidth: mainWindow.width
-                    windowHeight: mainWindow.height
-                    onToggleLyrics: mainWindow.lyricsVisible = !mainWindow.lyricsVisible
-                    onOpenTranslateMenu: function (anchor) { mainWindow.openTranslateMenu(anchor, "top-start") }
-                    z: 16
-                }
-
-                VolumePill {
-                    id: volumePill
-                    visible: mainWindow.effectiveUiStyle === "macos"
-                    anchors.top: parent.top
-                    anchors.right: parent.right
-                    anchors.topMargin: 8
-                    anchors.rightMargin: 8
-                    backdropSource: backdrop
-                    liquidGlass: mainWindow.liquidGlass
-                    value: playerBackend.volume
-                    theme: appTheme
-                    onVolumeChanged: function (fraction) { playerBackend.setVolume(fraction) }
-                    z: 60
-                }
-
-                WindowChrome {
-                    visible: !mainWindow.isAndroid
-                    anchors.fill: parent
-                    window: mainWindow
                     appWindow: mainWindow
-                    theme: appTheme
-                    z: 50
-                }
-
-                // When iOS/tvOS controls are auto-hidden, hide the cursor and block
-                // hover/clicks on underlying controls & lyrics until real user activity.
-                MouseArea {
-                    id: idleShield
-                    anchors.fill: parent
-                    visible: mainWindow.controlsIdle
-                    enabled: visible
-                    hoverEnabled: true
-                    acceptedButtons: Qt.AllButtons
-                    cursorShape: Qt.BlankCursor
-                    property bool hasAnchor: false
-                    property real anchorX: 0
-                    property real anchorY: 0
-                    onVisibleChanged: hasAnchor = false
-                    onPositionChanged: function (mouse) {
-                        if (!hasAnchor) {
-                            anchorX = mouse.x
-                            anchorY = mouse.y
-                            hasAnchor = true
-                            return
-                        }
-                        if (Math.hypot(mouse.x - anchorX, mouse.y - anchorY) > 3)
-                            mainWindow.wakeIosControls()
+                    menuView: appMenuView
+                    alertView: appAlertView
+                    sheetTheme: mainWindow.uiTheme
+                    liquidGlass: mainWindow.liquidGlass
+                    onOpenUpdateSheetRequested: {
+                        settingsSheet.dismiss(0)
+                        updateSheet.present()
                     }
-                    onPressed: mainWindow.wakeIosControls()
-                    onWheel: mainWindow.wakeIosControls()
-                    z: 65
+                    z: 80
                 }
 
-                // Dims the scaled-back page under a presented SheetView (matching .sheetview__dim)
-                Rectangle {
-                    anchors.fill: parent
-                    color: "#000000"
-                    opacity: 0.3 * mainWindow.sheetProgress
-                    visible: opacity > 0.001
-                    z: 70
+                LyricsSheet {
+                    id: lyricsSheet
+                    objectName: "lyricsSheet"
+                    theme: appTheme
+                    appWindow: mainWindow
+                    nowPlaying: playerBackend
+                    sheetTheme: mainWindow.uiTheme
+                    liquidGlass: mainWindow.liquidGlass
+                    z: 80
+                }
+
+                UpdateSheet {
+                    id: updateSheet
+                    objectName: "updateSheet"
+                    theme: appTheme
+                    appWindow: mainWindow
+                    sheetTheme: mainWindow.uiTheme
+                    liquidGlass: mainWindow.liquidGlass
+                    z: 82
+                }
+
+                ShareLyricsSheet {
+                    id: shareLyricsSheet
+                    objectName: "shareLyricsSheet"
+                    theme: appTheme
+                    nowPlaying: playerBackend
+                    backdropSource: backdrop
+                    sheetTheme: mainWindow.uiTheme
+                    liquidGlass: mainWindow.liquidGlass
+                    z: 82
                 }
             }
 
-            SettingsSheet {
-                id: settingsSheet
-                objectName: "settingsSheet"
+            MenuView {
+                id: appMenuView
+                objectName: "appMenuView"
                 theme: appTheme
-                appWindow: mainWindow
-                menuView: appMenuView
-                alertView: appAlertView
-                sheetTheme: mainWindow.uiTheme
+                backdropSource: menuBackdropRoot
+                menuTheme: mainWindow.uiTheme
                 liquidGlass: mainWindow.liquidGlass
-                onOpenUpdateSheetRequested: {
-                    settingsSheet.dismiss(0)
-                    updateSheet.present()
-                }
-                z: 80
+                z: 95
             }
 
-            LyricsSheet {
-                id: lyricsSheet
-                objectName: "lyricsSheet"
+            AlertView {
+                id: appAlertView
+                objectName: "appAlertView"
                 theme: appTheme
-                appWindow: mainWindow
-                nowPlaying: playerBackend
-                sheetTheme: mainWindow.uiTheme
+                backdropSource: menuBackdropRoot
+                alertTheme: mainWindow.uiTheme
+                remoteFocusVisible: mainWindow.remoteNavigation && mainWindow.remoteFocusVisible
                 liquidGlass: mainWindow.liquidGlass
-                z: 80
+                z: 98
             }
-
-            UpdateSheet {
-                id: updateSheet
-                objectName: "updateSheet"
-                theme: appTheme
-                appWindow: mainWindow
-                sheetTheme: mainWindow.uiTheme
-                liquidGlass: mainWindow.liquidGlass
-                z: 82
-            }
-
-            ShareLyricsSheet {
-                id: shareLyricsSheet
-                objectName: "shareLyricsSheet"
-                theme: appTheme
-                nowPlaying: playerBackend
-                backdropSource: backdrop
-                sheetTheme: mainWindow.uiTheme
-                liquidGlass: mainWindow.liquidGlass
-                z: 82
-            }
-        }
-
-        MenuView {
-            id: appMenuView
-            objectName: "appMenuView"
-            theme: appTheme
-            backdropSource: menuBackdropRoot
-            menuTheme: mainWindow.uiTheme
-            liquidGlass: mainWindow.liquidGlass
-            z: 95
-        }
-
-        AlertView {
-            id: appAlertView
-            objectName: "appAlertView"
-            theme: appTheme
-            backdropSource: menuBackdropRoot
-            alertTheme: mainWindow.uiTheme
-            remoteFocusVisible: mainWindow.remoteNavigation && mainWindow.remoteFocusVisible
-            liquidGlass: mainWindow.liquidGlass
-            z: 98
         }
 
         ResizeHandles {

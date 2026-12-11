@@ -174,8 +174,8 @@ Item {
 
     ShaderEffect {
         id: rotating
-        width: Math.max(1, Math.floor(root.width * Screen.devicePixelRatio * root.renderScale / 4))
-        height: Math.max(1, Math.floor(root.height * Screen.devicePixelRatio * root.renderScale / 4))
+        width: Math.max(1, Math.floor(root.width * Screen.devicePixelRatio * appSettings.uiScale * root.renderScale / 4))
+        height: Math.max(1, Math.floor(root.height * Screen.devicePixelRatio * appSettings.uiScale * root.renderScale / 4))
         visible: false
         blending: false
         property var artwork: root.activeSlot === 0 ? artSlot0 : artSlot1
@@ -197,7 +197,7 @@ Item {
     // Same sigma quantisation, radius and two separable passes as _drawBlur.
     property real blurRadius: landscape ? (exciting ? 120 : 200) : (exciting ? 85 : 160)
     Behavior on blurRadius { SmoothedAnimation { velocity: 60 } }
-    readonly property real sigma: Math.max(0.5, Math.round(blurRadius * root.renderScale * Screen.devicePixelRatio / 4 * 2) / 2)
+    readonly property real sigma: Math.max(0.5, Math.round(blurRadius * root.renderScale * Screen.devicePixelRatio * appSettings.uiScale / 4 * 2) / 2)
 
     ShaderEffect {
         id: blurHorizontal

@@ -194,8 +194,8 @@ Item {
         layer.enabled: true
         layer.smooth: true
         layer.textureSize: Qt.size(
-            Math.max(1, Math.ceil(width * Screen.devicePixelRatio)),
-            Math.max(1, Math.ceil(height * Screen.devicePixelRatio)))
+            Math.max(1, Math.ceil(width * Screen.devicePixelRatio * appSettings.uiScale)),
+            Math.max(1, Math.ceil(height * Screen.devicePixelRatio * appSettings.uiScale)))
         layer.effect: ShaderEffect {
             vertexShader: "qrc:/shaders/default_300es.vert.qsb"
             fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"

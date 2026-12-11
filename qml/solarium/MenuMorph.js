@@ -1,8 +1,13 @@
 .pragma library
 .import "SolariumSprings.js" as Springs
 
-// Solarium 2-blob liquid-droplet MenuView morph state machine
-// ported from src/renderer/solarium/menuview.js.
+// Solarium 2-blob liquid-droplet MenuView morph state machine:
+// spring timings, breakpoints, magnification pulse, and dual-blur curves.
+
+function computeLensPeakScale(targetHeight) {
+    const t = Springs.clamp((targetHeight - 215.0) / 305.0, 0.0, 1.0)
+    return 1.65 - 0.45 * t
+}
 
 function init(geo, prevState, opening) {
     const from = geo.from
@@ -28,6 +33,7 @@ function init(geo, prevState, opening) {
         ? Springs.clamp(2.0 * ((fromCY - to.top) / to.height) - 1.0, -1.0, 1.0)
         : 0.0
     const heightFactor = Springs.clamp((to.height - 60.0) / 140.0, 0.5, 1.0)
+    const lensPeakScale = computeLensPeakScale(to.height)
 
     if (opening || !prevState) {
         return {
@@ -37,53 +43,60 @@ function init(geo, prevState, opening) {
             heightFactor: heightFactor,
             capsuleR: capsuleR,
             menuR: menuR,
-            contentAlphaMax: 0,
+            lensPeakScale: lensPeakScale,
             released: false,
             staged788: false,
             staged848: false,
             staged908: false,
             staged608: false,
-            platterCX: Springs.makeAnalyticalSpring(fromCX, toCX, 0.36, 0.62),
-            platterCY: Springs.makeAnalyticalSpring(fromCY, toCY, 0.36, 0.62),
-            platterW: Springs.makeAnalyticalSpring(10, to.width, 0.36, 0.62),
-            platterH: Springs.makeAnalyticalSpring(10, to.height, 0.36, 0.62),
-            platterR: Springs.makeAnalyticalSpring(5, capsuleR, 0.36, 0.62),
-            auxCX: Springs.makeAnalyticalSpring(fromCX, auxTargetCX, 0.36, 0.62),
-            auxCY: Springs.makeAnalyticalSpring(fromCY, auxTargetCY, 0.36, 0.62),
-            auxSize: Springs.makeAnalyticalSpring(from.width, auxTargetSize, 0.36, 0.62),
-            auxArcY: Springs.makeAnalyticalSpring(0, 0, 0.36, 0.62),
+            platterCX: Springs.makeAnalyticalSpring(fromCX, toCX, 0.35, 0.75),
+            platterCY: Springs.makeAnalyticalSpring(fromCY, toCY, 0.35, 0.75),
+            platterW: Springs.makeAnalyticalSpring(10, to.width, 0.35, 0.75),
+            platterH: Springs.makeAnalyticalSpring(10, to.height, 0.35, 0.75),
+            platterR: Springs.makeAnalyticalSpring(5, capsuleR, 0.35, 0.75),
+            auxCX: Springs.makeAnalyticalSpring(fromCX, auxTargetCX, 0.35, 0.75),
+            auxCY: Springs.makeAnalyticalSpring(fromCY, auxTargetCY, 0.35, 0.75),
+            auxSize: Springs.makeAnalyticalSpring(minFromDim, auxTargetSize, 0.35, 0.75),
+            auxArcY: Springs.makeAnalyticalSpring(0, 0, 0.35, 0.75),
             smoothK: Springs.makeAnalyticalSpring(0, 1, 0.07, 1.0),
-            unionOpacity: Springs.makeAnalyticalSpring(1, 0, 0.36, 0.62),
-            platterKickY: Springs.makeAnalyticalSpring(0, 1, 0.14, 0.72),
+            unionOpacity: Springs.makeAnalyticalSpring(1, 0, 0.35, 0.75),
+            platterKickY: Springs.makeAnalyticalSpring(0, 1, 0.14, 1.0),
             progress: Springs.makeAnalyticalSpring(0, 1, 0.28, 1.0),
-            // Content lens: snaps toward full strength, then relaxes once the
-            // platter is released (retargeted at the 0.084 s stage).
-            lens: Springs.makeAnalyticalSpring(0, 1, 0.14, 1.0)
+            // Content lens & magnification pulse: surge up during the first 84 ms,
+            // then relax smoothly once the platter opens.
+            lens: Springs.makeAnalyticalSpring(0, 1, 0.14, 1.0),
+            contentScale: Springs.makeAnalyticalSpring(1.0, lensPeakScale, 0.315, 0.80),
+            lensBlur: Springs.makeAnalyticalSpring(0.0, 4.0, 0.315, 0.80)
         }
     }
 
     const s = prevState
     s.elapsed = 0
     s.opening = false
+    s.dirSign = dirSign
+    s.heightFactor = heightFactor
+    s.lensPeakScale = lensPeakScale
     s.released = true
     s.staged788 = false
     s.staged848 = false
     s.staged908 = false
     s.staged608 = false
-    Springs.retargetAnalyticalSpring(s.platterCX, fromCX, 0.36, 0.76)
-    Springs.retargetAnalyticalSpring(s.platterCY, fromCY, 0.36, 0.76)
-    Springs.retargetAnalyticalSpring(s.platterW, 10, 0.32, 0.80)
-    Springs.retargetAnalyticalSpring(s.platterH, 10, 0.32, 0.80)
-    Springs.retargetAnalyticalSpring(s.platterR, capsuleR, 0.18, 0.92)
-    Springs.retargetAnalyticalSpring(s.auxCX, fromCX, 0.34, 0.86)
-    Springs.retargetAnalyticalSpring(s.auxCY, fromCY, 0.34, 0.86)
-    Springs.retargetAnalyticalSpring(s.auxSize, minFromDim, 0.32, 0.86)
-    Springs.retargetAnalyticalSpring(s.auxArcY, 1, 0.28, 0.85)
-    Springs.retargetAnalyticalSpring(s.smoothK, 1, 0.035, 1.0)
-    Springs.retargetAnalyticalSpring(s.unionOpacity, 1, 0.14, 0.95)
-    Springs.retargetAnalyticalSpring(s.platterKickY, 1, 0.12, 1.0)
+    Springs.retargetAnalyticalSpring(s.platterCX, fromCX, 0.49, 0.80)
+    Springs.retargetAnalyticalSpring(s.platterCY, fromCY, 0.49, 0.80)
+    Springs.retargetAnalyticalSpring(s.platterW, 10, 0.49, 0.80)
+    Springs.retargetAnalyticalSpring(s.platterH, 10, 0.49, 0.80)
+    Springs.retargetAnalyticalSpring(s.platterR, capsuleR, 0.49, 0.80)
+    Springs.retargetAnalyticalSpring(s.auxCX, fromCX, 0.49, 0.80)
+    Springs.retargetAnalyticalSpring(s.auxCY, fromCY, 0.49, 0.80)
+    Springs.retargetAnalyticalSpring(s.auxSize, minFromDim, 0.49, 0.80)
+    Springs.retargetAnalyticalSpring(s.auxArcY, 1, 0.49, 0.80)
+    Springs.retargetAnalyticalSpring(s.smoothK, 1, 0.07, 1.0)
+    Springs.retargetAnalyticalSpring(s.unionOpacity, 1, 0.49, 0.80)
+    Springs.retargetAnalyticalSpring(s.platterKickY, 1, 0.14, 1.0)
     Springs.retargetAnalyticalSpring(s.progress, 0, 0.28, 1.0)
-    Springs.retargetAnalyticalSpring(s.lens, 1, 0.16, 0.8)
+    Springs.retargetAnalyticalSpring(s.lens, 1, 0.14, 1.0)
+    Springs.retargetAnalyticalSpring(s.contentScale, lensPeakScale, 0.315, 0.80)
+    Springs.retargetAnalyticalSpring(s.lensBlur, 4.0, 0.315, 0.80)
     return s
 }
 
@@ -105,34 +118,38 @@ function applyBreakpoints(s, geo) {
         if (!s.staged848 && s.elapsed >= 0.084) {
             s.staged848 = true
             Springs.retargetAnalyticalSpring(s.lens, 0, 0.42, 1.0)
+            Springs.retargetAnalyticalSpring(s.contentScale, 1.0, 0.21, 1.0)
+            Springs.retargetAnalyticalSpring(s.lensBlur, 0.0, 0.21, 1.0)
         }
         if (!s.staged908 && s.elapsed >= 0.21) {
             s.staged908 = true
             Springs.retargetAnalyticalSpring(s.smoothK, 0, 0.42, 1.0)
         }
     } else {
-        if (!s.staged788 && s.elapsed >= 0.065) {
+        if (!s.staged788 && s.elapsed >= 0.07) {
             s.staged788 = true
-            Springs.retargetAnalyticalSpring(s.platterKickY, 0, 0.30, 0.84)
+            Springs.retargetAnalyticalSpring(s.platterKickY, 0, 0.49, 0.80)
         }
-        if (!s.staged848 && s.elapsed >= 0.065) {
+        if (!s.staged848 && s.elapsed >= 0.07) {
             s.staged848 = true
             Springs.retargetAnalyticalSpring(s.lens, 0, 0.28, 1.0)
+            Springs.retargetAnalyticalSpring(s.contentScale, 1.0, 0.21, 1.0)
+            Springs.retargetAnalyticalSpring(s.lensBlur, 0.0, 0.21, 1.0)
         }
-        if (!s.staged608 && s.elapsed >= 0.095) {
-            s.staged608 = true
-            Springs.retargetAnalyticalSpring(s.auxArcY, 0, 0.26, 0.90)
-        }
-        if (!s.staged908 && s.elapsed >= 0.17) {
+        if (!s.staged908 && s.elapsed >= 0.07) {
             s.staged908 = true
-            Springs.retargetAnalyticalSpring(s.smoothK, 0, 0.24, 1.0)
+            Springs.retargetAnalyticalSpring(s.smoothK, 0, 0.42, 1.0)
+        }
+        if (!s.staged608 && s.elapsed >= 0.105) {
+            s.staged608 = true
+            Springs.retargetAnalyticalSpring(s.auxArcY, 0, 0.49, 0.80)
         }
     }
 }
 
 function step(s, geo, dt) {
     if (!s || !geo) return true
-    const events = s.opening ? [0.07, 0.084, 0.21] : [0.065, 0.095, 0.17]
+    const events = s.opening ? [0.07, 0.084, 0.21] : [0.07, 0.105]
     const targetT = s.elapsed + Math.max(0, dt)
     const stepAll = function (slice) {
         if (slice <= 0) return
@@ -150,6 +167,8 @@ function step(s, geo, dt) {
         Springs.stepAnalyticalSpring(s.platterKickY, slice)
         Springs.stepAnalyticalSpring(s.progress, slice)
         Springs.stepAnalyticalSpring(s.lens, slice)
+        Springs.stepAnalyticalSpring(s.contentScale, slice)
+        Springs.stepAnalyticalSpring(s.lensBlur, slice)
     }
 
     for (let i = 0; i < events.length; ++i) {
@@ -176,9 +195,9 @@ function step(s, geo, dt) {
         const fromCY = from.top + from.height * 0.5
         const tucked = Math.abs(s.platterCX.value - fromCX) < 3.5
             && Math.abs(s.platterCY.value - fromCY) < 3.5
-            && s.platterW.value <= Math.max(18, from.height * 0.6)
-            && s.platterH.value <= Math.max(18, from.height * 0.6)
-        return s.elapsed >= 0.28 && tucked
+            && s.platterW.value <= Math.max(18, from.height * 0.65)
+            && s.platterH.value <= Math.max(18, from.height * 0.65)
+        return s.elapsed >= 0.32 && tucked
             && Springs.isAnalyticalSettled(s.auxCX, 0.6, 6)
             && Springs.isAnalyticalSettled(s.auxCY, 0.6, 6)
             && Springs.isAnalyticalSettled(s.auxSize, 0.6, 6)
@@ -193,6 +212,8 @@ function step(s, geo, dt) {
         && Springs.isAnalyticalSettled(s.smoothK, 0.008, 0.04)
         && Springs.isAnalyticalSettled(s.progress, 0.002, 0.02)
         && Springs.isAnalyticalSettled(s.lens, 0.004, 0.05)
+        && Springs.isAnalyticalSettled(s.contentScale, 0.002, 0.02)
+        && Springs.isAnalyticalSettled(s.lensBlur, 0.02, 0.2)
 }
 
 function sampleVisual(s, geo, alignMode, isAbove) {
@@ -201,7 +222,7 @@ function sampleVisual(s, geo, alignMode, isAbove) {
     const closing = !s.opening
     const progress = Springs.clamp(s.progress.value, 0, 1)
 
-    const curW = closing ? Math.max(10, s.platterW.value) : Springs.clamp(s.platterW.value, 10, to.width)
+    const curW = Math.max(10, s.platterW.value)
     const curH = Math.max(10, s.platterH.value)
     const curCX = s.platterCX.value
     const kickScale = closing ? 36.0 : 80.0
@@ -212,29 +233,33 @@ function sampleVisual(s, geo, alignMode, isAbove) {
     const auxCX = s.auxCX.value
     const auxCY = s.auxCY.value + arcScale * s.auxArcY.value * s.dirSign * s.heightFactor
     const auxSize = Math.max(0, s.auxSize.value)
+    const minFrom = Math.max(1, Math.min(from.width, from.height))
+    const auxStart = 0.25 * minFrom
+    const auxGrow = Springs.clamp((auxSize - auxStart) / Math.max(1, minFrom - auxStart), 0, 1)
     let auxW = auxSize
     let auxH = auxSize
     let auxR = auxSize * 0.5
-    if (closing) {
-        const minFrom = Math.max(1, Math.min(from.width, from.height))
-        const auxStart = 0.25 * minFrom
-        const auxGrow = Springs.clamp((auxSize - auxStart) / Math.max(1, minFrom - auxStart), 0, 1)
+    if (from.width > minFrom + 0.5) {
         auxW = Springs.lerp(auxSize, from.width, Math.pow(auxGrow, 1.15))
-        auxH = auxSize
         auxR = Math.min(Springs.lerp(auxSize * 0.5, from.radius, auxGrow), auxW * 0.5, auxH * 0.5)
     }
 
     const platterX = curCX - curW * 0.5
     const platterY = curCY - curH * 0.5
 
-    // Content rides inside the glass: it fades with progress, is blurred by
-    // up to 4 px while the droplet is small, and is refracted by the lens.
-    const cAlpha = progress
-    const contentBlur = 4.0 * (1.0 - progress)
+    // Content rides centered inside the morphing glass droplet:
+    // - Fades with progress (0..1)
+    // - Zooms through the convex magnification pulse (1.0 -> 1.20..1.65 -> 1.0)
+    // - Combines progress unblur (4*(1-progress)) with the transient lens defocus pulse (0 -> 4 -> 0)
+    // - Refracts through the spherical lens proportional to max(min(platterW, platterH), auxW) / 250
+    const progressBlur = 4.0 * (1.0 - progress)
+    const transientBlur = Math.max(0.0, s.lensBlur.value)
+    const contentBlur = Math.sqrt(progressBlur * progressBlur + transientBlur * transientBlur)
+    const contentScale = Math.max(0.5, s.contentScale.value)
     const lens = Springs.clamp(s.lens.value, 0, 1)
-    // Trigger glyph stays visible until the platter has grown past ~40% of
-    // its final width, then fades out (and back in while shrinking).
-    const glyph = Springs.clamp((to.width - curW) / Math.max(1, 0.61 * to.width), 0, 1)
+    const unionWeight = Springs.clamp(s.unionOpacity.value, 0, 1)
+    const glyph = Springs.clamp(unionWeight * (1.0 / 0.65), 0, 1)
+    const lensExtent = Math.max(Math.min(curW, curH), auxW)
 
     return {
         closing: closing,
@@ -249,16 +274,17 @@ function sampleVisual(s, geo, alignMode, isAbove) {
         auxW: auxW,
         auxH: auxH,
         auxR: auxR,
-        unionWeight: Springs.clamp(s.unionOpacity.value, 0, 1),
+        unionWeight: unionWeight,
         smoothPx: (closing ? 22.0 : 20.0) * Springs.clamp(s.smoothK.value, 0, 1),
-        contentAlpha: cAlpha,
-        contentScale: 1.0,
+        contentAlpha: progress,
+        contentScale: contentScale,
         contentBlur: contentBlur,
         lens: lens,
+        lensExtent: lensExtent,
         glyph: glyph,
-        // Rows stay anchored to the droplet's leading edge, so a narrow
-        // droplet clips them on the trailing side as it grows.
-        contentOffsetX: platterX - to.left,
-        contentOffsetY: (platterY - to.top) + (isAbove ? (curH - to.height) : 0)
+        // Center the full menu content on the live platter center so radial
+        // lens magnification blooms symmetrically out of the droplet.
+        contentOffsetX: (curCX - to.width * 0.5) - to.left,
+        contentOffsetY: (curCY - to.height * 0.5) - to.top
     }
 }

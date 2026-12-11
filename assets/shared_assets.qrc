@@ -18,5 +18,19 @@
     <file alias="icons/window-maximize.png">icons/window-maximize.png</file>
     <file alias="icons/window-restore.png">icons/window-restore.png</file>
     <file alias="icons/window-pin.png">icons/window-pin.png</file>
+    <file alias="icons/sf-filter.svg">icons/sf-filter.svg</file>
+    <file alias="icons/sf-search.svg">icons/sf-search.svg</file>
+    <file alias="icons/sf-glass-clear.svg">icons/sf-glass-clear.svg</file>
+    <file alias="icons/sf-glass-clear-back.svg">icons/sf-glass-clear-back.svg</file>
+    <file alias="icons/sf-glass-clear-front.svg">icons/sf-glass-clear-front.svg</file>
+    <file alias="icons/sf-glass-tinted.svg">icons/sf-glass-tinted.svg</file>
+    <file alias="icons/sf-glass-tinted-back.svg">icons/sf-glass-tinted-back.svg</file>
+    <file alias="icons/sf-glass-tinted-front.svg">icons/sf-glass-tinted-front.svg</file>
+    <file alias="icons/sf-chevron-left.svg">icons/sf-chevron-left.svg</file>
+    <file alias="icons/sf-xmark.svg">icons/sf-xmark.svg</file>
+    <file alias="preview/apple-park.jpg">preview/apple-park.jpg</file>
+    <file alias="preview/architecture.jpg">preview/architecture.jpg</file>
+    <file alias="preview/pond.jpg">preview/pond.jpg</file>
+    <file alias="preview/rainbow.jpg">preview/rainbow.jpg</file>
   </qresource>
 </RCC>
