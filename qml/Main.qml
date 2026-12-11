@@ -476,16 +476,6 @@ Window {
         }
     }
 
-    // Now Playing card on the macOS lock screen
-    Loader {
-        active: appSettings.lockScreenWidget && lockScreenHost.supported
-            && Qt.platform.os === "osx"
-        sourceComponent: LockScreenWidget {
-            nowPlaying: playerBackend
-            theme: appTheme
-        }
-    }
-
     Theme {
         id: appTheme
         arabicFontFamily: sfArabic.name.length ? sfArabic.name : "SF Arabic"

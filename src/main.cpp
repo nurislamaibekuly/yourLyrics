@@ -20,7 +20,6 @@
 #include "ui/motioncurves.h"
 #include "ui/numerictextitem.h"
 #include "ui/wallpaperhost.h"
-#include "ui/lockscreenhost.h"
 #include "ui/windowcontroller.h"
 
 #include <QColorSpace>
@@ -146,7 +145,7 @@ int main(int argc, char *argv[])
     }
     QGuiApplication::setApplicationName(QStringLiteral("yourLyrics"));
     QGuiApplication::setApplicationDisplayName(QStringLiteral("yourLyrics"));
-    QGuiApplication::setApplicationVersion(QStringLiteral("0.7.0"));
+    QGuiApplication::setApplicationVersion(QStringLiteral("0.7.1"));
     QGuiApplication::setOrganizationName(QStringLiteral("yourLyrics"));
     QGuiApplication::setOrganizationDomain(QStringLiteral("yourlyrics.necois.fun"));
     QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/shared/icon.png")));
@@ -198,7 +197,6 @@ int main(int argc, char *argv[])
     MotionCurves motionCurves;
     WindowController windowController;
     WallpaperHost wallpaperHost;
-    LockScreenHost lockScreenHost;
     LyricsSpringEngine lyricsEngine;
     lyricsEngine.setLineBlur(appSettings.lineBlur());
     lyricsEngine.setLineScale(appSettings.lineScale());
@@ -252,7 +250,6 @@ int main(int argc, char *argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("motionCurves"), &motionCurves);
     engine.rootContext()->setContextProperty(QStringLiteral("windowController"), &windowController);
     engine.rootContext()->setContextProperty(QStringLiteral("wallpaperHost"), &wallpaperHost);
-    engine.rootContext()->setContextProperty(QStringLiteral("lockScreenHost"), &lockScreenHost);
     engine.rootContext()->setContextProperty(QStringLiteral("lyricsEngine"), &lyricsEngine);
     engine.rootContext()->setContextProperty(QStringLiteral("loudnessTap"), &loudnessTap);
     engine.rootContext()->setContextProperty(QStringLiteral("animatedArtProvider"), &animatedArtProvider);

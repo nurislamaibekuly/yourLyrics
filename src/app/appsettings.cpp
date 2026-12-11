@@ -129,7 +129,6 @@ AppSettings::AppSettings(QObject *parent)
     , m_pinned(m_settings.value(QStringLiteral("window/pinned"), false).toBool())
     , m_backdropPulse(m_settings.value(QStringLiteral("backdrop/pulse"), true).toBool())
     , m_desktopWallpaper(m_settings.value(QStringLiteral("backdrop/wallpaper"), false).toBool())
-    , m_lockScreenWidget(m_settings.value(QStringLiteral("lockscreen/nowPlaying"), false).toBool())
     , m_loudnessGain(std::clamp(m_settings.value(QStringLiteral("backdrop/loudnessGain"), 0.25).toDouble(), 0.0, 1.0))
     , m_animatedCovers(m_settings.value(QStringLiteral("artwork/animatedCovers"), true).toBool())
     , m_bleedArtwork(m_settings.value(QStringLiteral("artwork/bleedArtwork"), false).toBool())
@@ -336,15 +335,6 @@ void AppSettings::setDesktopWallpaper(bool enabled)
     m_desktopWallpaper = enabled;
     m_settings.setValue(QStringLiteral("backdrop/wallpaper"), m_desktopWallpaper);
     emit desktopWallpaperChanged();
-}
-
-void AppSettings::setLockScreenWidget(bool enabled)
-{
-    if (m_lockScreenWidget == enabled)
-        return;
-    m_lockScreenWidget = enabled;
-    m_settings.setValue(QStringLiteral("lockscreen/nowPlaying"), m_lockScreenWidget);
-    emit lockScreenWidgetChanged();
 }
 
 void AppSettings::setBackdropPulse(bool enabled)
@@ -561,7 +551,6 @@ void AppSettings::resetDefaults()
     setPinned(false);
     setBackdropPulse(true);
     setDesktopWallpaper(false);
-    setLockScreenWidget(false);
     setLoudnessGain(0.25);
     setAnimatedCovers(true);
     setBleedArtwork(false);
