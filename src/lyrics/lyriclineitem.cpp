@@ -17,7 +17,8 @@
 
 namespace {
 
-constexpr double kWordFadeWidth = 0.4;
+// Karaoke fill edge width, in ems (measured: ~0.54 of the font size).
+constexpr double kWordFadeEm = 0.54;
 constexpr double kWordRisePeak = -3.0;
 constexpr double kWordRiseDurationMs = 2000.0;
 constexpr double kAnimationHeadstart = 0.1;
@@ -789,7 +790,7 @@ void LyricLineItem::ensureLayout()
     const QFontMetricsF fm(font);
     const double rowHeight = m_fontSize * m_lineHeightFactor;
     m_baselineInRow = (rowHeight - (fm.ascent() + fm.descent())) * 0.5 + fm.ascent();
-    m_fadeWidth = m_fillFeather > 0.0 ? m_fillFeather : rowHeight * kWordFadeWidth;
+    m_fadeWidth = m_fillFeather > 0.0 ? m_fillFeather : m_fontSize * kWordFadeEm;
 
     auto applyCase = [&](const QString &s) -> QString {
         if (m_textCase == QLatin1String("uppercase"))

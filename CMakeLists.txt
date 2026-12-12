@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(yourLyrics VERSION 0.7.1 LANGUAGES CXX)
+project(yourLyrics VERSION 0.7.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -157,6 +157,7 @@ qt_add_shaders(yourLyrics "amlbg_shaders"
         assets/shaders/share_stage_mask.frag
         assets/shaders/soft_shadow.frag
         assets/shaders/header_blur.frag
+        assets/shaders/header_blur_composite.frag
         assets/shaders/marquee_fade.frag
         assets/shaders/default_300es.vert
 )

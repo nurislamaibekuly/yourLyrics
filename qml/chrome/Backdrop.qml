@@ -12,13 +12,9 @@ Item {
     property bool forcePortrait: false
     property string uiStyle: "macos"
     readonly property bool landscape: !forcePortrait && width >= height
-    property bool colorGrade: true
     property real time: 0
     property real pinch: (uiStyle === "tvos" || exciting) ? 1 : 0
-    property real saturation: landscape ? (exciting ? 2.4 : 2.9) : (exciting ? 2.0 : 2.4)
-    property real scrimBrightness: exciting ? 1.05 : 1.0
-    property real scrimSaturation: (uiStyle === "ios" || uiStyle === "ipados" || uiStyle === "phone_landscape")
-        ? 1.28 : (exciting ? 1.45 : 1.0)
+    property real saturation: 2.4
     property int meshIndex: Math.floor(Math.random() * 5)
     readonly property string meshPrefix: "qrc:/amlbg/" + (landscape ? "landscape-" : "portrait-") + meshIndex
 
@@ -111,8 +107,6 @@ Item {
         NumberAnimation { duration: 400; easing.type: Easing.BezierSpline; easing.bezierCurve: [0.42,0,0.58,1,1,1] }
     }
     Behavior on saturation { NumberAnimation { duration: 400 } }
-    Behavior on scrimBrightness { NumberAnimation { duration: 450; easing.type: Easing.OutCubic } }
-    Behavior on scrimSaturation { NumberAnimation { duration: 450; easing.type: Easing.OutCubic } }
 
     // Allow intensity and crossfade transitions to finish before freezing a paused backdrop.
     property bool settling: false
@@ -247,9 +241,6 @@ Item {
         property real warpMix: root.uiStyle === "tvos" ? 1.0 : (Math.sin(root.time / 3.5) + 1) * 0.5
         property real contrast: loudnessTap.contrastBoost
         property real saturation: root.saturation + loudnessTap.saturationBoost
-        property real colorGrade: root.colorGrade ? 1.0 : 0.0
-        property real scrimBrightness: root.scrimBrightness
-        property real scrimSaturation: root.scrimSaturation
         mesh: GridMesh { resolution: root.landscape ? Qt.size(32, 32) : Qt.size(20, 20) }
         vertexShader: "qrc:/shaders/amlbg_pinch.vert.qsb"
         fragmentShader: "qrc:/shaders/amlbg_pinch.frag.qsb"

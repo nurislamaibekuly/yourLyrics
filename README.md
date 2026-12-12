@@ -1,24 +1,42 @@
-# yourLyrics
+<p align="center">
+  <img src="images/header.png" alt="yourLyrics: word-by-word lyrics for whatever you're playing" width="900">
+</p>
 
-Native C++20 / Qt 6 / QML lyrics player for macOS, Android (phones, tablets, car head units, and Android TV), Windows, and Linux.
+<p align="center">
+  Synced, word-by-word lyrics for the music already playing on your device.<br>
+  macOS · Windows · Linux · Android phones, tablets, car head units and TV
+</p>
 
-## Features
+<p align="center">
+  <a href="https://github.com/nurislamaibekuly/yourLyrics/releases/latest"><b>Download</b></a> ·
+  <a href="https://yourlyrics.necois.fun">Website</a> ·
+  <a href="#build-and-run">Build from source</a>
+</p>
 
-- **Adaptive UI styles**: `macOS`, `iOS`, `iPadOS`, `tvOS`, and `Auto` (automatically picks `tvOS` on Android TV, `iPadOS` on landscape Android tablets, phone landscape on landscape phones, and `iOS` on portrait devices).
-- **Live media integration**:
-  - **macOS**: native MediaRemote streaming (`vendor/mediaremote-adapter`) for metadata, artwork, high-resolution playback clock, transport controls, and seeking, plus CoreAudio process loudness tap (`vendor/loudness-tap`) for audio-reactive backdrop pulse.
-  - **Android**: `MediaSessionManager` + `NotificationListenerService` bridge (`MediaSessionBridge.java`) with system volume sync and audio loudness capture (`LoudnessBridge.java`).
-  - **Windows**: System Media Transport Controls for now-playing metadata, cover art, playback position, transport controls, and seeking on supported players. WASAPI loopback on the default audio output drives the backdrop pulse. Requires Windows 10 version 1809 or later.
-  - **Linux**: MPRIS over the desktop session bus for now-playing metadata, cover art, lyrics sync, playback controls, and seeking on supported players.
-- **Word-by-word GPU lyrics engine**:
-  - Native C++20 TTML, QRC, and LRC/Enhanced LRC parsers with duet alignment, RTL support, and folded background vocals.
-  - Multi-provider lyrics waterfall (LyricsFlow, Unison / Better Lyrics, Paxsenix, LiriQo, AMLL TTML DB, LRCLIB) with in-memory and 30-day SHA-256 disk caching, plus local `.lrc`/`.ttml` file loading.
-  - Enable, disable, and reorder the built-in providers in **Settings → Lyrics Providers**.
-  - Custom `LyricLineItem` Retina glyph atlas renderer with single-draw-call karaoke sweep (`word_sweep`), emphasis glow/stagger/lift, viewport culling, optional 2-pass Gaussian line blur, fade completed lines, fill acceleration, and instrumental interlude dots.
-- **Animated backdrop & covers**:
-  - Hardware-accelerated `amlbg` shader pipeline (3 rotating artwork layers, 2-pass separable Gaussian blur, subdivided pinch meshes, color grading, and dithering) with smooth crossfades.
-  - Motion artwork playback (`QtMultimedia` FFmpeg backend) with extended portrait/wide artwork composition.
-- **Liquid Glass (Solarium) & frosted UI**: morphing pull-down menus, settings and lyrics sheets, volume pill, and lyrics/translation toggle.
+<p align="center">
+  <img src="images/showcaseiosplayer.png" alt="Player on a phone" height="420">
+  &nbsp;
+  <img src="images/showcaseioslyrics.png" alt="Lyrics on a phone" height="420">
+</p>
+
+## What it does
+
+yourLyrics doesn't play music itself. It follows whatever player you already use (Spotify, Apple Music, a browser tab and so on), finds synced lyrics, and shows them word by word over a moving backdrop made from the album art.
+
+- **Works with your player.** Reads the system's now-playing info: MediaRemote on macOS, media sessions on Android, System Media Transport Controls on Windows (10 version 1809 or later), MPRIS on Linux. Play, pause, skip and seek from the app.
+- **Finds the lyrics.** Checks LyricsFlow, Unison / Better Lyrics, Paxsenix, LiriQo, the AMLL TTML DB and LRCLIB in turn, and caches results for 30 days. You can reorder or turn off providers in **Settings → Lyrics Providers**, or open your own `.lrc` / `.ttml` files.
+- **Fills each word as it's sung.** Duets, background vocals, right-to-left scripts, translations and pronunciation are supported. Instrumental breaks show animated dots.
+- **Moves with the music.** The blurred artwork backdrop slowly rotates and pulses with the audio. Animated album covers play where available.
+- **Fits the device.** macOS, iOS, iPadOS and tvOS-style layouts, picked automatically for desktops, phones, tablets and TVs, with Liquid Glass or frosted menus and sheets.
+
+## Under the hood
+
+Native C++20 and Qt 6 / QML, with no web view.
+
+- **Lyrics engine:** TTML, QRC and LRC / Enhanced LRC parsers (`src/lyrics/`), and a custom `LyricLineItem` that draws each line from a glyph atlas in a single draw call, with the karaoke fill done in a shader (`word_sweep`).
+- **Backdrop:** the `amlbg` shader pipeline: rotating artwork layers, a two-pass Gaussian blur, a warped mesh, colour grading and dithering (`assets/shaders/`).
+- **Audio pulse:** a CoreAudio process tap on macOS, WASAPI loopback on Windows and a loudness bridge on Android drive the backdrop.
+- **Animated covers:** played through QtMultimedia's FFmpeg backend.
 
 ## Requirements
 

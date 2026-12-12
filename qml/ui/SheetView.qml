@@ -276,8 +276,7 @@ Item {
 
             // Keep a readable header on renderers that cannot run the blur.
             Rectangle {
-                visible: headerBlur.overlap > 0 && headerBar.visible && root.scrollable
-                    && (!headerBlur.active || (headerBlur.item && headerBlur.item.status === ShaderEffect.Error))
+                visible: headerBlur.overlap > 0 && headerBar.visible && root.scrollable && !headerBlur.supported
                 opacity: headerBlur.overlap
                 anchors.top: parent.top
                 anchors.left: parent.left
@@ -693,80 +692,163 @@ Item {
                 }
             }
 
-            // Two five-tap passes on a small capture soften the content behind the title.
-            Loader {
+            // iOS-style progressive blur under the header: a blurred copy of the
+            // content, strongest at the top edge, that hands over to the sharp
+            // content below the title.
+            Item {
                 id: headerBlur
                 readonly property real inset: scrollView.anchors.topMargin + contentHost.topPadding - headerBar.height
+                // 0..1 as content scrolls the first 24px under the header.
                 readonly property real overlap: root.clamp(
                     Math.max(0, scrollView.contentY - inset) * (1 - root.pageProgress)
                     + Math.max(0, subScrollView.contentY - inset) * root.pageProgress, 0, 24) / 24
-                active: headerBar.visible && root.scrollable && !root.fullScreen && root.sheetState !== "closed"
-                    && overlap > 0 && GraphicsInfo.api !== GraphicsInfo.Software
+                readonly property bool supported: GraphicsInfo.api !== GraphicsInfo.Software
+                    && blurFinal.status !== ShaderEffect.Error
+                visible: supported && headerBar.visible && root.scrollable && !root.fullScreen
+                    && root.sheetState !== "closed" && overlap > 0
+                opacity: overlap
                 anchors.top: parent.top
                 anchors.left: parent.left
                 anchors.right: parent.right
-                height: headerBar.height + 8
+                height: headerBar.height + 40
                 z: 3
 
-                sourceComponent: ShaderEffect {
-                    id: blurStrip
-                    property var source: horizontalCapture
-                    property var sharpSource: nativeStrip
-                    property color bgColor: root.bgColor
-                    property vector2d itemSize: Qt.vector2d(width, height)
-                    property vector2d sampleStep: Qt.vector2d(0, 1 / stripCapture.textureSize.height)
-                    property real cornerRadius: root.sheetRadius
-                    property real effectOpacity: headerBlur.overlap
-                    property real finalPass: 1
+                // Blurred levels run at half the real pixel density; the sharp
+                // level is captured at full density so the bottom edge matches.
+                readonly property real pxScale: Screen.devicePixelRatio * appSettings.uiScale
+                readonly property real captureScale: Math.max(0.5, pxScale * 0.5)
+                readonly property size texSize: Qt.size(Math.max(1, Math.ceil(width * captureScale)),
+                                                        Math.max(1, Math.ceil(height * captureScale)))
+
+                ShaderEffectSource {
+                    id: headerBlurSource
+                    anchors.fill: parent
+                    sourceItem: pages
+                    sourceRect: Qt.rect(0, 0, headerBlur.width, headerBlur.height)
+                    textureSize: headerBlur.texSize
+                    live: true
+                    hideSource: false
+                    smooth: true
+                    visible: false
+                }
+
+                ShaderEffectSource {
+                    id: headerSharpSource
+                    anchors.fill: parent
+                    sourceItem: pages
+                    sourceRect: Qt.rect(0, 0, headerBlur.width, headerBlur.height)
+                    textureSize: Qt.size(Math.max(1, Math.ceil(headerBlur.width * headerBlur.pxScale)),
+                                         Math.max(1, Math.ceil(headerBlur.height * headerBlur.pxScale)))
+                    live: true
+                    hideSource: false
+                    smooth: true
+                    visible: false
+                }
+
+                // Level 1: 2.5px uniform Gaussian
+                ShaderEffect {
+                    id: blur1H
+                    width: headerBlur.width; height: headerBlur.height
+                    visible: false
+                    property var source: headerBlurSource
+                    property vector2d step: Qt.vector2d(1 / headerBlur.texSize.width, 0)
+                    property real sigma: 2.5 * headerBlur.captureScale
                     vertexShader: "qrc:/shaders/default_300es.vert.qsb"
                     fragmentShader: "qrc:/shaders/header_blur.frag.qsb"
+                    // Must stay on: a layer toggled later leaves consumers
+                    // bound to the un-layered item, which samples as empty.
+                    layer.enabled: true
+                    layer.smooth: true
+                    layer.textureSize: headerBlur.texSize
+                }
+                ShaderEffect {
+                    id: blur1
+                    width: headerBlur.width; height: headerBlur.height
+                    visible: false
+                    property var source: blur1H
+                    property vector2d step: Qt.vector2d(0, 1 / headerBlur.texSize.height)
+                    property real sigma: blur1H.sigma
+                    vertexShader: "qrc:/shaders/default_300es.vert.qsb"
+                    fragmentShader: "qrc:/shaders/header_blur.frag.qsb"
+                    layer.enabled: true
+                    layer.smooth: true
+                    layer.textureSize: headerBlur.texSize
+                }
 
-                    ShaderEffectSource {
-                        id: nativeStrip
-                        anchors.fill: parent
-                        readonly property real scaleFactor: Math.min(1.25, Screen.devicePixelRatio)
-                        sourceItem: pages
-                        sourceRect: Qt.rect(0, 0, blurStrip.width, blurStrip.height)
-                        textureSize: Qt.size(Math.max(1, Math.ceil(blurStrip.width * scaleFactor)),
-                                             Math.max(1, Math.ceil(blurStrip.height * scaleFactor)))
-                        mipmap: true
-                        smooth: true
-                        visible: false
-                    }
+                // Level 2: 6px uniform Gaussian
+                ShaderEffect {
+                    id: blur2H
+                    width: headerBlur.width; height: headerBlur.height
+                    visible: false
+                    property var source: headerBlurSource
+                    property vector2d step: Qt.vector2d(1 / headerBlur.texSize.width, 0)
+                    property real sigma: 6 * headerBlur.captureScale
+                    vertexShader: "qrc:/shaders/default_300es.vert.qsb"
+                    fragmentShader: "qrc:/shaders/header_blur.frag.qsb"
+                    // Must stay on: a layer toggled later leaves consumers
+                    // bound to the un-layered item, which samples as empty.
+                    layer.enabled: true
+                    layer.smooth: true
+                    layer.textureSize: headerBlur.texSize
+                }
+                ShaderEffect {
+                    id: blur2
+                    width: headerBlur.width; height: headerBlur.height
+                    visible: false
+                    property var source: blur2H
+                    property vector2d step: Qt.vector2d(0, 1 / headerBlur.texSize.height)
+                    property real sigma: blur2H.sigma
+                    vertexShader: "qrc:/shaders/default_300es.vert.qsb"
+                    fragmentShader: "qrc:/shaders/header_blur.frag.qsb"
+                    layer.enabled: true
+                    layer.smooth: true
+                    layer.textureSize: headerBlur.texSize
+                }
 
-                    ShaderEffectSource {
-                        id: stripCapture
-                        readonly property real scaleFactor: Math.min(0.28, 0.24 * Screen.devicePixelRatio)
-                        sourceItem: nativeStrip
-                        textureSize: Qt.size(Math.max(1, Math.ceil(blurStrip.width * scaleFactor)),
-                                             Math.max(1, Math.ceil(blurStrip.height * scaleFactor)))
-                        smooth: true
-                        visible: false
-                    }
+                // Level 3: 13px uniform Gaussian
+                ShaderEffect {
+                    id: blur3H
+                    width: headerBlur.width; height: headerBlur.height
+                    visible: false
+                    property var source: headerBlurSource
+                    property vector2d step: Qt.vector2d(1 / headerBlur.texSize.width, 0)
+                    property real sigma: 13 * headerBlur.captureScale
+                    vertexShader: "qrc:/shaders/default_300es.vert.qsb"
+                    fragmentShader: "qrc:/shaders/header_blur.frag.qsb"
+                    // Must stay on: a layer toggled later leaves consumers
+                    // bound to the un-layered item, which samples as empty.
+                    layer.enabled: true
+                    layer.smooth: true
+                    layer.textureSize: headerBlur.texSize
+                }
+                ShaderEffect {
+                    id: blur3
+                    width: headerBlur.width; height: headerBlur.height
+                    visible: false
+                    property var source: blur3H
+                    property vector2d step: Qt.vector2d(0, 1 / headerBlur.texSize.height)
+                    property real sigma: blur3H.sigma
+                    vertexShader: "qrc:/shaders/default_300es.vert.qsb"
+                    fragmentShader: "qrc:/shaders/header_blur.frag.qsb"
+                    layer.enabled: true
+                    layer.smooth: true
+                    layer.textureSize: headerBlur.texSize
+                }
 
-                    ShaderEffect {
-                        id: horizontalBlur
-                        anchors.fill: parent
-                        visible: false
-                        property var source: stripCapture
-                        property var sharpSource: nativeStrip
-                        property color bgColor: blurStrip.bgColor
-                        property vector2d itemSize: blurStrip.itemSize
-                        property vector2d sampleStep: Qt.vector2d(1 / stripCapture.textureSize.width, 0)
-                        property real cornerRadius: blurStrip.cornerRadius
-                        property real effectOpacity: blurStrip.effectOpacity
-                        property real finalPass: 0
-                        vertexShader: "qrc:/shaders/default_300es.vert.qsb"
-                        fragmentShader: "qrc:/shaders/header_blur.frag.qsb"
-                    }
-
-                    ShaderEffectSource {
-                        id: horizontalCapture
-                        sourceItem: horizontalBlur
-                        textureSize: stripCapture.textureSize
-                        smooth: true
-                        visible: false
-                    }
+                // Blend the levels by height and composite over the sheet
+                ShaderEffect {
+                    id: blurFinal
+                    anchors.fill: parent
+                    property var level0: headerSharpSource
+                    property var level1: blur1
+                    property var level2: blur2
+                    property var level3: blur3
+                    property color bgColor: root.bgColor
+                    property vector2d itemSize: Qt.vector2d(width, height)
+                    property real tint: root.isDark ? 0.18 : 0.28
+                    property real cornerRadius: root.sheetRadius
+                    vertexShader: "qrc:/shaders/default_300es.vert.qsb"
+                    fragmentShader: "qrc:/shaders/header_blur_composite.frag.qsb"
                 }
             }
         }
