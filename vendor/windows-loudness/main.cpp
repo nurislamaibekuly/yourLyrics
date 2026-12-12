@@ -1,6 +1,5 @@
 // loudness-tap (Windows): system-audio loopback that publishes the same JSON
-// lines on stdout as the macOS CoreAudio process-tap helper, so the Node
-// parent (src/main/loudness.js) needs no platform-specific parsing:
+// lines on stdout as the macOS CoreAudio process-tap helper:
 //
 //     {"type":"ready","target":"loopback"}
 //     {"type":"status","state":"capturing","pid":1234}
@@ -253,6 +252,9 @@ public:
                     break;
                 }
             }
+            if (FAILED(hr)) {
+                break;
+            }
             Sleep(10);
         }
 
@@ -262,7 +264,7 @@ public:
         client->Release();
         device->Release();
         enumerator->Release();
-        return S_OK;
+        return hr;
     }
 };
 

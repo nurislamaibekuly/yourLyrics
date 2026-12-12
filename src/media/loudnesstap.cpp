@@ -13,6 +13,10 @@
 #include <algorithm>
 #include <cmath>
 
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+
 namespace {
 
 // Loudness tap timing and default pulse gain constants.
@@ -40,17 +44,19 @@ inline double jsonBand(const QJsonObject &obj, const QString &key, double fallba
 
 QString LoudnessTap::resolveHelperPath()
 {
-#ifndef Q_OS_MACOS
-    return {};
-#else
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
     const QString appDir = QCoreApplication::applicationDirPath();
     const QStringList candidates = {
+#ifdef Q_OS_WIN
+        appDir + QStringLiteral("/yourLyricsLoudness.exe"),
+#else
         // Bundled inside yourLyrics.app/Contents/Resources/vendor/loudness-tap/loudness-tap
         QDir::cleanPath(appDir + QStringLiteral("/../Resources/vendor/loudness-tap/loudness-tap")),
         // Build directory inside build/yourLyrics.app/Contents/MacOS -> repo root vendor/
         QDir::cleanPath(appDir + QStringLiteral("/../../../../vendor/loudness-tap/build/loudness-tap")),
         // Running directly from repo root
         QDir::cleanPath(QDir::currentPath() + QStringLiteral("/vendor/loudness-tap/build/loudness-tap")),
+#endif
     };
 
     for (const QString &path : candidates) {
@@ -58,8 +64,8 @@ QString LoudnessTap::resolveHelperPath()
         if (fi.exists() && fi.isExecutable())
             return path;
     }
-    return {};
 #endif
+    return {};
 }
 
 bool LoudnessTap::isValidBundleId(const QString &source)
@@ -89,7 +95,7 @@ LoudnessTap::LoudnessTap(QObject *parent)
     m_restartTimer.setInterval(kRestartDelayMs);
     connect(&m_restartTimer, &QTimer::timeout, this, [this]() {
 #if QT_CONFIG(process)
-        if (m_started && !m_stopping && !m_pendingBundleId.isEmpty() && !m_process) {
+        if (m_started && !m_stopping && !m_process) {
             m_targetBundleId = m_pendingBundleId;
             startChild();
         }
@@ -124,10 +130,14 @@ void LoudnessTap::start()
         return;
     m_started = true;
     m_stopping = false;
+#ifdef Q_OS_WIN
+    startChild();
+#else
     if (!m_pendingBundleId.isEmpty() && m_pendingBundleId != m_targetBundleId) {
         m_targetBundleId = m_pendingBundleId;
         startChild();
     }
+#endif
 }
 
 void LoudnessTap::stop()
@@ -173,6 +183,16 @@ void LoudnessTap::setEnabled(bool enabled)
         return;
     m_enabled = enabled;
     emit enabledChanged();
+#ifdef Q_OS_WIN
+    if (m_started && !m_stopping) {
+        if (m_enabled) {
+            startChild();
+        } else {
+            m_restartTimer.stop();
+            stopChild();
+        }
+    }
+#endif
 #ifdef Q_OS_ANDROID
     if (m_started && !m_stopping) {
         if (m_enabled) {
@@ -230,9 +250,14 @@ void LoudnessTap::stopChild()
     m_process = nullptr;
     doomed->disconnect();
     if (doomed->state() != QProcess::NotRunning) {
+#ifdef Q_OS_WIN
+        doomed->kill();
+        doomed->waitForFinished(400);
+#else
         doomed->terminate();
         if (!doomed->waitForFinished(400))
             doomed->kill();
+#endif
     }
     doomed->deleteLater();
 #endif
@@ -241,7 +266,13 @@ void LoudnessTap::stopChild()
 void LoudnessTap::startChild()
 {
 #if QT_CONFIG(process)
-    if (m_targetBundleId.isEmpty() || m_stopping)
+    if (m_stopping || m_process)
+        return;
+#ifdef Q_OS_WIN
+    if (!m_enabled)
+#else
+    if (m_targetBundleId.isEmpty())
+#endif
         return;
     if (m_helperPath.isEmpty())
         m_helperPath = resolveHelperPath();
@@ -257,15 +288,26 @@ void LoudnessTap::startChild()
     auto *proc = new QProcess(this);
     m_process = proc;
     proc->setProgram(m_helperPath);
+#ifdef Q_OS_WIN
+    proc->setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *args) {
+        args->flags |= CREATE_NO_WINDOW;
+    });
+#else
     proc->setArguments({m_targetBundleId});
+#endif
 
     connect(proc, &QProcess::readyReadStandardOutput, this, &LoudnessTap::handleStdout);
-    connect(proc, &QProcess::errorOccurred, this, [this, proc, spawnGen](QProcess::ProcessError) {
-        if (spawnGen != m_generation)
+    connect(proc, &QProcess::errorOccurred, this, [this, proc, spawnGen](QProcess::ProcessError error) {
+        if (spawnGen != m_generation || error != QProcess::FailedToStart)
             return;
         if (m_process == proc)
             m_process = nullptr;
         proc->deleteLater();
+#ifdef Q_OS_WIN
+        qWarning() << "[loudness] Could not start Windows audio capture:" << proc->errorString();
+        if (m_started && m_enabled && !m_stopping)
+            m_restartTimer.start();
+#endif
     });
     connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
             this, [this, proc, spawnGen](int exitCode, QProcess::ExitStatus status) {
@@ -314,6 +356,17 @@ void LoudnessTap::handleLine(const QByteArray &line)
         return;
 
     const QJsonObject obj = doc.object();
+#ifdef Q_OS_WIN
+    if (obj.value(QStringLiteral("type")).toString() == QLatin1String("status")) {
+        const QString state = obj.value(QStringLiteral("state")).toString();
+        if (state == QLatin1String("capturing"))
+            qInfo() << "[loudness] Capturing the Windows default audio output";
+        else if (state == QLatin1String("error"))
+            qWarning() << "[loudness] Windows audio capture failed:" << obj.value(QStringLiteral("detail")).toString()
+                       << obj.value(QStringLiteral("code")).toInt();
+        return;
+    }
+#endif
     if (obj.value(QStringLiteral("type")).toString() != QLatin1String("sample"))
         return;
 

@@ -109,7 +109,7 @@ public:
             const QPointF base = rel ? m_cur : QPointF();
             switch (cmd.toUpper().unicode()) {
             case 'M': {
-                const QPointF p = base + QPointF(num(), num());
+                const QPointF p = point(base);
                 m_cur = m_start = p;
                 m_points.push_back(p);
                 cmd = rel ? QChar(u'l') : QChar(u'L');
@@ -117,7 +117,7 @@ public:
                 break;
             }
             case 'L':
-                lineTo(base + QPointF(num(), num()));
+                lineTo(point(base));
                 m_lastCubic = false;
                 break;
             case 'H': {
@@ -133,28 +133,28 @@ public:
                 break;
             }
             case 'C': {
-                const QPointF c1 = base + QPointF(num(), num());
-                const QPointF c2 = base + QPointF(num(), num());
-                const QPointF p = base + QPointF(num(), num());
+                const QPointF c1 = point(base);
+                const QPointF c2 = point(base);
+                const QPointF p = point(base);
                 cubicTo(c1, c2, p);
                 break;
             }
             case 'S': {
                 const QPointF c1 = m_lastCubic ? 2 * m_cur - m_lastCtrl : m_cur;
-                const QPointF c2 = base + QPointF(num(), num());
-                const QPointF p = base + QPointF(num(), num());
+                const QPointF c2 = point(base);
+                const QPointF p = point(base);
                 cubicTo(c1, c2, p);
                 break;
             }
             case 'Q': {
-                const QPointF q = base + QPointF(num(), num());
-                const QPointF p = base + QPointF(num(), num());
+                const QPointF q = point(base);
+                const QPointF p = point(base);
                 cubicTo(m_cur + 2.0 / 3.0 * (q - m_cur), p + 2.0 / 3.0 * (q - p), p);
                 m_lastCubic = false;
                 break;
             }
             case 'T': {
-                const QPointF p = base + QPointF(num(), num());
+                const QPointF p = point(base);
                 lineTo(p);
                 m_lastCubic = false;
                 break;
@@ -165,7 +165,7 @@ public:
                 const double phi = num();
                 const bool large = num() != 0.0;
                 const bool sweep = num() != 0.0;
-                const QPointF p = base + QPointF(num(), num());
+                const QPointF p = point(base);
                 arcTo(rx, ry, phi, large, sweep, p);
                 m_lastCubic = false;
                 break;
@@ -178,6 +178,13 @@ public:
     }
 
 private:
+    QPointF point(const QPointF &base)
+    {
+        const double x = num();
+        const double y = num();
+        return base + QPointF(x, y);
+    }
+
     void skipSeparators()
     {
         while (m_pos < m_d.size() && (m_d.at(m_pos).isSpace() || m_d.at(m_pos) == u','))

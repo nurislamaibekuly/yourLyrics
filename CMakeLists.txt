@@ -284,6 +284,10 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
 endif()
 
 if(WIN32)
+    add_executable(yourLyricsLoudness vendor/windows-loudness/main.cpp)
+    set_target_properties(yourLyricsLoudness PROPERTIES AUTOMOC OFF)
+    target_link_libraries(yourLyricsLoudness PRIVATE ole32 uuid)
+    add_dependencies(yourLyrics yourLyricsLoudness)
     target_sources(yourLyrics PRIVATE
         src/media/windowsmediasession.cpp
         src/media/windowsmediasession.h
@@ -439,6 +443,20 @@ if(YOURLYRICS_BUILD_UI_CHECKS)
     target_sources(yourLyrics PRIVATE tests/uichecks.cpp)
     target_link_libraries(yourLyrics PRIVATE Qt6::Test)
     set_source_files_properties(src/main.cpp PROPERTIES COMPILE_DEFINITIONS "main=yourLyricsApplicationMain")
+endif()
+
+option(YOURLYRICS_BUILD_MPRIS_CHECK "Test the Linux media backend against a fake player" OFF)
+if(YOURLYRICS_BUILD_MPRIS_CHECK)
+    find_package(Qt6 REQUIRED COMPONENTS DBus Test)
+    add_executable(yourLyricsMprisCheck
+        tests/mprischeck.cpp
+        src/media/linuxmediasession.cpp
+        src/media/linuxmediasession.h
+    )
+    target_include_directories(yourLyricsMprisCheck PRIVATE src/media)
+    target_link_libraries(yourLyricsMprisCheck PRIVATE Qt6::DBus Qt6::Network Qt6::Test)
+    enable_testing()
+    add_test(NAME MprisCheck COMMAND yourLyricsMprisCheck)
 endif()
 
 # Re-sign the bundle ad hoc after every build. Relinking re-signs only the

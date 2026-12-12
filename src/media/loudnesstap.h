@@ -10,9 +10,8 @@
 
 #include <array>
 
-// Native macOS CoreAudio loudness tap controller for the backdrop.
-// Spawns vendor/loudness-tap/build/loudness-tap <bundle-id> and runs amlbg's
-// SpectrumPower smoothing to drive backdrop zoom, contrast, and saturation.
+// Feeds platform audio levels into the backdrop's zoom, contrast, and saturation.
+// macOS captures the selected player's audio. Windows captures the default output.
 class LoudnessTap final : public QObject
 {
     Q_OBJECT

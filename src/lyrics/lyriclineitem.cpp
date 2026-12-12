@@ -1,7 +1,7 @@
 #include "lyriclineitem.h"
 
 #include <QFont>
-#include <QFontMetricsF>
+#include <QFontMetricsF> 
 #include <QPainter>
 #include <QQuickWindow>
 #include <QRegularExpression>
@@ -618,6 +618,10 @@ void LyricLineItem::setAnimatePronunciation(bool a)
 
 void LyricLineItem::setDpr(qreal d)
 {
+#ifdef Q_OS_WIN
+    // Supersample the glyph atlas on standard-DPI Windows displays.
+    d = std::max<qreal>(d, 2.0);
+#endif
     const qreal clamped = std::clamp<qreal>(d, 1.0, 3.0);
     if (qFuzzyCompare(m_dpr, clamped))
         return;

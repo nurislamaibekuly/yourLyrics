@@ -196,7 +196,7 @@ private:
     double m_displayCornerRadius = 0.0;
     QString m_uiStyle;
     QString m_effectiveUiStyle;
-    double m_uiScale = 1.10;
+    double m_uiScale = 1.0;
     QString m_uiTheme = QStringLiteral("dark");
     bool m_liquidGlass = true;
     bool m_helloSeen = false;

@@ -357,6 +357,7 @@ jobs:
           $stage = "dist/yourLyrics"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "build/yourLyrics.exe" "$stage/yourLyrics.exe"
+          Copy-Item "build/yourLyricsLoudness.exe" "$stage/"
           Copy-Item "build/yourLyricsSharedAssets.dll" "$stage/" -ErrorAction SilentlyContinue
           & "$env:QT_ROOT_DIR/bin/windeployqt.exe" --release --qmldir qml "$stage/yourLyrics.exe"
           Compress-Archive -Path "$stage/*" -DestinationPath "dist/yourLyrics-$version-windows-x64.zip" -Force

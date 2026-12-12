@@ -1,11 +1,14 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QJsonObject>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QProcess>
 #include <QQueue>
 #include <QTimer>
 
-// Owns the bundled Windows SMTC helper and its newline-delimited JSON connection.
+// Owns the bundled Windows SMTC helper and its local named-pipe connection.
 class WindowsMediaSession final : public QObject
 {
     Q_OBJECT
@@ -33,6 +36,8 @@ private:
 
     QString m_scriptPath;
     QProcess m_process;
+    QLocalServer m_server;
+    QLocalSocket *m_socket = nullptr;
     QTimer m_pollTimer;
     QTimer m_timeout;
     QTimer m_restartTimer;
@@ -40,10 +45,12 @@ private:
     QByteArray m_output;
     QQueue<QJsonObject> m_commands;
     QJsonObject m_snapshot;
+    QElapsedTimer m_seekConfirmation;
+    qint64 m_seekAtMicros = 0;
+    double m_seekPosition = 0;
     QString m_pendingAction;
     QString m_infoError;
     qint64 m_requestId = 0;
-    int m_infoFailures = 0;
     int m_emptyPolls = 0;
     bool m_running = false;
     bool m_infoRequested = false;

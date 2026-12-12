@@ -791,7 +791,6 @@ SheetView {
                                         fillMode: Image.PreserveAspectCrop
                                         smooth: true
                                         mipmap: true
-                                        asynchronous: true
                                     }
 
                                     Column {
@@ -1021,7 +1020,7 @@ SheetView {
                                 source: "qrc:/shared/icons/sf-filter.svg"
                                 fillMode: Image.PreserveAspectFit
                                 smooth: true
-                                mipmap: true
+                                mipmap: false
                                 sourceSize.width: 60
                                 sourceSize.height: 40
                                 layer.enabled: !root.isDark
@@ -1123,7 +1122,7 @@ SheetView {
                                     source: "qrc:/shared/icons/sf-search.svg"
                                     fillMode: Image.PreserveAspectFit
                                     smooth: true
-                                    mipmap: true
+                                    mipmap: false
                                     sourceSize.width: 52
                                     sourceSize.height: 52
                                     layer.enabled: !root.isDark
@@ -1236,7 +1235,7 @@ SheetView {
                                     source: "qrc:/shared/icons/sf-glass-clear-back.svg"
                                     fillMode: Image.PreserveAspectFit
                                     smooth: true
-                                    mipmap: true
+                                    mipmap: false
                                     sourceSize.width: 64
                                     sourceSize.height: 52
                                     transformOrigin: Item.Center
@@ -1261,7 +1260,7 @@ SheetView {
                                     source: "qrc:/shared/icons/sf-glass-clear-front.svg"
                                     fillMode: Image.PreserveAspectFit
                                     smooth: true
-                                    mipmap: true
+                                    mipmap: false
                                     sourceSize.width: 64
                                     sourceSize.height: 52
                                     transformOrigin: Item.Center
@@ -1361,7 +1360,7 @@ SheetView {
                                     source: "qrc:/shared/icons/sf-glass-tinted-back.svg"
                                     fillMode: Image.PreserveAspectFit
                                     smooth: true
-                                    mipmap: true
+                                    mipmap: false
                                     sourceSize.width: 66
                                     sourceSize.height: 54
                                     transformOrigin: Item.Center
@@ -1386,7 +1385,7 @@ SheetView {
                                     source: "qrc:/shared/icons/sf-glass-tinted-front.svg"
                                     fillMode: Image.PreserveAspectFit
                                     smooth: true
-                                    mipmap: true
+                                    mipmap: false
                                     sourceSize.width: 66
                                     sourceSize.height: 54
                                     transformOrigin: Item.Center

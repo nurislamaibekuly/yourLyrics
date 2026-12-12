@@ -31,10 +31,7 @@ Item {
             onReleased: windowController.endDrag()
             onCanceled: windowController.endDrag()
             onDoubleClicked: {
-                if (root.appWindow.visibility === Window.Maximized)
-                    root.appWindow.showNormal()
-                else
-                    root.appWindow.showMaximized()
+                root.appWindow.toggleFullscreen()
             }
         }
     }
@@ -120,7 +117,7 @@ Item {
                 source: light.isClose ? "qrc:/shared/icons/window-close.png"
                       : light.isMinimize ? "qrc:/shared/icons/window-minimize.png"
                       : light.isMaximize
-                        ? (root.appWindow.visibility === Window.Maximized
+                        ? (root.appWindow.visibility === Window.Maximized || root.appWindow.visibility === Window.FullScreen
                            ? "qrc:/shared/icons/window-restore.png"
                            : "qrc:/shared/icons/window-maximize.png")
                         : "qrc:/shared/icons/window-pin.png"
@@ -139,10 +136,7 @@ Item {
                 } else if (light.isMinimize) {
                     root.appWindow.showMinimized()
                 } else if (light.isMaximize) {
-                    if (root.appWindow.visibility === Window.Maximized)
-                        root.appWindow.showNormal()
-                    else
-                        root.appWindow.showMaximized()
+                    root.appWindow.toggleFullscreen()
                 } else if (light.isPin) {
                     root.appWindow.setPinned(!root.appWindow.pinned)
                 }

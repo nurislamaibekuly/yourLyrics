@@ -116,7 +116,7 @@ AppSettings::AppSettings(QObject *parent)
     , m_isAndroidTv(detectAndroidTv())
     , m_displayCornerRadius(detectDisplayCornerRadius())
     , m_uiStyle(normalizeUiStyle(m_settings.value(QStringLiteral("appearance/uiStyle"), defaultUiStyle()).toString()))
-    , m_uiScale(std::clamp(m_settings.value(QStringLiteral("ui/scale"), 1.10).toDouble(), 0.75, 2.0))
+    , m_uiScale(std::clamp(m_settings.value(QStringLiteral("ui/scale"), 1.0).toDouble(), 0.75, 2.0))
     , m_uiTheme(m_settings.value(QStringLiteral("appearance/uiTheme"), QStringLiteral("dark")).toString())
     , m_liquidGlass(m_settings.value(QStringLiteral("appearance/liquidGlass"), true).toBool())
     , m_helloSeen(m_settings.value(QStringLiteral("app/helloSeen"), false).toBool())
@@ -140,6 +140,11 @@ AppSettings::AppSettings(QObject *parent)
     , m_swapPronunciation(m_settings.value(QStringLiteral("lyrics/swapPronunciation"), false).toBool())
     , m_animatePronunciation(m_settings.value(QStringLiteral("lyrics/animatePronunciation"), false).toBool())
 {
+    if (m_settings.contains(QStringLiteral("ui/scale"))
+        && qFuzzyCompare(m_uiScale, 1.10)) {
+        m_uiScale = 1.0;
+        m_settings.setValue(QStringLiteral("ui/scale"), m_uiScale);
+    }
     if (m_uiTheme != QStringLiteral("dark") && m_uiTheme != QStringLiteral("light"))
         m_uiTheme = QStringLiteral("dark");
     loadStyleLyricsSettings(false);
@@ -348,7 +353,7 @@ void AppSettings::setBackdropPulse(bool enabled)
 
 void AppSettings::setUiScale(double scale)
 {
-    const double clamped = std::clamp(std::isfinite(scale) ? scale : 1.10, 0.75, 2.0);
+    const double clamped = std::clamp(std::isfinite(scale) ? scale : 1.0, 0.75, 2.0);
     if (qFuzzyCompare(m_uiScale, clamped))
         return;
     m_uiScale = clamped;
@@ -540,7 +545,7 @@ void AppSettings::resetDefaults()
 {
     setUiTheme(QStringLiteral("dark"));
     setUiStyle(defaultUiStyle());
-    setUiScale(1.10);
+    setUiScale(1.0);
     setLiquidGlass(true);
     setGlassAppearance(0.5);
     setFontFamily(QStringLiteral("sf-pro"));

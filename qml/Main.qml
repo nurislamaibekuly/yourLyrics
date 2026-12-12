@@ -21,6 +21,11 @@ Window {
     color: isAndroid ? "#000000" : "transparent"
     flags: isAndroid ? Qt.Window : (Qt.Window | Qt.FramelessWindowHint)
 
+    onClosing: function (close) {
+        close.accepted = true
+        Qt.quit()
+    }
+
     property bool lyricsVisible: true
     property bool showPronunciation: false
     property bool showTranslation: false
@@ -284,6 +289,13 @@ Window {
     onActiveChanged: if (!active) {
         playbackSpaceHeld = false
         backHandled = false
+    }
+
+    function toggleFullscreen() {
+        if (mainWindow.visibility === Window.FullScreen)
+            mainWindow.showNormal()
+        else
+            mainWindow.showFullScreen()
     }
 
     function setPinned(enabled) {

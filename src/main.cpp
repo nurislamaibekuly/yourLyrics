@@ -149,6 +149,7 @@ int main(int argc, char *argv[])
     QGuiApplication::setOrganizationName(QStringLiteral("yourLyrics"));
     QGuiApplication::setOrganizationDomain(QStringLiteral("yourlyrics.necois.fun"));
     QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/shared/icon.png")));
+    QGuiApplication::setQuitOnLastWindowClosed(true);
 #if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
     // Wayland shows the icon of the .desktop entry whose name matches the
     // app id; the installer writes yourlyrics.desktop.
@@ -207,7 +208,7 @@ int main(int argc, char *argv[])
 
     loudnessTap.setEnabled(appSettings.backdropPulse());
     loudnessTap.setGain(appSettings.loudnessGain());
-#ifdef Q_OS_ANDROID
+#if defined(Q_OS_ANDROID) || defined(Q_OS_WIN)
     loudnessTap.start();
 #endif
 

@@ -537,6 +537,8 @@ void MediaRemoteBackend::publishPayload(const QJsonObject &payload, bool hasElap
     const bool nextPlaying = payload.value(QStringLiteral("playing")).toBool(false);
     const double nextRate = resolvePlaybackRate(payload);
     const double nextPos = computeCurrentPosition(payload, nowSec, hasElapsedSample, isDiff);
+    const bool newTrack = nextTitle != m_title || nextArtist != m_artist || nextAlbum != m_album
+        || nextSource != m_source;
 
     QString nextArtwork = m_artworkUrl;
     const QString artB64 = payload.value(QStringLiteral("artworkData")).toString();
@@ -547,17 +549,20 @@ void MediaRemoteBackend::publishPayload(const QJsonObject &payload, bool hasElap
                 m_artworkProvider->clear();
             nextArtwork.clear();
         }
-    } else if (artB64 != m_lastArtworkBase64) {
+    } else if (newTrack || artB64 != m_lastArtworkBase64) {
         m_lastArtworkBase64 = artB64;
         if (m_artworkProvider) {
             const QString url = m_artworkProvider->setArtworkBytes(QByteArray::fromBase64(artB64.toLatin1()));
-            if (!url.isEmpty())
+            if (!url.isEmpty()) {
                 nextArtwork = url;
+            } else if (newTrack) {
+                m_artworkProvider->clear();
+                nextArtwork.clear();
+            }
         }
     }
 
-    const bool metaChanged = (nextTitle != m_title || nextArtist != m_artist || nextAlbum != m_album
-        || nextSource != m_source || nextArtwork != m_artworkUrl
+    const bool metaChanged = (newTrack || nextArtwork != m_artworkUrl
         || !qFuzzyCompare(nextDur + 1.0, m_duration + 1.0));
     const bool playChanged = (nextPlaying != m_playing);
 

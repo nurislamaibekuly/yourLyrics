@@ -8,7 +8,7 @@ Native C++20 / Qt 6 / QML lyrics player for macOS, Android (phones, tablets, car
 - **Live media integration**:
   - **macOS**: native MediaRemote streaming (`vendor/mediaremote-adapter`) for metadata, artwork, high-resolution playback clock, transport controls, and seeking, plus CoreAudio process loudness tap (`vendor/loudness-tap`) for audio-reactive backdrop pulse.
   - **Android**: `MediaSessionManager` + `NotificationListenerService` bridge (`MediaSessionBridge.java`) with system volume sync and audio loudness capture (`LoudnessBridge.java`).
-  - **Windows**: System Media Transport Controls for now-playing metadata, cover art, playback position, transport controls, and seeking on supported players. Requires Windows 10 version 1809 or later.
+  - **Windows**: System Media Transport Controls for now-playing metadata, cover art, playback position, transport controls, and seeking on supported players. WASAPI loopback on the default audio output drives the backdrop pulse. Requires Windows 10 version 1809 or later.
   - **Linux**: MPRIS over the desktop session bus for now-playing metadata, cover art, lyrics sync, playback controls, and seeking on supported players.
 - **Word-by-word GPU lyrics engine**:
   - Native C++20 TTML, QRC, and LRC/Enhanced LRC parsers with duet alignment, RTL support, and folded background vocals.
@@ -36,6 +36,20 @@ brew install qt cmake ninja
 - Android SDK (API 36), Android NDK, and JDK 17+
 
 ## Build and run
+
+### Simulated Linux media test
+
+With Qt D-Bus, Qt Test, and `dbus-daemon` available, run the Linux media backend
+against a fake MPRIS player on a private D-Bus session. This also works from a
+Windows build with those dependencies.
+
+```sh
+cmake -S . -B build-mpris -DYOURLYRICS_BUILD_MPRIS_CHECK=ON
+cmake --build build-mpris --target yourLyricsMprisCheck
+ctest --test-dir build-mpris --output-on-failure -R MprisCheck
+```
+
+### App builds
 
 Use [`scripts/build.sh`](scripts/build.sh) for both host and Android builds:
 

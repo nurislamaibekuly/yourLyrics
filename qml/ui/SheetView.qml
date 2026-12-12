@@ -274,13 +274,15 @@ Item {
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
             }
 
-            // Top 92px fade gradient over scrolled content (matching sheetview.css)
+            // Keep a readable header on renderers that cannot run the blur.
             Rectangle {
-                visible: headerBar.visible && root.scrollable
+                visible: headerBlur.overlap > 0 && headerBar.visible && root.scrollable
+                    && (!headerBlur.active || (headerBlur.item && headerBlur.item.status === ShaderEffect.Error))
+                opacity: headerBlur.overlap
                 anchors.top: parent.top
                 anchors.left: parent.left
                 anchors.right: parent.right
-                height: 92
+                height: headerBlur.height
                 topLeftRadius: root.sheetRadius
                 topRightRadius: root.sheetRadius
                 bottomLeftRadius: 0
@@ -289,7 +291,7 @@ Item {
                 z: 3
                 gradient: Gradient {
                     GradientStop { position: 0.0; color: root.bgColor }
-                    GradientStop { position: 0.48; color: Qt.rgba(root.bgColor.r, root.bgColor.g, root.bgColor.b, 0.72) }
+                    GradientStop { position: 0.5; color: Qt.rgba(root.bgColor.r, root.bgColor.g, root.bgColor.b, 0.72) }
                     GradientStop { position: 1.0; color: Qt.rgba(root.bgColor.r, root.bgColor.g, root.bgColor.b, 0.0) }
                 }
             }
@@ -454,7 +456,7 @@ Item {
                         source: "qrc:/shared/icons/sf-chevron-left.svg"
                         fillMode: Image.PreserveAspectFit
                         smooth: true
-                        mipmap: true
+                        mipmap: false
                         sourceSize.width: 34
                         sourceSize.height: 54
                         layer.enabled: !root.isDark
@@ -541,7 +543,7 @@ Item {
                         source: "qrc:/shared/icons/sf-xmark.svg"
                         fillMode: Image.PreserveAspectFit
                         smooth: true
-                        mipmap: true
+                        mipmap: false
                         sourceSize.width: 46
                         sourceSize.height: 46
                         layer.enabled: !root.isDark
@@ -691,73 +693,80 @@ Item {
                 }
             }
 
-            // iOS 26-style progressive blur under the header: a blurred copy of the
-            // content fades from full blur at the top edge to sharp below the title.
-            Item {
+            // Two five-tap passes on a small capture soften the content behind the title.
+            Loader {
                 id: headerBlur
-                // Only runs while content is actually scrolled under the header.
-                visible: headerBar.visible && root.scrollable && !root.fullScreen && root.sheetState !== "closed"
-                    && (scrollView.contentY > 0.5 || (root.pageProgress > 0 && subScrollView.contentY > 0.5))
+                readonly property real inset: scrollView.anchors.topMargin + contentHost.topPadding - headerBar.height
+                readonly property real overlap: root.clamp(
+                    Math.max(0, scrollView.contentY - inset) * (1 - root.pageProgress)
+                    + Math.max(0, subScrollView.contentY - inset) * root.pageProgress, 0, 24) / 24
+                active: headerBar.visible && root.scrollable && !root.fullScreen && root.sheetState !== "closed"
+                    && overlap > 0 && GraphicsInfo.api !== GraphicsInfo.Software
                 anchors.top: parent.top
                 anchors.left: parent.left
                 anchors.right: parent.right
-                height: 104
-                z: 2
+                height: headerBar.height + 8
+                z: 3
 
-                // Half resolution: the blur hides it, and the strip fades out before
-                // the sharp content below so the softness never shows.
-                readonly property real dpr: Screen.devicePixelRatio * appSettings.uiScale * 0.5
-                readonly property size texSize: Qt.size(Math.max(1, Math.ceil(width * dpr)),
-                                                        Math.max(1, Math.ceil(height * dpr)))
-
-                ShaderEffectSource {
-                    id: headerBlurSource
-                    anchors.fill: parent
-                    sourceItem: pages
-                    sourceRect: Qt.rect(0, 0, headerBlur.width, headerBlur.height)
-                    textureSize: headerBlur.texSize
-                    live: true
-                    hideSource: false
-                    visible: false
-                }
-
-                // Horizontal pass
-                ShaderEffect {
-                    id: headerBlurH
-                    anchors.fill: parent
-                    visible: false
-                    property var source: headerBlurSource
+                sourceComponent: ShaderEffect {
+                    id: blurStrip
+                    property var source: horizontalCapture
+                    property var sharpSource: nativeStrip
                     property color bgColor: root.bgColor
-                    property vector2d direction: Qt.vector2d(1, 0)
-                    property vector2d texel: Qt.vector2d(1 / headerBlur.texSize.width, 1 / headerBlur.texSize.height)
                     property vector2d itemSize: Qt.vector2d(width, height)
-                    property real sigmaMax: 14 * headerBlur.dpr
-                    property real fadeStart: 0.0
-                    property real fadeEnd: 0.9
-                    property real finalPass: 0
+                    property vector2d sampleStep: Qt.vector2d(0, 1 / stripCapture.textureSize.height)
                     property real cornerRadius: root.sheetRadius
-                    vertexShader: "qrc:/shaders/default_300es.vert.qsb"
-                    fragmentShader: "qrc:/shaders/header_blur.frag.qsb"
-                    layer.enabled: true
-                    layer.smooth: true
-                    layer.textureSize: headerBlur.texSize
-                }
-
-                // Vertical pass, composited over the sheet colour
-                ShaderEffect {
-                    anchors.fill: parent
-                    property var source: headerBlurH
-                    property color bgColor: root.bgColor
-                    property vector2d direction: Qt.vector2d(0, 1)
-                    property vector2d texel: headerBlurH.texel
-                    property vector2d itemSize: Qt.vector2d(width, height)
-                    property real sigmaMax: headerBlurH.sigmaMax
-                    property real fadeStart: headerBlurH.fadeStart
-                    property real fadeEnd: headerBlurH.fadeEnd
+                    property real effectOpacity: headerBlur.overlap
                     property real finalPass: 1
-                    property real cornerRadius: root.sheetRadius
                     vertexShader: "qrc:/shaders/default_300es.vert.qsb"
                     fragmentShader: "qrc:/shaders/header_blur.frag.qsb"
+
+                    ShaderEffectSource {
+                        id: nativeStrip
+                        anchors.fill: parent
+                        readonly property real scaleFactor: Math.min(1.25, Screen.devicePixelRatio)
+                        sourceItem: pages
+                        sourceRect: Qt.rect(0, 0, blurStrip.width, blurStrip.height)
+                        textureSize: Qt.size(Math.max(1, Math.ceil(blurStrip.width * scaleFactor)),
+                                             Math.max(1, Math.ceil(blurStrip.height * scaleFactor)))
+                        mipmap: true
+                        smooth: true
+                        visible: false
+                    }
+
+                    ShaderEffectSource {
+                        id: stripCapture
+                        readonly property real scaleFactor: Math.min(0.28, 0.24 * Screen.devicePixelRatio)
+                        sourceItem: nativeStrip
+                        textureSize: Qt.size(Math.max(1, Math.ceil(blurStrip.width * scaleFactor)),
+                                             Math.max(1, Math.ceil(blurStrip.height * scaleFactor)))
+                        smooth: true
+                        visible: false
+                    }
+
+                    ShaderEffect {
+                        id: horizontalBlur
+                        anchors.fill: parent
+                        visible: false
+                        property var source: stripCapture
+                        property var sharpSource: nativeStrip
+                        property color bgColor: blurStrip.bgColor
+                        property vector2d itemSize: blurStrip.itemSize
+                        property vector2d sampleStep: Qt.vector2d(1 / stripCapture.textureSize.width, 0)
+                        property real cornerRadius: blurStrip.cornerRadius
+                        property real effectOpacity: blurStrip.effectOpacity
+                        property real finalPass: 0
+                        vertexShader: "qrc:/shaders/default_300es.vert.qsb"
+                        fragmentShader: "qrc:/shaders/header_blur.frag.qsb"
+                    }
+
+                    ShaderEffectSource {
+                        id: horizontalCapture
+                        sourceItem: horizontalBlur
+                        textureSize: stripCapture.textureSize
+                        smooth: true
+                        visible: false
+                    }
                 }
             }
         }
