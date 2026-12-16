@@ -1,8 +1,7 @@
-## yourLyrics v27.0
+## yourLyrics v0.7.3
 
 ### Changes
-- **New version numbering**: yourLyrics moves from 0.7.2 to 27.0. The app itself works the same as 0.7.2.
-- **Build fix**: Android builds now accept a two-part version number.
+- **Build fix**: Android builds now accept a two-part version number. The app itself works the same as 0.7.2.
 
 > **Android sideloading note:** Because the APK is distributed outside Google Play, Play Protect may show an *"Unrecognized developer"* prompt. Tap **More details → Install anyway** to install. Signed updates from v0.6.2+ install cleanly in place.
 
