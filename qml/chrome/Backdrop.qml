@@ -21,7 +21,13 @@ Item {
     // Artwork crossfade state (ping-pong between artSlot0 and artSlot1 so
     // both samplers always hold valid GPU textures with zero decode hitch).
     readonly property string fallbackArtwork: "qrc:/shared/fallback.png"
-    readonly property string desiredArtwork: nowPlaying.artwork.length ? nowPlaying.artwork : fallbackArtwork
+    // Used instead of the fallback while nothing is playing (Hello screen).
+    property string idleArtwork: ""
+    // First frame of the track's animated cover; preferred over the static artwork.
+    property string animatedFrame: ""
+    readonly property string desiredArtwork: animatedFrame.length ? animatedFrame
+        : nowPlaying.artwork.length ? nowPlaying.artwork
+        : (idleArtwork.length ? idleArtwork : fallbackArtwork)
     property int activeSlot: 0
     property int prevSlot: 0
     property int pendingSlot: -1

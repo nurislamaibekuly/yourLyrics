@@ -15,6 +15,7 @@ Item {
     property real tvButtonSize: Math.max(32, windowHeight * 0.034)
     property bool lyricsVisible: true
     property bool translationAvailable: false
+    property bool translationButtonVisible: true
     property bool translationEnabled: false
     property bool lyricsFocused: false
     property bool translationFocused: false
@@ -33,7 +34,7 @@ Item {
     }
     readonly property real discInset: theme.clamp(6, 0.0085 * windowHeight, 8)
     readonly property real discDiameter: Math.max(16, pillSize - discInset)
-    implicitWidth: pillSize * (isTvos ? 2.9 : 2)
+    implicitWidth: pillSize * (isTvos ? 2.9 : translationButtonVisible ? 2 : 1)
     implicitHeight: pillSize
     width: implicitWidth
     height: implicitHeight
@@ -68,6 +69,7 @@ Item {
         // Translation / pronunciation button (.ios-translate-toggle)
         Item {
             id: translateButton
+            visible: root.translationButtonVisible
             x: root.isTvos ? root.width / 2 : 0
             width: root.isTvos ? root.width / 2 : root.pillSize
             height: root.pillSize
@@ -150,7 +152,7 @@ Item {
         // Lyrics switch (.lyrics-toggle)
         Item {
             id: lyricsButton
-            x: root.isTvos ? 0 : root.pillSize
+            x: root.isTvos || !root.translationButtonVisible ? 0 : root.pillSize
             width: root.isTvos ? root.width / 2 : root.pillSize
             height: root.pillSize
             z: focusProgress > 0.01 ? 2 : 0

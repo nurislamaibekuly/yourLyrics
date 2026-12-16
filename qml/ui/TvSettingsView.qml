@@ -31,7 +31,7 @@ Item {
             result.push({ title: section.title, heading: true })
             for (let i = 0; i < section.rows.length; ++i) {
                 const row = section.rows[i]
-                if (row.label !== undefined)
+                if (row.label !== undefined && !row.unsupported)
                     result.push({ row: row })
             }
         }

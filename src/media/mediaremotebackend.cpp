@@ -587,6 +587,29 @@ void MediaRemoteBackend::publishPayload(const QJsonObject &payload, bool hasElap
     requestLyricsIfNeeded(nextTitle, nextArtist, nextAlbum, nextDur);
 }
 
+QVariantList MediaRemoteBackend::lyricsSources() const
+{
+    return LyricsProvider::sourceList();
+}
+
+QVariantMap MediaRemoteBackend::lyricsChoice() const
+{
+    return LyricsProvider::trackOverride(m_title, m_artist);
+}
+
+void MediaRemoteBackend::chooseLyrics(const QString &sourceId, const QString &searchTitle,
+                                     const QString &searchArtist)
+{
+    if (m_title.trimmed().isEmpty())
+        return;
+    LyricsProvider::setTrackOverride(m_title, m_artist, sourceId,
+                                     searchTitle.trimmed(), searchArtist.trimmed());
+    // Forget the current request so the same track is looked up again.
+    m_lyricsTrackIdentity.clear();
+    m_lyricsLocal = false;
+    requestLyricsIfNeeded(m_title, m_artist, m_album, m_duration);
+}
+
 void MediaRemoteBackend::requestLyricsIfNeeded(const QString &title,
                                                const QString &artist,
                                                const QString &album,

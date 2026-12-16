@@ -322,6 +322,29 @@ void AndroidMediaBackend::publishIdle(bool hasPermission)
     emit positionChanged();
 }
 
+QVariantList AndroidMediaBackend::lyricsSources() const
+{
+    return LyricsProvider::sourceList();
+}
+
+QVariantMap AndroidMediaBackend::lyricsChoice() const
+{
+    return LyricsProvider::trackOverride(m_title, m_artist);
+}
+
+void AndroidMediaBackend::chooseLyrics(const QString &sourceId, const QString &searchTitle,
+                                      const QString &searchArtist)
+{
+    if (m_title.trimmed().isEmpty())
+        return;
+    LyricsProvider::setTrackOverride(m_title, m_artist, sourceId,
+                                     searchTitle.trimmed(), searchArtist.trimmed());
+    // Forget the current request so the same track is looked up again.
+    m_lyricsTrackIdentity.clear();
+    m_lyricsLocal = false;
+    requestLyricsIfNeeded(m_title, m_artist, m_album, m_duration);
+}
+
 void AndroidMediaBackend::requestLyricsIfNeeded(const QString &title,
                                                 const QString &artist,
                                                 const QString &album,

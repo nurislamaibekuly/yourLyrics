@@ -36,10 +36,14 @@ class LyricLineItem : public QQuickItem
     Q_PROPERTY(qreal contentHeight READ contentHeight NOTIFY contentHeightChanged)
     Q_PROPERTY(bool hasWords READ hasWords NOTIFY layoutChanged)
     Q_PROPERTY(bool rtl READ rtl WRITE setRtl NOTIFY layoutChanged)
+    // Blurs swear words.
+    Q_PROPERTY(bool censor READ censor WRITE setCensor NOTIFY layoutChanged)
     Q_PROPERTY(QVariantList pronunciationWords READ pronunciationWords WRITE setPronunciationWords NOTIFY layoutChanged)
     Q_PROPERTY(qreal pronunciationProgress READ pronunciationProgress WRITE setPronunciationProgress NOTIFY pronunciationProgressChanged)
     Q_PROPERTY(qreal pronunciationAlpha READ pronunciationAlpha WRITE setPronunciationAlpha NOTIFY pronunciationAlphaChanged)
     Q_PROPERTY(bool swapPronunciation READ swapPronunciation WRITE setSwapPronunciation NOTIFY layoutChanged)
+    Q_PROPERTY(bool compactPronunciation READ compactPronunciation WRITE setCompactPronunciation NOTIFY layoutChanged)
+    Q_PROPERTY(bool pronounceLatinWords READ pronounceLatinWords WRITE setPronounceLatinWords NOTIFY layoutChanged)
     Q_PROPERTY(bool animateMotion READ animateMotion WRITE setAnimateMotion NOTIFY animateMotionChanged)
     Q_PROPERTY(bool animatePronunciation READ animatePronunciation WRITE setAnimatePronunciation NOTIFY animatePronunciationChanged)
     Q_PROPERTY(bool wordPronunciationActive READ wordPronunciationActive NOTIFY wordPronunciationActiveChanged)
@@ -94,6 +98,9 @@ public:
     bool rtl() const { return m_rtl; }
     void setRtl(bool r);
 
+    bool censor() const { return m_censor; }
+    void setCensor(bool c);
+
     QVariantList pronunciationWords() const { return m_pronunciationWords; }
     void setPronunciationWords(const QVariantList &w);
 
@@ -105,6 +112,10 @@ public:
 
     bool swapPronunciation() const { return m_swapPronunciation; }
     void setSwapPronunciation(bool s);
+    bool compactPronunciation() const { return m_compactPronunciation; }
+    void setCompactPronunciation(bool c);
+    bool pronounceLatinWords() const { return m_pronounceLatinWords; }
+    void setPronounceLatinWords(bool p);
 
     bool animateMotion() const { return m_animateMotion; }
     void setAnimateMotion(bool a);
@@ -184,6 +195,7 @@ private:
         double runOffset = 0.0;  // offset from start of visual row in reading order
         bool rtl = false;
         bool isPronunciation = false;
+        bool censored = false;
         double pronStart = 0.0;
         double pronEnd = 0.0;
 
@@ -245,6 +257,8 @@ private:
     qreal m_pronunciationProgress = 0.0;
     qreal m_pronunciationAlpha = 0.0;
     bool m_swapPronunciation = false;
+    bool m_compactPronunciation = true;
+    bool m_pronounceLatinWords = true;
     bool m_animateMotion = true;
     bool m_animatePronunciation = false;
     bool m_hasWordPronunciation = false;
@@ -266,6 +280,8 @@ private:
     qreal m_dpr = 2.0;
 
     bool m_rtl = false;
+
+    bool m_censor = false;
     bool m_hasExplicitRtl = false;
     bool m_explicitRtl = false;
     bool m_arabic = false;

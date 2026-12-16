@@ -1,5 +1,12 @@
 #include "animatedartprovider.h"
 
+#ifdef HAVE_QT_MULTIMEDIA
+#include <QMediaPlayer>
+#include <QVideoFrame>
+#include <QVideoSink>
+#endif
+#include <QImage>
+#include <QSaveFile>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDebug>
@@ -732,6 +739,8 @@ AnimatedArtProvider::AnimatedArtProvider(QObject *parent)
     : QObject(parent)
     , m_cache(std::make_shared<SharedCache>())
 {
+    connect(this, &AnimatedArtProvider::artChanged, this, &AnimatedArtProvider::updateFrame);
+
     const QString indexPath = animatedArtCacheDir() + QStringLiteral("/index.json");
     QFile f(indexPath);
     if (f.open(QIODevice::ReadOnly)) {
@@ -810,6 +819,81 @@ void AnimatedArtProvider::applyResult(quint64 reqId, const QString &url, const Q
         m_activeAspect = nextAspect;
         emit artChanged();
     }
+}
+
+void AnimatedArtProvider::setFrameUrl(const QString &url)
+{
+    if (url == m_frameUrl)
+        return;
+    m_frameUrl = url;
+    emit frameChanged();
+}
+
+void AnimatedArtProvider::updateFrame()
+{
+    if (m_videoUrl == m_frameSource)
+        return;
+    m_frameSource = m_videoUrl;
+    if (m_frameGrabber) {
+        m_frameGrabber->disconnect(this);
+        m_frameGrabber->deleteLater();
+        m_frameGrabber = nullptr;
+    }
+
+#ifdef HAVE_QT_MULTIMEDIA
+    if (m_videoUrl.isEmpty()) {
+        setFrameUrl(QString());
+        return;
+    }
+
+    const QString framePath = animatedArtCacheDir() + QLatin1Char('/')
+        + QString::fromLatin1(QCryptographicHash::hash(m_videoUrl.toUtf8(), QCryptographicHash::Sha1).toHex())
+        + QStringLiteral("-frame.png");
+    if (QFileInfo::exists(framePath)) {
+        setFrameUrl(QUrl::fromLocalFile(framePath).toString());
+        return;
+    }
+    setFrameUrl(QString());
+
+    // No audio output is attached, so this decodes silently until the first frame.
+    auto *player = new QMediaPlayer(this);
+    auto *sink = new QVideoSink(player);
+    player->setVideoSink(sink);
+    m_frameGrabber = player;
+
+    auto finish = [this, player]() {
+        if (m_frameGrabber != player)
+            return;
+        m_frameGrabber = nullptr;
+        player->stop();
+        player->deleteLater();
+    };
+    connect(sink, &QVideoSink::videoFrameChanged, this,
+            [this, player, framePath, finish](const QVideoFrame &frame) {
+        if (m_frameGrabber != player || !frame.isValid())
+            return;
+        const QImage image = frame.toImage();
+        if (image.isNull())
+            return;
+        // Centre-crop to the square the backdrop samples (tall loops are 3:4).
+        const int side = std::min(image.width(), image.height());
+        const QImage square = image.copy((image.width() - side) / 2, (image.height() - side) / 2, side, side)
+                                  .scaled(512, 512, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        QSaveFile out(framePath);
+        if (out.open(QIODevice::WriteOnly) && square.save(&out, "PNG") && out.commit())
+            setFrameUrl(QUrl::fromLocalFile(framePath).toString());
+        else
+            qWarning() << "[animated-art] could not save first frame to" << framePath;
+        finish();
+    });
+    connect(player, &QMediaPlayer::errorOccurred, this,
+            [finish](QMediaPlayer::Error, const QString &message) {
+        qWarning() << "[animated-art] first frame failed:" << message;
+        finish();
+    });
+    player->setSource(QUrl(m_videoUrl));
+    player->play();
+#endif
 }
 
 void AnimatedArtProvider::request(const QString &title,

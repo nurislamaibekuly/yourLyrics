@@ -30,6 +30,8 @@ class AppSettings : public QObject
 
     // Window
     Q_PROPERTY(bool pinned READ pinned WRITE setPinned NOTIFY pinnedChanged)
+    Q_PROPERTY(bool explicitBadge READ explicitBadge WRITE setExplicitBadge NOTIFY explicitBadgeChanged)
+    Q_PROPERTY(bool explicitFilter READ explicitFilter WRITE setExplicitFilter NOTIFY explicitFilterChanged)
 
     // Backdrop & Artwork
     Q_PROPERTY(bool backdropPulse READ backdropPulse WRITE setBackdropPulse NOTIFY backdropPulseChanged)
@@ -50,6 +52,8 @@ class AppSettings : public QObject
     Q_PROPERTY(bool tapToSeek READ tapToSeek WRITE setTapToSeek NOTIFY tapToSeekChanged)
     Q_PROPERTY(bool swapPronunciation READ swapPronunciation WRITE setSwapPronunciation NOTIFY swapPronunciationChanged)
     Q_PROPERTY(bool animatePronunciation READ animatePronunciation WRITE setAnimatePronunciation NOTIFY animatePronunciationChanged)
+    Q_PROPERTY(bool compactPronunciation READ compactPronunciation WRITE setCompactPronunciation NOTIFY compactPronunciationChanged)
+    Q_PROPERTY(bool pronounceLatinWords READ pronounceLatinWords WRITE setPronounceLatinWords NOTIFY pronounceLatinWordsChanged)
 
 public:
     explicit AppSettings(QObject *parent = nullptr);
@@ -93,6 +97,11 @@ public:
     void setLyricsSpacing(double spacing);
 
     bool pinned() const { return m_pinned; }
+    bool explicitFilter() const { return m_explicitFilter; }
+    bool explicitBadge() const { return m_explicitBadge; }
+    void setExplicitBadge(bool enabled);
+    void setExplicitFilter(bool enabled);
+    Q_INVOKABLE bool hasProfanity(const QString &text) const;
     void setPinned(bool enabled);
 
     bool backdropPulse() const { return m_backdropPulse; }
@@ -138,6 +147,10 @@ public:
 
     bool animatePronunciation() const { return m_animatePronunciation; }
     void setAnimatePronunciation(bool enabled);
+    bool compactPronunciation() const { return m_compactPronunciation; }
+    void setCompactPronunciation(bool enabled);
+    bool pronounceLatinWords() const { return m_pronounceLatinWords; }
+    void setPronounceLatinWords(bool enabled);
 
     QVariantList lyricsProviders() const;
     Q_INVOKABLE void setLyricsProviderEnabled(const QString &id, bool enabled);
@@ -162,6 +175,8 @@ signals:
     void lyricsFontVhChanged();
     void lyricsSpacingChanged();
     void pinnedChanged();
+    void explicitFilterChanged();
+    void explicitBadgeChanged();
     void backdropPulseChanged();
     void desktopWallpaperChanged();
     void loudnessGainChanged();
@@ -177,6 +192,8 @@ signals:
     void tapToSeekChanged();
     void swapPronunciationChanged();
     void animatePronunciationChanged();
+    void compactPronunciationChanged();
+    void pronounceLatinWordsChanged();
     void lyricsProvidersChanged();
     void lyricsFilePicked(const QUrl &url);
     void displayCornerRadiusChanged();
@@ -209,6 +226,8 @@ private:
     double m_lyricsSpacing = 1.0;
 
     bool m_pinned = false;
+    bool m_explicitFilter = false;
+    bool m_explicitBadge = true;
 
     bool m_backdropPulse = true;
     bool m_desktopWallpaper = false;
@@ -226,4 +245,6 @@ private:
     bool m_tapToSeek = true;
     bool m_swapPronunciation = false;
     bool m_animatePronunciation = false;
+    bool m_compactPronunciation = true;
+    bool m_pronounceLatinWords = true;
 };

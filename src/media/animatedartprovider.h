@@ -22,6 +22,8 @@ class AnimatedArtProvider final : public QObject
     Q_PROPERTY(QString videoUrl READ videoUrl NOTIFY artChanged)
     Q_PROPERTY(QString activeAspect READ activeAspect NOTIFY artChanged)
     Q_PROPERTY(bool active READ active NOTIFY artChanged)
+    // Still image of the loop's first frame, for the backdrop. Empty until decoded.
+    Q_PROPERTY(QString frameUrl READ frameUrl NOTIFY frameChanged)
 
 public:
     explicit AnimatedArtProvider(QObject *parent = nullptr);
@@ -30,6 +32,7 @@ public:
     QString videoUrl() const { return m_videoUrl; }
     QString activeAspect() const { return m_activeAspect; }
     bool active() const { return !m_videoUrl.isEmpty(); }
+    QString frameUrl() const { return m_frameUrl; }
 
     Q_INVOKABLE void request(const QString &title,
                              const QString &artist,
@@ -41,6 +44,7 @@ public:
 
 signals:
     void artChanged();
+    void frameChanged();
 
 private:
     struct CacheEntry {
@@ -57,6 +61,8 @@ private:
 
     void cancelActive(bool waitForAll);
     void applyResult(quint64 reqId, const QString &url, const QString &aspect);
+    void updateFrame();
+    void setFrameUrl(const QString &url);
 
     quint64 m_nextRequestId = 0;
     std::shared_ptr<std::atomic<bool>> m_activeCancelled;
@@ -66,4 +72,8 @@ private:
     QString m_lastRequestKey;
     QString m_videoUrl;
     QString m_activeAspect;
+
+    QString m_frameSource; // video URL that m_frameUrl belongs to
+    QString m_frameUrl;
+    QObject *m_frameGrabber = nullptr;
 };

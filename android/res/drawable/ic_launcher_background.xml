@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Port of assets/icon.icon linear-gradient background:
-     srgb(0.0, 0.18230, 0.31631) (#002E51) -> srgb(0.0, 0.26486, 0.49914) (#00447F)
+     srgb(0.00251, 0.08034, 0.12985) (#011521) -> srgb(0.0, 0.01961, 0.04079) (#00050A)
      with subtle Liquid Glass depth wash for adaptive icon parallax. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
@@ -17,9 +17,9 @@
                 android:startY="18"
                 android:endX="54"
                 android:endY="90">
-                <item android:offset="0.0" android:color="#FF002E51" />
-                <item android:offset="0.55" android:color="#FF003967" />
-                <item android:offset="1.0" android:color="#FF00447F" />
+                <item android:offset="0.0" android:color="#FF011521" />
+                <item android:offset="0.55" android:color="#FF010C16" />
+                <item android:offset="1.0" android:color="#FF00050A" />
             </gradient>
         </aapt:attr>
     </path>
@@ -32,9 +32,9 @@
                 android:centerX="60"
                 android:centerY="46"
                 android:gradientRadius="42">
-                <item android:offset="0.0" android:color="#282E86C8" />
-                <item android:offset="0.65" android:color="#0C1B629E" />
-                <item android:offset="1.0" android:color="#00002E51" />
+                <item android:offset="0.0" android:color="#00000000" />
+                <item android:offset="0.65" android:color="#00000000" />
+                <item android:offset="1.0" android:color="#00000000" />
             </gradient>
         </aapt:attr>
     </path>

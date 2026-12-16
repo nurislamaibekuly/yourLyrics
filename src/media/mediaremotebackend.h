@@ -92,6 +92,11 @@ public:
     Q_INVOKABLE void seek(double seconds);
     Q_INVOKABLE void refresh();
     Q_INVOKABLE bool loadLocalLyricsFile(const QUrl &fileUrl);
+    Q_INVOKABLE QVariantList lyricsSources() const;
+    Q_INVOKABLE QVariantMap lyricsChoice() const;
+    // Remembers a source and/or search terms for this song, then reloads.
+    Q_INVOKABLE void chooseLyrics(const QString &sourceId, const QString &searchTitle,
+                                  const QString &searchArtist);
     Q_INVOKABLE void setVolume(double fraction);
     Q_INVOKABLE QString formatTime(double seconds) const;
 

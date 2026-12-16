@@ -31,8 +31,14 @@ if command -v xcrun >/dev/null 2>&1 && xcrun --find actool >/dev/null 2>&1 && [[
 fi
 
 echo "warning: actool unavailable or too old for $ICON_BUNDLE; falling back to precompiled Assets.car / icon.icns" >&2
+# The precompiled catalog is only usable if it was made from this icon.json.
+# A stale one would win over icon.icns, so leave an empty file in its place.
 if [[ -f "$FALLBACK_CAR" ]]; then
-    cp "$FALLBACK_CAR" "$OUT_DIR/Assets.car"
+    if [[ "$(shasum -a 256 "$ICON_BUNDLE/icon.json" | cut -d' ' -f1)" == "$(cat "$FALLBACK_CAR.source" 2>/dev/null)" ]]; then
+        cp "$FALLBACK_CAR" "$OUT_DIR/Assets.car"
+    else
+        : > "$OUT_DIR/Assets.car"
+    fi
 fi
 if [[ -f "$FALLBACK_ICNS" ]]; then
     cp "$FALLBACK_ICNS" "$OUT_DIR/icon.icns"

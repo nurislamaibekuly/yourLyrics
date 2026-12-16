@@ -532,25 +532,33 @@ QImage ShareLyricsExporter::renderCard(const QImage &backdropSnapshot,
 
     drawBackdrop(painter, kCardWidth, cardHeight, backdropSnapshot, artwork);
 
-    // Additive (`lighter`) white lyrics matching share-image.js
-    int cursorY = kPadTop;
-    for (int i = 0; i < blocks.size(); ++i) {
-        const LyricBlock &block = blocks[i];
-        painter.save();
-        painter.setFont(block.font);
-        painter.setCompositionMode(QPainter::CompositionMode_Plus);
-        painter.setPen(QColor(255, 255, 255, 235)); // rgba(255,255,255,0.92)
-        QTextOption opt;
-        opt.setAlignment((block.alignRight ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignVCenter);
-        opt.setTextDirection(block.rtl ? Qt::RightToLeft : Qt::LeftToRight);
-        for (const QString &line : block.wrapped) {
-            painter.drawText(QRectF(kPadX, cursorY, kContentWidth, kLyricLineHeight), line, opt);
-            cursorY += kLyricLineHeight;
-        }
-        painter.restore();
-        if (i + 1 < blocks.size())
+    // Lyrics: white at 71% added onto the backdrop, so each line takes its
+    // warmth from the colours behind it. Drawn on a separate layer so the
+    // additive blend applies to the finished glyphs.
+    QImage lyricLayer(card.size(), QImage::Format_ARGB32_Premultiplied);
+    lyricLayer.fill(Qt::transparent);
+    {
+        QPainter lp(&lyricLayer);
+        lp.setRenderHint(QPainter::Antialiasing, true);
+        lp.setRenderHint(QPainter::TextAntialiasing, true);
+        lp.setPen(QColor(255, 255, 255, 181));
+        int cursorY = kPadTop;
+        for (const LyricBlock &block : blocks) {
+            lp.setFont(block.font);
+            QTextOption opt;
+            opt.setAlignment((block.alignRight ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignVCenter);
+            opt.setTextDirection(block.rtl ? Qt::RightToLeft : Qt::LeftToRight);
+            for (const QString &line : block.wrapped) {
+                lp.drawText(QRectF(kPadX, cursorY, kContentWidth, kLyricLineHeight), line, opt);
+                cursorY += kLyricLineHeight;
+            }
             cursorY += kLyricBlockGap;
+        }
     }
+    painter.save();
+    painter.setCompositionMode(QPainter::CompositionMode_Plus);
+    painter.drawImage(0, 0, lyricLayer);
+    painter.restore();
 
     // Two-layer Gaussian artwork drop shadows matching share-image.js
     const QRectF artRect(kPadX, footerY, kArtworkSize, kArtworkSize);

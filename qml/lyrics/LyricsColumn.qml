@@ -35,7 +35,11 @@ Item {
     readonly property var lines: nowPlaying.lyrics
 
     // Style-adaptive typography and spacing metrics.
+    // Set by hosts that size the text to their own window (the mini player).
+    property real fontSizeOverride: 0
     readonly property real fontSize: {
+        if (fontSizeOverride > 0)
+            return fontSizeOverride
         const vh = appSettings.lyricsFontVh / 100.0
         if (uiStyle === "ios")
             return Math.max(18, Math.min(34, width * 0.094) * (appSettings.lyricsFontVh / 5.0))
@@ -89,7 +93,14 @@ Item {
     Behavior on maskOpen {
         NumberAnimation { duration: 300; easing.type: Easing.InOutQuad }
     }
+    // Lets a host move the edge fades (the mini player, around its controls)
+    // without resizing the view, which would lay every line out again.
+    property var maskStopsOverride: null
+    // Holding a line opens the share sheet; hosts without one turn this off.
+    property bool shareOnHold: true
     readonly property vector4d maskStops: {
+        if (maskStopsOverride)
+            return maskStopsOverride
         const h = Math.max(1, height)
         if (uiStyle === "ios") {
             const topSolid = Math.max(24, windowHeight * 0.265 - y - 4)
@@ -208,6 +219,10 @@ Item {
     onShowPronunciationChanged: startAnnotationLayoutTrack()
     onShowTranslationChanged: startAnnotationLayoutTrack()
     onSwapPronunciationChanged: startAnnotationLayoutTrack()
+    readonly property bool compactPronunciation: appSettings.compactPronunciation
+    readonly property bool pronounceLatinWords: appSettings.pronounceLatinWords
+    onCompactPronunciationChanged: startAnnotationLayoutTrack()
+    onPronounceLatinWordsChanged: startAnnotationLayoutTrack()
 
     Component.onCompleted: {
         root.engine.lineDelay = (uiStyle === "tvos") ? 0.06 : 0.05
@@ -372,30 +387,32 @@ Item {
                 y: root.engine.interludeY - height * 0.5
                 width: dotsRow.implicitWidth
                 height: dotsRow.implicitHeight
-                opacity: root.engine.interludeOpacity
+                // Half strength, so unlit and lit dots stay as dim as upcoming lines.
+                opacity: root.engine.interludeOpacity * 0.5
                 scale: root.engine.interludeScale
                 transformOrigin: Item.Center
 
                 Row {
                     id: dotsRow
-                    readonly property real dotFont: root.fontSize * 1.124
-                    spacing: dotFont * 0.24
+                    // Dots sit half a font size apart, centre to centre.
+                    readonly property real dotSize: root.fontSize * 0.31
+                    spacing: root.fontSize * 0.5 - dotSize
                     Rectangle {
-                        width: dotsRow.dotFont * 0.4
+                        width: dotsRow.dotSize
                         height: width
                         radius: width * 0.5
                         color: "#ffffff"
                         opacity: root.engine.interludeDot0
                     }
                     Rectangle {
-                        width: dotsRow.dotFont * 0.4
+                        width: dotsRow.dotSize
                         height: width
                         radius: width * 0.5
                         color: "#ffffff"
                         opacity: root.engine.interludeDot1
                     }
                     Rectangle {
-                        width: dotsRow.dotFont * 0.4
+                        width: dotsRow.dotSize
                         height: width
                         radius: width * 0.5
                         color: "#ffffff"
@@ -557,6 +574,7 @@ Item {
                         // karaoke sweep + word lift + per-glyph emphasis stagger/scale/glow).
                         // Fixed 20px transparent padding prevents FBO reallocation and halo clipping.
                         LyricLineItem {
+                            censor: appSettings.explicitFilter
                             id: wordLine
                             x: 0
                             y: 0
@@ -569,6 +587,8 @@ Item {
                             pronunciationProgress: lineItem.pronProgress
                             pronunciationAlpha: lineItem.pronAlpha
                             swapPronunciation: lineItem.swapped
+                            compactPronunciation: appSettings.compactPronunciation
+                            pronounceLatinWords: appSettings.pronounceLatinWords
                             animatePronunciation: appSettings.animatePronunciation
                             fontFamily: root.theme.fontFamily
                             arabicFontFamily: root.theme.arabicFontFamily
@@ -599,6 +619,7 @@ Item {
                                 x: -16
                                 y: -16 - root.fontSize * 0.45 * (1.0 - lineItem.pronProgress)
                                 sourceComponent: LyricLineItem {
+                                    censor: appSettings.explicitFilter
                                     readonly property bool subIsRtl: lineItem.swapped ? lineItem.rtlLine : lineItem.pronIsRtl
                                     width: lineItem.width + 32
                                     height: Math.max(1, contentHeight) + 32
@@ -741,6 +762,7 @@ Item {
                             transformOrigin: lineItem.rightAligned ? Item.TopRight : Item.TopLeft
 
                             LyricLineItem {
+                                censor: appSettings.explicitFilter
                                 id: bgWordLine
                                 x: -16
                                 y: -16
@@ -803,7 +825,7 @@ Item {
                                 holdMoved = true
                         }
                         onPressAndHold: {
-                            if (lineItem.isCredit || holdMoved) return
+                            if (!root.shareOnHold || lineItem.isCredit || holdMoved) return
                             heldForShare = true
                             // Capture exact transformed screen rect of the held lyric line.
                             const textH = Math.max(1, wordLine.contentHeight)

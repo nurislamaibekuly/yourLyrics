@@ -1,5 +1,6 @@
 #include "app/appsettings.h"
 #include "lyrics/lyricsprovider.h"
+#include "lyrics/profanity.h"
 
 #include <QCoreApplication>
 #include <QDebug>
@@ -127,6 +128,8 @@ AppSettings::AppSettings(QObject *parent)
     , m_lyricsFontVh(std::clamp(m_settings.value(QStringLiteral("typography/lyricsFontVh"), 5.0).toDouble(), 3.5, 8.0))
     , m_lyricsSpacing(std::clamp(m_settings.value(QStringLiteral("typography/lyricsSpacing"), 1.0).toDouble(), 0.5, 1.8))
     , m_pinned(m_settings.value(QStringLiteral("window/pinned"), false).toBool())
+    , m_explicitFilter(m_settings.value(QStringLiteral("lyrics/explicitFilter"), false).toBool())
+    , m_explicitBadge(m_settings.value(QStringLiteral("lyrics/explicitBadge"), true).toBool())
     , m_backdropPulse(m_settings.value(QStringLiteral("backdrop/pulse"), true).toBool())
     , m_desktopWallpaper(m_settings.value(QStringLiteral("backdrop/wallpaper"), false).toBool())
     , m_loudnessGain(std::clamp(m_settings.value(QStringLiteral("backdrop/loudnessGain"), 0.25).toDouble(), 0.0, 1.0))
@@ -139,6 +142,8 @@ AppSettings::AppSettings(QObject *parent)
     , m_tapToSeek(m_settings.value(QStringLiteral("lyrics/tapToSeek"), true).toBool())
     , m_swapPronunciation(m_settings.value(QStringLiteral("lyrics/swapPronunciation"), false).toBool())
     , m_animatePronunciation(m_settings.value(QStringLiteral("lyrics/animatePronunciation"), false).toBool())
+    , m_compactPronunciation(m_settings.value(QStringLiteral("lyrics/compactPronunciation"), true).toBool())
+    , m_pronounceLatinWords(m_settings.value(QStringLiteral("lyrics/pronounceLatinWords"), true).toBool())
 {
     if (m_settings.contains(QStringLiteral("ui/scale"))
         && qFuzzyCompare(m_uiScale, 1.10)) {
@@ -324,6 +329,29 @@ void AppSettings::setLyricsSpacing(double spacing)
     emit lyricsSpacingChanged();
 }
 
+void AppSettings::setExplicitFilter(bool enabled)
+{
+    if (m_explicitFilter == enabled)
+        return;
+    m_explicitFilter = enabled;
+    m_settings.setValue(QStringLiteral("lyrics/explicitFilter"), m_explicitFilter);
+    emit explicitFilterChanged();
+}
+
+void AppSettings::setExplicitBadge(bool enabled)
+{
+    if (m_explicitBadge == enabled)
+        return;
+    m_explicitBadge = enabled;
+    m_settings.setValue(QStringLiteral("lyrics/explicitBadge"), m_explicitBadge);
+    emit explicitBadgeChanged();
+}
+
+bool AppSettings::hasProfanity(const QString &text) const
+{
+    return profanityPattern().match(text).hasMatch();
+}
+
 void AppSettings::setPinned(bool enabled)
 {
     if (m_pinned == enabled)
@@ -480,6 +508,24 @@ void AppSettings::setAnimatePronunciation(bool enabled)
     emit animatePronunciationChanged();
 }
 
+void AppSettings::setCompactPronunciation(bool enabled)
+{
+    if (m_compactPronunciation == enabled)
+        return;
+    m_compactPronunciation = enabled;
+    m_settings.setValue(QStringLiteral("lyrics/compactPronunciation"), m_compactPronunciation);
+    emit compactPronunciationChanged();
+}
+
+void AppSettings::setPronounceLatinWords(bool enabled)
+{
+    if (m_pronounceLatinWords == enabled)
+        return;
+    m_pronounceLatinWords = enabled;
+    m_settings.setValue(QStringLiteral("lyrics/pronounceLatinWords"), m_pronounceLatinWords);
+    emit pronounceLatinWordsChanged();
+}
+
 QVariantList AppSettings::lyricsProviders() const
 {
     QVariantList result;
@@ -573,6 +619,8 @@ void AppSettings::resetDefaults()
     setTapToSeek(true);
     setSwapPronunciation(false);
     setAnimatePronunciation(false);
+    setCompactPronunciation(true);
+    setPronounceLatinWords(true);
     resetLyricsProviders();
     m_settings.sync();
     qInfo() << "[settings] reset to defaults";

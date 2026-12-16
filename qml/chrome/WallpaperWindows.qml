@@ -32,6 +32,7 @@ Instantiator {
             anchors.fill: parent
             visible: !win.covered
             nowPlaying: root.nowPlaying
+            animatedFrame: animatedArtProvider ? animatedArtProvider.frameUrl : ""
             theme: root.theme
             uiStyle: "macos"
             lyricsVisible: true

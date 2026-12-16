@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Port of assets/icon.icon foreground layer (icon.svg):
-     srgb(0.56537, 0.79841, 1.0) (#90CCFF), translucency 0.3, neutral shadow 0.5,
+     srgb(0.80325, 0.88041, 1.0) (#CDE1FF), translucency 0.5, neutral shadow 0.5,
      and frosted glass specular edge highlight centered inside Android's 66dp safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
@@ -50,9 +50,9 @@
                     android:startY="2"
                     android:endX="5"
                     android:endY="22">
-                    <item android:offset="0.0" android:color="#EBADD8FF" />
-                    <item android:offset="0.52" android:color="#DF90CCFF" />
-                    <item android:offset="1.0" android:color="#D278B9F8" />
+                    <item android:offset="0.0" android:color="#FFD5E2FF" />
+                    <item android:offset="0.52" android:color="#FFC6D1EE" />
+                    <item android:offset="1.0" android:color="#FF747D92" />
                 </gradient>
             </aapt:attr>
             <aapt:attr name="android:strokeColor">

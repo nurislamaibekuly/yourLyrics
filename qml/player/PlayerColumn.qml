@@ -508,8 +508,11 @@ Item {
         }
     }
 
+    property bool explicit: false
+
     MarqueeLabel {
         id: titleMarquee
+        badgeSize: root.explicit ? Math.round(root.titleSize * 0.8) : 0
         visible: !root.isTvos
         x: root.titleX - inset * scale
         y: root.titleY

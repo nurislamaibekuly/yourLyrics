@@ -1,3 +1,4 @@
+import QtCore
 import QtQuick
 import QtQuick.Effects
 import QtQuick.Window
@@ -26,7 +27,62 @@ Window {
         Qt.quit()
     }
 
-    property bool lyricsVisible: true
+    property bool lyricsVisible: session.lyricsVisible
+    onLyricsVisibleChanged: session.lyricsVisible = lyricsVisible
+
+    // Where you left off: window frame, lyrics view and mini player.
+    Settings {
+        id: session
+        category: "session"
+        property int x: 0
+        property int y: 0
+        property int width: 0
+        property int height: 0
+        property bool maximized: false
+        property bool lyricsVisible: true
+        property bool miniPlayer: false
+    }
+    property bool sessionRestored: false
+
+    function restoreSession() {
+        if (!isAndroid && session.width > 0 && session.height > 0) {
+            // Only if its title area still lands on a connected screen.
+            const cx = session.x + session.width / 2
+            const onScreen = Qt.application.screens.some(function (s) {
+                return cx >= s.virtualX && cx < s.virtualX + s.width
+                    && session.y >= s.virtualY - 10 && session.y < s.virtualY + s.height - 60
+            })
+            width = Math.max(minimumWidth, session.width)
+            height = Math.max(minimumHeight, session.height)
+            if (onScreen) {
+                x = session.x
+                y = session.y
+            }
+            if (session.maximized)
+                showMaximized()
+        }
+        sessionRestored = true
+        if (session.miniPlayer)
+            Qt.callLater(setMiniPlayer, true)
+    }
+
+    function saveSession() {
+        if (!sessionRestored || isAndroid || !visible)
+            return
+        session.maximized = visibility === Window.Maximized
+        if (visibility !== Window.Windowed)
+            return
+        session.x = x
+        session.y = y
+        session.width = width
+        session.height = height
+    }
+    Timer { id: sessionSaveTimer; interval: 400; onTriggered: mainWindow.saveSession() }
+    onWidthChanged: sessionSaveTimer.restart()
+    onHeightChanged: sessionSaveTimer.restart()
+    onXChanged: sessionSaveTimer.restart()
+    onYChanged: sessionSaveTimer.restart()
+    onVisibilityChanged: sessionSaveTimer.restart()
     property bool showPronunciation: false
     property bool showTranslation: false
 
@@ -44,6 +100,15 @@ Window {
         if (!arr || !arr.length) return false
         for (let i = 0; i < arr.length; ++i) {
             if (arr[i] && !arr[i].isCredit && arr[i].translation && arr[i].translation.length > 0)
+                return true
+        }
+        return false
+    }
+    readonly property bool explicitSong: {
+        const arr = playerBackend.lyrics
+        if (!appSettings.explicitBadge || !arr || !arr.length) return false
+        for (let i = 0; i < arr.length; ++i) {
+            if (arr[i] && !arr[i].isCredit && appSettings.hasProfanity(arr[i].text || ""))
                 return true
         }
         return false
@@ -325,6 +390,10 @@ Window {
         if (!isAndroid) Qt.callLater(applyWindowStyle)
         if (pinned)
             setPinned(true)
+        if (appSettings.helloSeen)
+            restoreSession()
+        else
+            sessionRestored = true
     }
 
     Timer {
@@ -486,6 +555,47 @@ Window {
             nowPlaying: playerBackend
             theme: appTheme
         }
+    }
+
+    // Mini player (desktop): swaps the main window for a small always-on-top one.
+    property bool miniPlayer: false
+    function setMiniPlayer(on) {
+        if (on === miniPlayer || isAndroid)
+            return
+        miniPlayer = on
+        session.miniPlayer = on
+        if (on) {
+            hide()
+        } else {
+            show()
+            raise()
+            requestActivate()
+        }
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+M"
+        context: Qt.ApplicationShortcut
+        onActivated: mainWindow.setMiniPlayer(!mainWindow.miniPlayer)
+    }
+    Loader {
+        active: mainWindow.miniPlayer
+        sourceComponent: MiniPlayer {
+            nowPlaying: playerBackend
+            theme: appTheme
+            visible: true
+            showPronunciation: mainWindow.showPronunciation
+            showTranslation: mainWindow.showTranslation
+            explicit: mainWindow.explicitSong
+            onExpandRequested: Qt.callLater(mainWindow.setMiniPlayer, false)
+        }
+    }
+
+    function replayHello() {
+        settingsSheet.dismiss(0)
+        helloRevealAnimation.stop()
+        helloRevealProgress = 0
+        helloActive = true
+        helloMounted = true
     }
 
     Theme {
@@ -727,6 +837,8 @@ Window {
                         nowPlaying: playerBackend
                         lyricsVisible: mainWindow.lyricsVisible
                         theme: appTheme
+                        animatedFrame: animatedArtProvider ? animatedArtProvider.frameUrl : ""
+                        idleArtwork: mainWindow.helloMounted ? "qrc:/shared/icon.png" : ""
                     }
 
                     // Passive activity watchers to wake iOS/tvOS auto-hidden controls on real pointer/touch/wheel activity
@@ -794,6 +906,7 @@ Window {
 
                     PlayerColumn {
                         id: playerColumn
+                        explicit: mainWindow.explicitSong
                         layer.enabled: mainWindow.helloRevealProgress < 1
                         layer.effect: HelloRevealEffect { progress: mainWindow.helloRevealProgress }
                         objectName: "playerColumn"

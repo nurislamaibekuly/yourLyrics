@@ -94,6 +94,14 @@ public:
     quint64 fetch(const TrackQuery &track);
     void cancel();
 
+    // Per-song choice made in the Lyrics sheet: one source to use, and/or a
+    // different title and artist to search with. Empty values mean automatic.
+    static void setTrackOverride(const QString &title, const QString &artist,
+                                 const QString &sourceId,
+                                 const QString &searchTitle, const QString &searchArtist);
+    static QVariantMap trackOverride(const QString &title, const QString &artist);
+    static QVariantList sourceList();
+
     // Shared cache directory path (AppDataLocation/lyrics-cache).
     static QString cacheDirectory();
 

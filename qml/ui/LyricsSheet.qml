@@ -448,6 +448,136 @@ SheetView {
         }
     }
 
+    // Wrong or missing lyrics: pick a source, or search under another name.
+    // The choice is remembered for this song.
+    Item {
+        id: finder
+        width: parent.width
+        height: finderCard.height + 18
+        implicitHeight: height
+
+        property var choice: ({})
+        function reload() {
+            choice = root.nowPlaying.lyricsChoice()
+            titleInput.text = choice.title || root.nowPlaying.title
+            artistInput.text = choice.artist || root.nowPlaying.artist
+        }
+        function apply(sourceId) {
+            const title = titleInput.text.trim()
+            const artist = artistInput.text.trim()
+            root.nowPlaying.chooseLyrics(sourceId,
+                title === root.nowPlaying.title ? "" : title,
+                artist === root.nowPlaying.artist ? "" : artist)
+            choice = root.nowPlaying.lyricsChoice()
+        }
+        Component.onCompleted: reload()
+        Connections {
+            target: root
+            function onSheetStateChanged() {
+                if (root.sheetState === "open")
+                    finder.reload()
+            }
+        }
+        Connections {
+            target: root.nowPlaying
+            function onTrackChanged() { finder.reload() }
+        }
+
+        component SearchField: Rectangle {
+            property alias text: input.text
+            property string placeholder
+            width: parent.width
+            height: 40
+            radius: 12
+            color: root.isDark ? "#24787880" : "#1a787880"
+            TextInput {
+                id: input
+                anchors.fill: parent
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                verticalAlignment: TextInput.AlignVCenter
+                clip: true
+                color: root.inkColor
+                font.family: root.theme.fontFamily
+                font.pixelSize: 15
+                onAccepted: finder.apply(finder.choice.source || "")
+            }
+            Text {
+                anchors.fill: input
+                verticalAlignment: Text.AlignVCenter
+                visible: input.text.length === 0
+                text: parent.placeholder
+                color: root.inkColor
+                opacity: 0.4
+                font: input.font
+            }
+        }
+
+        component Chip: Rectangle {
+            property string label
+            property bool selected: false
+            signal picked()
+            width: chipText.implicitWidth + 24
+            height: 32
+            radius: 16
+            color: selected ? root.accentColor : (root.isDark ? "#3d787880" : "#1f787880")
+            Text {
+                id: chipText
+                anchors.centerIn: parent
+                text: parent.label
+                color: parent.selected ? "#ffffff" : root.inkColor
+                font.family: root.theme.fontFamily
+                font.pixelSize: 13
+            }
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: parent.picked()
+            }
+        }
+
+        Rectangle {
+            id: finderCard
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.leftMargin: 18
+            anchors.rightMargin: 18
+            height: finderCol.implicitHeight + 28
+            radius: 26
+            color: root.groupBgColor
+
+            Column {
+                id: finderCol
+                x: 14
+                y: 14
+                width: parent.width - 28
+                spacing: 8
+
+                SearchField { id: titleInput; placeholder: "Song title" }
+                SearchField { id: artistInput; placeholder: "Artist" }
+
+                Flow {
+                    width: parent.width
+                    spacing: 6
+                    Chip {
+                        label: "Automatic"
+                        selected: !finder.choice.source
+                        onPicked: finder.apply("")
+                    }
+                    Repeater {
+                        model: root.nowPlaying.lyricsSources()
+                        Chip {
+                            required property var modelData
+                            label: modelData.label
+                            selected: finder.choice.source === modelData.id
+                            onPicked: finder.apply(modelData.id)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Actions group (.sheet-group.lyrics-sheet__actions)
     Item {
         width: parent.width

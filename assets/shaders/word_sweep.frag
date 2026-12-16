@@ -21,11 +21,9 @@ void main() {
         return;
     }
 
-    // Fill edge: mostly linear with softened shoulders (80% linear + 20%
-    // smoothstep), fitted to a measured reference sweep.
+    // Fill edge: a straight ramp, fitted to a measured reference sweep.
     float fade = max(vSweep.z, 0.001);
     float t = clamp((vSweep.x - vSweep.y) / fade, 0.0, 1.0);
-    float p = mix(t, t * t * (3.0 - 2.0 * t), 0.2);
-    float maskAlpha = mix(brightAlpha, darkAlpha, p);
+    float maskAlpha = mix(brightAlpha, darkAlpha, t);
     fragColor = tex * (maskAlpha * vAlpha * qt_Opacity);
 }

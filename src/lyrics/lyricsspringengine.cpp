@@ -849,7 +849,12 @@ double LyricsSpringEngine::targetBlurForLine(int index) const
     }
     if (isLineActive(index))
         return 0.0;
-    const int dist = index < first ? (first - index + 1) : std::abs(index - last);
+    int dist = index < first ? (first - index + 1) : std::abs(index - last);
+    // While the interlude dots are up, no line is current: the one after them
+    // blurs as one step away.
+    if (m_activeIndices.isEmpty() && m_interludeIndex >= 0 && m_interludeIndex < m_interludes.size()
+        && index >= m_interludes[m_interludeIndex].before)
+        dist = index - m_interludes[m_interludeIndex].before + 1;
     return std::min(kMaxBlurPx, (dist + 0.75) * 1.25);
 }
 

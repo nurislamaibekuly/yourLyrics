@@ -1672,6 +1672,45 @@ LyricsProvider::~LyricsProvider()
     cancelActiveJob(true);
 }
 
+namespace {
+QString trackOverrideKey(const QString &title, const QString &artist)
+{
+    const QString identity = title.trimmed().toLower() + QLatin1Char('\x1f') + artist.trimmed().toLower();
+    return QStringLiteral("lyricsOverrides/")
+        + QString::fromLatin1(QCryptographicHash::hash(identity.toUtf8(), QCryptographicHash::Sha1).toHex());
+}
+}
+
+void LyricsProvider::setTrackOverride(const QString &title, const QString &artist,
+                                      const QString &sourceId,
+                                      const QString &searchTitle, const QString &searchArtist)
+{
+    QSettings settings;
+    const QString key = trackOverrideKey(title, artist);
+    if (sourceId.isEmpty() && searchTitle.isEmpty() && searchArtist.isEmpty()) {
+        settings.remove(key);
+        return;
+    }
+    settings.setValue(key, QVariantMap{
+        {QStringLiteral("source"), sourceId},
+        {QStringLiteral("title"), searchTitle},
+        {QStringLiteral("artist"), searchArtist},
+    });
+}
+
+QVariantMap LyricsProvider::trackOverride(const QString &title, const QString &artist)
+{
+    return QSettings().value(trackOverrideKey(title, artist)).toMap();
+}
+
+QVariantList LyricsProvider::sourceList()
+{
+    QVariantList list;
+    for (const Source &source : sources())
+        list.append(QVariantMap{{QStringLiteral("id"), source.id}, {QStringLiteral("label"), source.label}});
+    return list;
+}
+
 const QList<LyricsProvider::Source> &LyricsProvider::sources()
 {
     static const QList<Source> sources{
@@ -1751,6 +1790,19 @@ quint64 LyricsProvider::fetch(const TrackQuery &rawTrack)
         ? std::max(0.0, rawTrack.durationSeconds)
         : 0.0;
 
+    const QVariantMap choice = trackOverride(track.title, track.artist);
+    const QString forcedSource = choice.value(QStringLiteral("source")).toString();
+    const QString searchTitle = cleanText(choice.value(QStringLiteral("title")).toString());
+    const QString searchArtist = cleanText(choice.value(QStringLiteral("artist")).toString());
+    if (!searchTitle.isEmpty() || !searchArtist.isEmpty()) {
+        if (!searchTitle.isEmpty())
+            track.title = searchTitle;
+        if (!searchArtist.isEmpty())
+            track.artist = searchArtist;
+        // The player's album belongs to the name being replaced.
+        track.album.clear();
+    }
+
     cancelActiveJob(false);
     const quint64 reqId = ++m_nextRequestId;
 
@@ -1794,6 +1846,15 @@ quint64 LyricsProvider::fetch(const TrackQuery &rawTrack)
                                          [&id](const Source &entry) { return entry.id == id; });
         enabled.append(id);
         order.append(source->resolver);
+    }
+
+    // A source picked for this song is used alone, even if turned off globally.
+    for (const Source &source : available) {
+        if (source.id == forcedSource) {
+            enabled = {source.id};
+            order = {source.resolver};
+            break;
+        }
     }
 
     if (track.title.isEmpty() || order.isEmpty()) {

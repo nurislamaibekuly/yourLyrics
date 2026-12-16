@@ -1,4 +1,5 @@
 #include "lyriclineitem.h"
+#include "profanity.h"
 
 #include <QFont>
 #include <QFontMetricsF> 
@@ -17,8 +18,8 @@
 
 namespace {
 
-// Karaoke fill edge width, in ems (measured: ~0.54 of the font size).
-constexpr double kWordFadeEm = 0.54;
+// Karaoke fill edge width, in ems (measured: ~0.6 of the font size).
+constexpr double kWordFadeEm = 0.6;
 constexpr double kWordRisePeak = -3.0;
 constexpr double kWordRiseDurationMs = 2000.0;
 constexpr double kAnimationHeadstart = 0.1;
@@ -536,6 +537,14 @@ void LyricLineItem::setRtl(bool r)
     markLayoutDirty();
 }
 
+void LyricLineItem::setCensor(bool c)
+{
+    if (m_censor == c)
+        return;
+    m_censor = c;
+    markLayoutDirty();
+}
+
 void LyricLineItem::setPronunciationWords(const QVariantList &w)
 {
     if (m_pronunciationWords == w)
@@ -594,6 +603,22 @@ void LyricLineItem::setSwapPronunciation(bool s)
     if (m_swapPronunciation == s)
         return;
     m_swapPronunciation = s;
+    markLayoutDirty();
+}
+
+void LyricLineItem::setCompactPronunciation(bool c)
+{
+    if (m_compactPronunciation == c)
+        return;
+    m_compactPronunciation = c;
+    markLayoutDirty();
+}
+
+void LyricLineItem::setPronounceLatinWords(bool p)
+{
+    if (m_pronounceLatinWords == p)
+        return;
+    m_pronounceLatinWords = p;
     markLayoutDirty();
 }
 
@@ -712,7 +737,12 @@ void LyricLineItem::buildSegmentsForRun(VisualRun &run, const QVector<WordData> 
                     ? 0.25
                     : 0.12;
         const double to = std::max(from, cp.endpoint + m_fadeWidth * factor);
-        const double dur = std::max(0.0, cp.end - cp.time);
+        double dur = std::max(0.0, cp.end - cp.time);
+        // The last word of a row also sweeps the feather past the text. Give
+        // that overshoot extra time (at most 3x in all), so the edge reaches the
+        // end of the word as it is sung instead of hurrying to get there.
+        if (isFinal && cp.endpoint > from && to > cp.endpoint)
+            dur *= std::min(3.0, (to - from) / (cp.endpoint - from));
         run.segments.append({cp.time, from, to, dur});
     }
     if (!run.segments.isEmpty())
@@ -863,6 +893,24 @@ void LyricLineItem::ensureLayout()
         return;
     }
 
+    QVector<bool> censoredWords(words.size(), false);
+    if (m_censor) {
+        QString joined;
+        QVector<int> starts;
+        for (const auto &w : words) {
+            starts.append(joined.size());
+            joined += w.text;
+        }
+        starts.append(joined.size());
+        for (auto it = profanityPattern().globalMatch(joined); it.hasNext();) {
+            const auto match = it.next();
+            for (int i = 0; i < words.size(); ++i) {
+                if (starts[i] < match.capturedEnd() && starts[i + 1] > match.capturedStart())
+                    censoredWords[i] = true;
+            }
+        }
+    }
+
     // 1. Group words into chunks
     QVector<QVector<int>> chunks;
     QVector<int> group;
@@ -983,21 +1031,33 @@ void LyricLineItem::ensureLayout()
                 }
             }
             // Suppress pronunciation under English/Latin words or identical text.
+            QVector<int> latinChunks;
             for (int ci = 0; ci < chunks.size(); ++ci) {
-                if (chunkProns[ci].isEmpty())
-                    continue;
                 QString origChunk;
                 for (int wi : chunks[ci])
                     origChunk += words[wi].text;
-                if (!chunkHasNonLatinLetters(origChunk)
-                    || normalizeWordCompare(chunkProns[ci]) == normalizeWordCompare(origChunk)) {
+                const bool latin = !chunkHasNonLatinLetters(origChunk);
+                if (latin && std::any_of(origChunk.cbegin(), origChunk.cend(), [](QChar c) { return c.isLetter(); }))
+                    latinChunks.append(ci);
+                if (chunkProns[ci].isEmpty())
+                    continue;
+                if (latin || normalizeWordCompare(chunkProns[ci]) == normalizeWordCompare(origChunk))
                     chunkProns[ci].clear();
-                }
             }
             for (const QString &cp : chunkProns) {
                 if (!cp.isEmpty()) {
                     m_hasWordPronunciation = true;
                     break;
+                }
+            }
+            // In a line that is romanized, English words repeat in the
+            // pronunciation row so it reads as one continuous line.
+            if (m_hasWordPronunciation && m_pronounceLatinWords) {
+                for (int ci : latinChunks) {
+                    QString origChunk;
+                    for (int wi : chunks[ci])
+                        origChunk += words[wi].text;
+                    chunkProns[ci] = origChunk.trimmed();
                 }
             }
         }
@@ -1223,7 +1283,8 @@ void LyricLineItem::ensureLayout()
                         p.avgAdvance = avgAdvance > 0.0 ? avgAdvance : chW;
                         p.delayMs = delayBase + (emphasize ? (globalCharIdx + 1) : globalCharIdx) * delayStep;
                         p.params = pieceParams;
-                        p.hasGlow = pieceParams.glow > 0.0;
+                        p.censored = censoredWords[wi];
+                        p.hasGlow = pieceParams.glow > 0.0 && !p.censored;
                         m_pieces.append(p);
                         ++localCharIdx;
                     }
@@ -1252,6 +1313,7 @@ void LyricLineItem::ensureLayout()
                 p.rtl = w.rtl || (m_rtl && !containsStrongLtr(trimmedDraw));
                 p.hasCharMotion = false;
                 p.wordStart = w.start;
+                p.censored = censoredWords[wi];
                 m_pieces.append(p);
                 charOffset += w.trimmedLen;
             }
@@ -1355,7 +1417,23 @@ void LyricLineItem::ensureLayout()
         QVector<double> pronW(chunkInfos.size(), 0.0);
         QVector<double> expRowWidths;
 
+        // Compact: words keep their natural spacing from the collapsed layout
+        // (none for CJK); only a romanization wider than its word pushes the next one over.
+        auto naturalAdvance = [&](int ci) {
+            const auto &info = chunkInfos[ci];
+            if (ci + 1 < chunkInfos.size()) {
+                const auto &next = chunkInfos[ci + 1];
+                if (info.pieceEnd > info.pieceStart && next.pieceEnd > next.pieceStart
+                    && m_pieces[info.pieceStart].runIndex == m_pieces[next.pieceStart].runIndex
+                    && next.baseLeft >= info.baseLeft + info.mainVisW)
+                    return next.baseLeft - info.baseLeft;
+            }
+            return info.mainVisW + pronChunkGap;
+        };
+
+        const double pronSpaceW = pronFm.horizontalAdvance(QLatin1Char(' '));
         double ex = 0.0;
+        double rowRight = 0.0;
         int er = 0;
         for (int ci = 0; ci < chunkInfos.size(); ++ci) {
             const auto &info = chunkInfos[ci];
@@ -1365,18 +1443,25 @@ void LyricLineItem::ensureLayout()
             const double pw = info.pronText.isEmpty() ? 0.0 : pronFm.horizontalAdvance(info.pronText);
             const double sw = std::max(info.mainVisW, pw);
             if (ex > 0.0 && ex + sw > m_lineWidth) {
-                expRowWidths.append(ex - pronChunkGap);
+                expRowWidths.append(rowRight);
                 ++er;
                 ex = 0.0;
+                rowRight = 0.0;
             }
             expX[ci] = ex;
             expRow[ci] = er;
             slotW[ci] = sw;
             pronW[ci] = pw;
-            ex += sw + pronChunkGap;
+            rowRight = std::max(rowRight, ex + sw);
+            if (m_compactPronunciation) {
+                const double advance = naturalAdvance(ci);
+                ex += (pw > info.mainVisW) ? std::max(advance, pw + pronSpaceW) : advance;
+            } else {
+                ex += sw + pronChunkGap;
+            }
         }
         if (ex > 0.0)
-            expRowWidths.append(ex - pronChunkGap);
+            expRowWidths.append(rowRight);
         else if (expRowWidths.isEmpty())
             expRowWidths.append(0.0);
 
@@ -1415,6 +1500,7 @@ void LyricLineItem::ensureLayout()
                 rp.runOffset = 0.0;
                 rp.rtl = false;
                 rp.isPronunciation = true;
+                rp.censored = m_censor && profanityPattern().match(rp.text).hasMatch();
                 rp.pronStart = info.start;
                 rp.pronEnd = std::max(info.end, info.start + 0.001);
                 m_pieces.append(rp);
@@ -1534,8 +1620,9 @@ void LyricLineItem::ensureAtlas()
         const double maxY = std::max(p.height, pieceBase + br.bottom()) + 2.0;
         const QRectF tightCss(minX, minY, std::max(1.0, maxX - minX), std::max(1.0, maxY - minY));
 
-        const int wPx = static_cast<int>(std::ceil(tightCss.width() * dpr)) + glyphPadPx * 2;
-        const int hPx = static_cast<int>(std::ceil(tightCss.height() * dpr)) + glyphPadPx * 2;
+        const int padPx = p.censored ? glowPadPx : glyphPadPx;
+        const int wPx = static_cast<int>(std::ceil(tightCss.width() * dpr)) + padPx * 2;
+        const int hPx = static_cast<int>(std::ceil(tightCss.height() * dpr)) + padPx * 2;
         int ax = 0, ay = 0;
         allocateSlot(wPx, hPx, ax, ay);
         slotsList.append({i, false, ax, ay, wPx, hPx, tightCss});
@@ -1566,14 +1653,32 @@ void LyricLineItem::ensureAtlas()
         const QFont &pieceFont = p.isPronunciation ? pronFont : font;
         const double pieceBase = p.isPronunciation ? pronBaseline : baselineInRow;
         if (!slot.isGlow) {
-            painter.save();
-            painter.setFont(pieceFont);
-            painter.translate(slot.ax + glyphPadPx, slot.ay + glyphPadPx);
-            painter.scale(dpr, dpr);
-            painter.drawText(QPointF(-slot.tightCss.left(), pieceBase - slot.tightCss.top()), p.text);
-            painter.restore();
+            const int padPx = p.censored ? glowPadPx : glyphPadPx;
+            if (p.censored) {
+                QImage blurred(slot.aw, slot.ah, QImage::Format_RGBA8888_Premultiplied);
+                blurred.fill(Qt::transparent);
+                {
+                    QPainter bp(&blurred);
+                    bp.setRenderHint(QPainter::Antialiasing, true);
+                    bp.setRenderHint(QPainter::TextAntialiasing, true);
+                    bp.setFont(pieceFont);
+                    bp.setPen(Qt::white);
+                    bp.translate(padPx, padPx);
+                    bp.scale(dpr, dpr);
+                    bp.drawText(QPointF(-slot.tightCss.left(), pieceBase - slot.tightCss.top()), p.text);
+                }
+                gaussianBlurAlphaSprite(blurred, pieceFont.pixelSize() * 0.16 * dpr);
+                painter.drawImage(slot.ax, slot.ay, blurred);
+            } else {
+                painter.save();
+                painter.setFont(pieceFont);
+                painter.translate(slot.ax + padPx, slot.ay + padPx);
+                painter.scale(dpr, dpr);
+                painter.drawText(QPointF(-slot.tightCss.left(), pieceBase - slot.tightCss.top()), p.text);
+                painter.restore();
+            }
 
-            const double padCss = glyphPadPx / dpr;
+            const double padCss = padPx / dpr;
             p.drawRect = QRectF(slot.tightCss.left() - padCss,
                                 slot.tightCss.top() - padCss,
                                 slot.aw / dpr,
@@ -1678,7 +1783,12 @@ double LyricLineItem::updatePlayback(double position,
     for (auto &p : m_pieces) {
         if (p.isPronunciation) {
             const double dur = std::max(0.001, p.pronEnd - p.pronStart);
-            const double prog = std::clamp((effPos - p.pronStart) / dur, 0.0, 1.0);
+            double prog = std::clamp((effPos - p.pronStart) / dur, 0.0, 1.0);
+            if (hasAccelWindow && position >= accelStart) {
+                const double from = std::clamp((accelStart + kAnimationHeadstart - p.pronStart) / dur, 0.0, 1.0);
+                const double accelDur = std::max(0.001, accelEnd - accelStart);
+                prog = from + (1.0 - from) * clamp01((position - accelStart) / accelDur);
+            }
             const double fill = -m_fadeWidth + prog * (p.width + m_fadeWidth);
             double dy = 0.0;
             if (m_animatePronunciation) {

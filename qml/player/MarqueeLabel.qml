@@ -19,13 +19,16 @@ Item {
     property real inset: 0
     property bool animate: true
     property var syncGroup: []
+    // Explicit badge after the text, scrolling with it; 0 hides it.
+    property real badgeSize: 0
+    property real badgeGap: 6
 
     clip: true
     implicitHeight: label.implicitHeight
 
-    readonly property real textWidth: label.implicitWidth
-    readonly property bool overflows: label.implicitWidth > Math.max(0, width - 2 * inset)
-    readonly property real overflowsBy: overflows ? label.implicitWidth + gap : 0
+    readonly property real textWidth: label.implicitWidth + (badgeSize > 0 ? badgeGap + badgeSize : 0)
+    readonly property bool overflows: textWidth > Math.max(0, width - 2 * inset)
+    readonly property real overflowsBy: overflows ? textWidth + gap : 0
     readonly property bool active: animate && overflows && visible && width > 0
     readonly property real fade: overflows ? Math.max(0, Math.min(width / 2, inset)) : 0
 
@@ -62,9 +65,30 @@ Item {
             smooth: true
         }
 
+        // SF Symbols "e.square.fill", centred on the capitals (0.7 em).
+        component Badge: Image {
+            visible: root.badgeSize > 0
+            width: root.badgeSize
+            height: root.badgeSize
+            y: label.y + label.baselineOffset - root.pixelSize * 0.35 - height / 2
+            source: root.badgeSize > 0 ? "qrc:/icons/sf-explicit.png" : ""
+            opacity: 0.45
+            smooth: true
+            mipmap: true
+        }
+
+        Badge {
+            x: label.x + label.implicitWidth + root.badgeGap
+        }
+
+        Badge {
+            visible: root.overflows && root.badgeSize > 0
+            x: label.x + root.textWidth + root.gap + label.implicitWidth + root.badgeGap
+        }
+
         Text {
             visible: root.overflows
-            x: label.x + label.implicitWidth + root.gap
+            x: label.x + root.textWidth + root.gap
             anchors.verticalCenter: parent.verticalCenter
             text: root.text
             color: root.color
@@ -133,4 +157,5 @@ Item {
     onTextChanged: Qt.callLater(resetMarquee)
     onActiveChanged: Qt.callLater(resetMarquee)
     onGapChanged: Qt.callLater(resetMarquee)
+    onBadgeSizeChanged: Qt.callLater(resetMarquee)
 }

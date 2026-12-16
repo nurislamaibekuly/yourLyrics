@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(yourLyrics VERSION 0.7.4 LANGUAGES CXX)
+project(yourLyrics VERSION 27.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -158,6 +158,7 @@ qt_add_shaders(yourLyrics "amlbg_shaders"
         assets/shaders/share_stage_mask.frag
         assets/shaders/soft_shadow.frag
         assets/shaders/header_blur.frag
+        assets/shaders/mini_blur.frag
         assets/shaders/header_blur_composite.frag
         assets/shaders/marquee_fade.frag
         assets/shaders/default_300es.vert
@@ -188,6 +189,7 @@ qt_add_resources(yourLyrics "qt_assets"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/pronunciation.svg"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/translation.svg"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/translate.svg"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sf-explicit.png"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/volume-min.svg"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/volume-max.svg"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/volume-max-1.svg"
@@ -209,9 +211,11 @@ qt_add_resources(yourLyrics "qml_sources"
         qml/Theme.qml
         qml/player/ElasticSlider.qml
         qml/player/ExtendedArtwork.qml
+        qml/player/ProgressiveBlur.qml
         qml/chrome/Backdrop.qml
         qml/chrome/IosBottomBar.qml
         qml/chrome/LyricsPill.qml
+        qml/chrome/MiniPlayer.qml
         qml/chrome/ResizeHandles.qml
         qml/chrome/VolumePill.qml
         qml/chrome/WallpaperWindows.qml

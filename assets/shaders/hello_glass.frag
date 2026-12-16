@@ -4,6 +4,8 @@
 // src/renderer/ui/hello-screen.js on the legacy Electron app):
 // the app icon's distance field melts into a droplet, which then writes the
 // word "hello" as an analytic capsule-chain SDF while the camera pulls back.
+// Afterwards the word un-writes from its start while the next greeting is
+// written behind it (word A erasing, word B writing).
 // The optics are the Solarium backdrop + highlight stages with the resolved
 // Hello material (see HelloScreen.qml).
 
@@ -91,6 +93,15 @@ layout(std140, binding = 0) uniform buf {
     float hlDiffuseFillAmount;
     float hlEffectiveGain;
     float hlGroupOpacity;
+
+    // Greeting rewrite: rows of each word in curveTex, A's erased tail and
+    // B's written head in scribble progress units, B's bounce clock.
+    float wordA;
+    float tailA;
+    float wordB;
+    float headB;
+    float elapsedB;
+    float showB;
 };
 
 layout(binding = 1) uniform sampler2D sourceTex;
@@ -108,6 +119,7 @@ const float POS_MIN = -0.25;
 const float POS_SPAN = 1.5;
 const float SDF_RANGE = 384.0;
 const float SDF_SIZE = 512.0;
+const int CURVE_ROWS = 7;
 
 float saturate(float v) { return clamp(v, 0.0, 1.0); }
 vec2 saturate(vec2 v) { return clamp(v, 0.0, 1.0); }
@@ -120,24 +132,33 @@ float unpack16(vec4 t) {
     vec2 b = floor(t.rg * 255.0 + 0.5);
     return (b.x * 256.0 + b.y) / 65535.0;
 }
+// Row offset of the word being sampled (a multiple of CURVE_ROWS).
+int g_wordRow = 0;
+
 float curveValue(int x, int row) {
-    return unpack16(texelFetch(curveTex, ivec2(x, row), 0));
+    return unpack16(texelFetch(curveTex, ivec2(x, row + g_wordRow), 0));
 }
 float curvePos(int x, int row) {
     return POS_MIN + curveValue(x, row) * POS_SPAN;
 }
+bool penUp(int i) {
+    return texelFetch(curveTex, ivec2(i, g_wordRow), 0).b > 0.5;
+}
 
-// Vertex i of the stroke in screen px, with its post-birth bounce applied.
+// Vertex i of the stroke in screen px, with its post-birth settle applied.
 // xy = position, z = radius scale.
-vec3 helloVertex(int i, float swayAmp) {
+vec3 helloVertex(int i, float swayAmp, float elapsed) {
     vec2 base = helloRect.xy + vec2(curvePos(i, 0), curvePos(i, 1)) * helloRect.zw;
     float birth = curveValue(i, 4) * SCRIBBLE_DUR;
-    float age = scribbleElapsed - birth;
+    float age = elapsed - birth;
     if (age > 0.0 && age < BOUNCE_SETTLE) {
         vec2 dir = vec2(curveValue(i, 2), curveValue(i, 3)) * 2.0 - 1.0;
         float startRamp = min(1.0, float(i) / 12.0);
-        float sway = startRamp * swayAmp * exp(-age * 5.2) * sin(age * 17.0);
-        float rad = 1.0 + startRamp * 0.34 * exp(-age * 6.0) * sin(age * 19.5);
+        // Fresh ink puffs up just behind the pen tip, then springs back to
+        // its resting thickness with a small undershoot (iOS Hello).
+        float pulse = exp(-age * 6.0) * sin(age * 10.0);
+        float sway = startRamp * swayAmp * 0.2 * pulse;
+        float rad = 1.0 + startRamp * 0.72 * pulse;
         return vec3(base + dir * sway, rad);
     }
     return vec3(base, 1.0);
@@ -209,12 +230,17 @@ vec4 sampleDotField(vec2 p) {
     return vec4(len - dotRadius, n, 1.0);
 }
 
-vec4 sampleAnalyticHello(vec2 screenP) {
+// One word's stroke between progress tailP and headP; the start dot shows
+// while nothing is written yet only when startDot is set.
+vec4 sampleAnalyticWord(vec2 screenP, float word, float tailP, float headP,
+                        float elapsed, bool startDot) {
+    g_wordRow = int(word + 0.5) * CURVE_ROWS;
     vec2 p = camFocus + (screenP - camCenter) / camScale;
 
-    float maxR = strokeRadius * 1.32;
+    float maxR = strokeRadius * 1.5;
     float swayAmp = (15.5 / HELLO_VB_W) * helloRect.z;
-    float margin = maxR + 60.0;
+    // Longer words (bonjour, merhaba) run past the "hello" box.
+    float margin = maxR + 60.0 + 0.14 * helloRect.z;
     vec2 boxMin = helloRect.xy - vec2(margin);
     vec2 boxMax = helloRect.xy + helloRect.zw + vec2(margin);
     vec2 outVec = max(max(boxMin - p, p - boxMax), vec2(0.0));
@@ -222,9 +248,12 @@ vec4 sampleAnalyticHello(vec2 screenP) {
         return vec4((length(outVec) + 52.0) * camScale, vec2(0.0, -1.0), 1.0);
     }
 
-    float activeSegs = activeSegsAtProgress(scribbleP);
-    if (activeSegs <= 0.001) {
-        vec2 startP = helloVertex(0, swayAmp).xy;
+    float activeSegs = activeSegsAtProgress(headP);
+    float tailSegs = activeSegsAtProgress(tailP);
+    if (activeSegs <= 0.001 || tailSegs >= activeSegs - 0.001) {
+        if (!startDot)
+            return vec4(1e4, vec2(0.0, -1.0), 1.0);
+        vec2 startP = helloVertex(0, swayAmp, elapsed).xy;
         vec2 diff = p - startP;
         float len = length(diff);
         return vec4((len - strokeRadius) * camScale, len > 1e-4 ? diff / len : vec2(0.0, -1.0), 1.0);
@@ -234,10 +263,12 @@ vec4 sampleAnalyticHello(vec2 screenP) {
     float bestDist = 1e20;
     vec2 bestV = vec2(0.0, -1.0);
     int totalActive = int(ceil(activeSegs));
+    int firstSeg = int(floor(tailSegs));
 
     for (int c = 0; c < CHUNK_COUNT; ++c) {
         int baseIdx = c * CHUNK_SIZE;
         if (baseIdx >= totalActive) break;
+        if (baseIdx + CHUNK_SIZE <= firstSeg) continue;
         vec4 bounds = vec4(curvePos(c * 4 + 0, 6), curvePos(c * 4 + 1, 6),
                            curvePos(c * 4 + 2, 6), curvePos(c * 4 + 3, 6));
         vec2 bMin = helloRect.xy + bounds.xy * helloRect.zw - vec2(swayAmp);
@@ -246,10 +277,15 @@ vec4 sampleAnalyticHello(vec2 screenP) {
         float cDist = length(cOut);
         if (cDist - maxR > min(minSignedD, 52.0)) continue;
 
+        int startIdx = max(baseIdx, firstSeg);
         int endIdx = min(baseIdx + CHUNK_SIZE, totalActive);
-        vec3 va = helloVertex(baseIdx, swayAmp);
-        for (int i = baseIdx; i < endIdx; ++i) {
-            vec3 vb = helloVertex(i + 1, swayAmp);
+        vec3 va = helloVertex(startIdx, swayAmp, elapsed);
+        for (int i = startIdx; i < endIdx; ++i) {
+            vec3 vb = helloVertex(i + 1, swayAmp, elapsed);
+            if (penUp(i)) {
+                va = vb;
+                continue;
+            }
             vec2 a = va.xy;
             vec2 b = vb.xy;
             float rA = va.z * strokeRadius;
@@ -258,6 +294,11 @@ vec4 sampleAnalyticHello(vec2 screenP) {
                 float frac = clamp(activeSegs - float(i), 0.0, 1.0);
                 b = mix(a, b, frac);
                 rB = mix(rA, rB, frac);
+            }
+            if (i == firstSeg) {
+                float frac = clamp(tailSegs - float(i), 0.0, 1.0);
+                a = mix(a, b, frac);
+                rA = mix(rA, rB, frac);
             }
             vec2 pa = p - a;
             vec2 ba = b - a;
@@ -276,6 +317,13 @@ vec4 sampleAnalyticHello(vec2 screenP) {
     }
     vec2 n = bestDist > 1e-4 ? bestV / bestDist : vec2(0.0, -1.0);
     return vec4(minSignedD * camScale, n, 1.0);
+}
+
+vec4 sampleAnalyticHello(vec2 p) {
+    vec4 a = sampleAnalyticWord(p, wordA, tailA, scribbleP, scribbleElapsed, tailA <= 0.0);
+    if (showB < 0.5) return a;
+    vec4 b = sampleAnalyticWord(p, wordB, 0.0, headB, elapsedB, false);
+    return b.r < a.r ? b : a;
 }
 
 vec4 glassField(vec2 p) {
@@ -432,7 +480,9 @@ vec4 bg_main(vec2 p, vec4 field) {
 
     // Soft drop shadow below the glass
     vec4 result = vec4(0.0);
-    if (coverage < 1.0 && shadowOpacity > 0.0) {
+    // The shadow needs a second field evaluation; skip pixels it can't reach.
+    float shadowReach = abs(shadowOffsetY) + 4.0 / max(shadowInvRadius, 1e-4);
+    if (coverage < 1.0 && shadowOpacity > 0.0 && dist < shadowReach) {
         vec4 sf = glassField(p + vec2(0.0, shadowOffsetY));
         float shadowCoverage = shadowOpacity * sf.a * bg_cdfCurve(sf.r * shadowInvRadius);
         if (shadowCoverage > 1e-5) {

@@ -40,7 +40,7 @@ SheetView {
         for (const section of sections) {
             for (let i = 0; i < section.rows.length; ++i) {
                 const row = section.rows[i]
-                if (row.remoteAction)
+                if (row.remoteAction && !row.unsupported)
                     result.push(row)
             }
         }
@@ -185,6 +185,8 @@ SheetView {
 
     component SwitchRow: SettingsRow {
         id: switchRow
+        // Not offered on this platform: left out of the TV list as well.
+        property bool unsupported: false
         property bool checked: false
         property real labelLeftInset: 0
         property real labelRightInset: 0
@@ -1692,6 +1694,16 @@ SheetView {
                 Divider {}
 
                 SwitchRow {
+                    visible: Qt.platform.os !== "android"
+                    unsupported: Qt.platform.os === "android"
+                    label: "Mini player"
+                    checked: root.appWindow.miniPlayer
+                    onToggled: function (next) { root.appWindow.setMiniPlayer(next) }
+                }
+
+                Divider { visible: Qt.platform.os !== "android" }
+
+                SwitchRow {
                     label: "Show lyrics"
                     checked: root.appWindow.lyricsVisible
                     onToggled: function (next) { root.appWindow.lyricsVisible = next }
@@ -1819,6 +1831,22 @@ SheetView {
                 width: parent.width
 
                 SwitchRow {
+                    label: "Explicit badge"
+                    checked: appSettings.explicitBadge
+                    onToggled: function (next) { appSettings.explicitBadge = next }
+                }
+
+                Divider {}
+
+                SwitchRow {
+                    label: "Explicit filter"
+                    checked: appSettings.explicitFilter
+                    onToggled: function (next) { appSettings.explicitFilter = next }
+                }
+
+                Divider {}
+
+                SwitchRow {
                     label: "Line blur"
                     checked: appSettings.lineBlur
                     onToggled: function (next) { appSettings.lineBlur = next }
@@ -1862,6 +1890,22 @@ SheetView {
                     label: "Swap pronunciation & lyrics"
                     checked: appSettings.swapPronunciation
                     onToggled: function (next) { appSettings.swapPronunciation = next }
+                }
+
+                Divider {}
+
+                SwitchRow {
+                    label: "Tight pronunciation spacing"
+                    checked: appSettings.compactPronunciation
+                    onToggled: function (next) { appSettings.compactPronunciation = next }
+                }
+
+                Divider {}
+
+                SwitchRow {
+                    label: "Pronunciation for English words"
+                    checked: appSettings.pronounceLatinWords
+                    onToggled: function (next) { appSettings.pronounceLatinWords = next }
                 }
 
                 Divider {}
@@ -2158,6 +2202,7 @@ SheetView {
             })
         }
         list.push(versionRow)
+        list.push(replayHelloRow)
         list.push(checkUpdatesRow)
         return list
     }
@@ -2229,6 +2274,14 @@ SheetView {
                         font.pixelSize: 15
                         font.weight: Font.Normal
                     }
+                }
+
+                Divider {}
+
+                ActionRow {
+                    id: replayHelloRow
+                    label: "Replay Hello"
+                    onTriggered: root.appWindow.replayHello()
                 }
 
                 Divider {}

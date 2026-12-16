@@ -10,8 +10,11 @@ import "../solarium"
 //
 // The live backdrop fades in from black while the app icon, rendered as
 // Liquid Glass, melts into a droplet that writes "hello" as the camera pulls
-// back. "Get Started" then opens the setup flow (HelloSetup.qml); finishing it
-// zooms the whole overlay away while the player is revealed underneath.
+// back. It then keeps rewriting itself into
+// other greetings, the old word un-writing as the next one is written, with
+// the button's label following along. "Get Started" opens the setup flow
+// (HelloSetup.qml); finishing it zooms the whole overlay away while the
+// player is revealed underneath.
 Item {
     id: root
 
@@ -44,8 +47,34 @@ Item {
     readonly property real camDur: 2.60
     readonly property real bounceSettle: 1.20
     readonly property real buttonRevealAt: scribbleStart + scribbleDur
-    // After this nothing in the timeline moves any more.
-    readonly property real timelineEnd: scribbleStart + scribbleDur + bounceSettle + 0.4
+
+    // Greeting cycle; rows of image://hello/curve are in this order.
+    readonly property var greetingLabels: ["Get Started", "はじめる", "Empezar", "시작하기", "Commencer",
+                                           "开始", "Inizia", "Начать", "Бастау", "Başla", "Começar",
+                                           "Los geht's"]
+    readonly property real cycleStart: buttonRevealAt + 2.2
+    readonly property real cyclePeriod: 5.4
+    readonly property real eraseDur: 1.25
+    readonly property real writeDelay: 0.3
+    readonly property real writeDur: 2.6
+    property int greetingIndex: 0
+    // How long fresh ink keeps pulsing after it is drawn (hello_glass.frag).
+    readonly property real inkSettle: 1.0
+    // Between rewrites nothing moves, so the frame loop sleeps.
+    property bool holding: false
+
+    // The key light comes from the pointer (springy, in px); pointerWeight
+    // fades between it and the default top-left light.
+    property real pointerX: 0
+    property real pointerY: 0
+    property real pointerWeight: 0
+    Behavior on pointerX { SpringAnimation { spring: 2.4; damping: 0.4; epsilon: 0.25 } }
+    Behavior on pointerY { SpringAnimation { spring: 2.4; damping: 0.4; epsilon: 0.25 } }
+    Behavior on pointerWeight { NumberAnimation { duration: 600; easing.type: Easing.InOutCubic } }
+    // The frame loop is asleep during holds, so redraw for the light here.
+    onPointerXChanged: if (holding) updateFrame()
+    onPointerYChanged: if (holding) updateFrame()
+    onPointerWeightChanged: if (holding) updateFrame()
 
     // "hello" artwork: viewBox and the path's first point, normalized.
     readonly property real helloVbW: 1230.94
@@ -110,6 +139,7 @@ Item {
     readonly property var easeDotGrow: cubicBezier(0.22, 1.0, 0.36, 1.0)
     readonly property var easeScribble: cubicBezier(0.35, 0.04, 0.62, 1.0)
     readonly property var easeCameraPull: cubicBezier(0.28, 0.0, 0.42, 1.0)
+    readonly property var easeErase: cubicBezier(0.5, 0.0, 0.7, 1.0)
 
     // Hello material face transform: tint [0.95, 0.985, 1, 0.22] folded with
     // the backdrop tone (saturation 1.16, brightness 1.06).
@@ -191,9 +221,8 @@ Item {
         }
 
         const settleElapsed = Math.max(0, t - 2.55)
-        const dropletPulse = t >= 2.55
-            ? 1.0 + 0.065 * Math.exp(-settleElapsed * 7.5) * Math.sin(settleElapsed * 14.5)
-            : 1.0
+        // One soft swell as the droplet lands, no ringing.
+        const dropletPulse = 1.0 + 0.18 * settleElapsed * 9.0 * Math.exp(-settleElapsed * 9.0)
         const dotGrowRaw = clamp01(((t - morphStart) / morphDur - 0.14) / 0.72)
         const strokeRadius = baseStrokeRadius * dropletPulse
         const dotRadius = strokeRadius * startScale * easeDotGrow(dotGrowRaw)
@@ -204,7 +233,16 @@ Item {
         const r = Math.max(6, iconOpticalRadius
             + (strokeRadiusCss - iconOpticalRadius) * easeIconMorph(morphOpticalT))
         const lightSweep = Math.sin(Math.min(t, 7.2) * 0.85 - 0.8) * 0.22
-        const keyAngle = -2.14 + lightSweep
+        const baseAngle = -2.14 + lightSweep
+        const toPointerX = pointerX - centerX
+        const toPointerY = pointerY - centerY
+        const pointerDist = Math.hypot(toPointerX, toPointerY)
+        // Near the center the direction is unstable: blend back to the default.
+        const follow = pointerDist > 1e-3 ? pointerWeight * clamp01(pointerDist / 140) : 0
+        const keyAngle = follow > 0
+            ? Math.atan2(Math.sin(baseAngle) * (1 - follow) + (toPointerY / pointerDist) * follow,
+                         Math.cos(baseAngle) * (1 - follow) + (toPointerX / pointerDist) * follow)
+            : baseAngle
         const keyDir = Qt.vector2d(Math.cos(keyAngle), Math.sin(keyAngle))
         const fillDir = Qt.vector2d(-keyDir.x, -keyDir.y)
 
@@ -222,6 +260,37 @@ Item {
         glass.camFocus = Qt.vector2d(focusX, focusY)
         glass.camCenter = Qt.vector2d(centerX, centerY)
         glass.camScale = camScale
+
+        const count = greetingLabels.length
+        if (t < cycleStart) {
+            glass.wordA = 0
+            glass.tailA = 0
+            glass.showB = 0
+            greetingIndex = 0
+        } else {
+            const since = t - cycleStart
+            const k = Math.floor(since / cyclePeriod)
+            const local = since - k * cyclePeriod
+            const current = k % count
+            const next = (k + 1) % count
+            const writeT = local - writeDelay
+            if (writeT < writeDur) {
+                glass.wordA = current
+                glass.tailA = local < eraseDur ? easeErase(local / eraseDur) : 1
+                glass.wordB = next
+                glass.headB = easeScribble(clamp01(writeT / writeDur))
+                glass.elapsedB = writeT * (scribbleDur / writeDur)
+                glass.showB = 1
+                glass.scribbleElapsed = 1e4
+            } else {
+                glass.wordA = next
+                glass.tailA = 0
+                glass.showB = 0
+                // Same clock B was drawn with, so its tip keeps settling.
+                glass.scribbleElapsed = writeT * (scribbleDur / writeDur)
+            }
+            greetingIndex = writeT >= 0 ? next : current
+        }
 
         // Resolved Hello Liquid Glass material for optical radius r.
         glass.innerRefractionAmount = -(r * 1.95)
@@ -282,20 +351,48 @@ Item {
 
     // The first frame only builds the pipeline; the clock starts on the second
     // so shader compilation never eats into the backdrop's fade-in delay.
+    // Returns when the timeline next moves if nothing moves at time t, else -1.
+    function stillUntil(t) {
+        if (t < scribbleStart + scribbleDur + inkSettle)
+            return -1
+        if (t < cycleStart)
+            return cycleStart
+        const k = Math.floor((t - cycleStart) / cyclePeriod)
+        const local = t - cycleStart - k * cyclePeriod
+        if (local < writeDelay + writeDur + inkSettle)
+            return -1
+        return cycleStart + (k + 1) * cyclePeriod
+    }
+
+    // Wall clock rather than the FrameAnimation's own, which restarts after
+    // every hold.
     FrameAnimation {
-        running: root.started && !root.settingUp && !root.dismissing
-                 && root.elapsed < root.timelineEnd
+        running: root.started && !root.settingUp && !root.dismissing && !root.holding
         onTriggered: {
+            const now = Date.now() / 1000
             if (root.warmupFrames === 0) {
                 root.warmupFrames = 1
             } else if (root.warmupFrames === 1) {
                 root.warmupFrames = 2
-                root.clockOrigin = elapsedTime
+                root.clockOrigin = now
             } else {
-                root.elapsed = Math.max(0, elapsedTime - root.clockOrigin)
+                root.elapsed = Math.max(0, now - root.clockOrigin)
             }
             root.updateFrame()
+            if (root.warmupFrames < 2)
+                return
+            const resumeAt = root.stillUntil(root.elapsed)
+            if (resumeAt > 0) {
+                root.holding = true
+                holdTimer.interval = Math.max(16, Math.round((resumeAt - root.elapsed) * 1000))
+                holdTimer.restart()
+            }
         }
+    }
+
+    Timer {
+        id: holdTimer
+        onTriggered: root.holding = false
     }
 
     Keys.onPressed: function (event) {
@@ -318,6 +415,12 @@ Item {
         acceptedButtons: Qt.AllButtons
         onPressed: root.keyboardFocus = false
         onWheel: function (wheel) { wheel.accepted = true }
+        onPositionChanged: function (mouse) {
+            root.pointerX = mouse.x
+            root.pointerY = mouse.y
+            root.pointerWeight = 1
+        }
+        onExited: root.pointerWeight = 0
     }
 
     // Only the backdrop shows, but the top strip still drags the window.
@@ -460,6 +563,12 @@ Item {
                 property vector2d camFocus: Qt.vector2d(0, 0)
                 property vector2d camCenter: Qt.vector2d(0, 0)
                 property real camScale: 1
+                property real wordA: 0
+                property real tailA: 0
+                property real wordB: 0
+                property real headB: 0
+                property real elapsedB: 0
+                property real showB: 0
 
                 property real innerRefractionAmount: 0
                 property real innerRefractionInvH: 0.2
@@ -573,7 +682,7 @@ Item {
                     Text {
                         id: label
                         anchors.centerIn: parent
-                        text: "Get Started"
+                        text: root.greetingLabels[0]
                         color: "#ffffff"
                         font.family: root.theme ? root.theme.fontFamily : "SF Pro Display"
                         font.pixelSize: 16
@@ -587,6 +696,18 @@ Item {
                             shadowHorizontalOffset: 0
                             shadowBlur: 0.12
                         }
+                    }
+
+                    // The label follows the greeting on screen.
+                    SequentialAnimation {
+                        id: labelSwap
+                        NumberAnimation { target: label; property: "opacity"; to: 0; duration: 180; easing.type: Easing.InQuad }
+                        ScriptAction { script: label.text = root.greetingLabels[root.greetingIndex] }
+                        NumberAnimation { target: label; property: "opacity"; to: 1; duration: 320; easing.type: Easing.OutCubic }
+                    }
+                    Connections {
+                        target: root
+                        function onGreetingIndexChanged() { labelSwap.restart() }
                     }
 
                     Rectangle {

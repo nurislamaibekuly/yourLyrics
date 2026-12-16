@@ -30,6 +30,125 @@ constexpr double kHelloVbH = 414.57;
 constexpr double kHelloTx = 311.08;
 constexpr double kHelloTy = 476.02;
 
+// The greetings the Hello screen rewrites "hello" into, drawn in the same
+// monoline hand inside the "hello" viewBox (no offset). Each "M" lifts the pen.
+constexpr const char *kKonnichiwaPathD =
+    "M77.0,115 C117.0,108 162.0,100 197.0,104 C212.0,106 217.0,116 202.0,128 M67.0,285 C72.0,330 117.0,34"
+    "5 172.0,342 C202.0,340 227.0,334 242.0,328 M388.0,55 C368.0,140 338.0,250 303.0,345 C343.0,250 373.0"
+    ",205 398.0,215 C423.0,225 408.0,290 418.0,320 C428.0,350 463.0,345 488.0,300 M549.0,85 C534.0,170 53"
+    "2.0,255 554.0,345 M614.0,125 C644.0,118 679.0,114 709.0,120 M609.0,280 C614.0,330 654.0,340 719.0,32"
+    "8 M765.0,135 C820.0,130 880.0,122 945.0,112 M855.0,50 C845.0,120 830.0,180 815.0,240 C870.0,190 955."
+    "0,200 955.0,265 C955.0,325 890.0,350 825.0,340 M1016.0,80 C1004.0,170 1004.0,260 1026.0,350 M1071.0,"
+    "155 C1116.0,150 1156.0,146 1201.0,140 M1136.0,55 C1141.0,140 1146.0,230 1141.0,300 C1138.0,345 1076."
+    "0,355 1074.0,318 C1072.0,282 1136.0,282 1206.0,335";
+constexpr const char *kHolaPathD =
+    "M135,345 C195,320 300,190 320,105 C332,55 288,25 268,62 C242,112 225,290 220,392 C238,300 272,238 31"
+    "8,240 C365,242 368,300 362,342 C358,382 382,398 420,380 C455,362 485,300 505,250 C525,205 555,188 59"
+    "5,188 C645,188 670,240 665,295 C660,355 630,392 590,392 C545,392 515,350 525,300 C537,250 605,248 69"
+    "0,235 C750,215 810,140 820,95 C830,50 793,30 777,68 C757,115 745,300 757,360 C767,400 807,396 840,36"
+    "5 C860,330 885,250 960,205 C905,185 855,230 853,295 C851,370 905,400 950,335 C960,305 968,255 975,20"
+    "0 C965,285 960,360 982,385 C1000,402 1040,390 1075,350";
+constexpr const char *kCiaoPathD =
+    "M330,228 C300,190 235,200 228,285 C221,370 278,402 323,388 C358,378 385,345 405,300 C418,270 425,240"
+    " 431,205 C425,280 421,355 443,382 C461,402 498,388 523,350 C 595,320 620,260 680,215 C 625,190 575,2"
+    "25 573,295 C 571,370 625,400 670,335 C 680,305 690,255 697,200 C 687,285 681,360 703,385 C 720,402 7"
+    "60,392 785,350 C 815,320 825,280 840,245 C 865,200 910,190 940,205 C 980,227 985,305 970,350 C 955,3"
+    "95 900,410 870,375 C 840,340 855,275 880,255 C 910,233 980,250 1040,235 M431,100 L434,104";
+constexpr const char *kAnnyeongPathD =
+    "M275,70 C210,70 190,125 195,165 C200,215 250,235 290,225 C340,212 355,160 340,120 C328,88 305,70 275"
+    ",70 M435,45 C435,110 437,175 435,240 M440,150 C465,148 485,147 510,148 M240,270 C238,310 240,345 260"
+    ",365 C330,372 420,370 510,362 M700,60 C698,110 700,160 720,185 C770,192 820,190 870,182 M970,40 C970"
+    ",100 972,170 970,230 M890,95 C915,97 940,97 968,95 M890,165 C915,167 940,167 968,165 M860,270 C780,2"
+    "70 755,305 758,335 C762,375 820,392 870,388 C930,383 960,355 955,322 C950,290 915,270 860,270";
+constexpr const char *kBonjourPathD =
+    "M0,340 C50,320 115,200 130,110 C140,58 100,38 85,75 C68,120 60,300 65,385 C80,300 120,245 160,250 C2"
+    "05,255 210,330 188,365 C168,395 125,392 112,375 C145,375 180,330 220,300 C270,250 295,200 330,195 C3"
+    "70,190 392,240 388,290 C384,350 360,392 325,392 C290,392 265,350 275,300 C285,255 340,250 405,245 C4"
+    "60,240 470,250 472,270 C475,320 470,360 468,390 C480,300 500,240 540,240 C580,240 585,300 580,345 C5"
+    "77,380 590,395 615,385 C670,370 682,320 692,230 C700,330 710,420 700,470 C690,520 640,520 635,490 C6"
+    "30,455 670,425 720,395 C775,375 785,330 795,290 C805,230 830,195 865,195 C905,195 925,240 920,295 C9"
+    "15,355 890,392 860,392 C825,392 802,350 810,300 C820,255 870,250 930,240 C980,236 985,260 985,290 C9"
+    "85,345 995,390 1025,390 C1065,390 1080,320 1085,240 C1083,310 1082,360 1092,385 C1102,400 1120,395 1"
+    "135,370 C1180,320 1190,260 1200,215 C1215,232 1235,232 1250,222 C1245,280 1242,340 1250,385 C1260,40"
+    "0 1280,392 1295,375 M692,120 L695,124";
+constexpr const char *kNihaoPathD =
+    "M275,45 C260,110 225,170 190,215 M245,150 C245,230 247,310 248,385 M370,45 C360,95 340,135 315,165 M"
+    "345,125 C410,122 470,120 525,122 C515,150 500,170 480,190 M420,170 C422,250 423,320 418,370 C415,395"
+    " 390,392 365,375 M345,260 C335,290 320,315 300,335 M490,255 C510,285 525,310 535,335 M765,45 C750,14"
+    "0 730,230 715,300 C780,320 830,345 870,385 M835,150 C820,260 780,330 700,380 M685,175 C750,172 820,1"
+    "68 885,165 M905,75 C960,73 1000,72 1045,72 C1015,110 990,135 970,155 M970,155 C973,230 975,300 970,3"
+    "60 C967,395 940,393 915,378 M885,230 C950,228 1000,226 1060,225";
+constexpr const char *kPrivetPathD =
+    "M60,360 C90,330 110,260 125,200 C130,300 128,350 125,392 C135,290 165,205 205,200 C245,196 250,250 2"
+    "48,300 C246,345 250,380 270,388 C290,394 310,375 322,345 C335,300 345,240 352,195 C352,300 350,400 3"
+    "45,500 M352,240 C370,205 400,195 425,198 C465,203 475,260 465,310 C455,360 420,392 385,388 C365,385 "
+    "355,370 352,350 C380,380 420,370 440,345 C460,320 475,260 485,200 C480,280 478,350 495,380 C515,402 "
+    "555,385 570,340 C578,300 582,240 585,195 C582,280 582,350 598,382 C610,400 640,395 660,360 C695,290 "
+    "712,190 742,125 C758,95 782,98 776,120 C760,140 700,190 690,290 C685,360 710,395 745,390 C790,385 80"
+    "5,330 795,290 C785,250 740,240 700,260 C740,270 790,300 820,330 C840,340 860,320 880,300 C905,275 90"
+    "5,215 870,210 C830,205 815,270 820,320 C825,375 860,395 895,385 C915,378 930,360 945,330 C955,290 96"
+    "5,240 975,200 C975,300 972,350 970,390 C980,300 1000,210 1030,205 C1060,200 1062,260 1060,300 C1058,"
+    "340 1058,370 1058,390 C1065,300 1085,210 1115,205 C1150,200 1150,260 1148,300 C1146,350 1150,385 118"
+    "0,375";
+constexpr const char *kOlaPathD =
+    "M290,250 C310,205 340,188 380,188 C430,188 455,240 450,295 C445,355 415,392 375,392 C330,392 300,350"
+    " 310,300 C322,250 390,248 475,235 C535,215 595,140 605,95 C615,50 578,30 562,68 C542,115 530,300 542"
+    ",360 C552,400 592,396 625,365 C645,330 670,250 745,205 C690,185 640,230 638,295 C636,370 690,400 735"
+    ",335 C745,305 753,255 760,200 C750,285 745,360 767,385 C785,402 825,390 860,350 M700,140 L760,85";
+constexpr const char *kHalloPathD =
+    "M75,345 C135,320 240,190 260,105 C272,55 228,25 208,62 C182,112 165,290 160,392 C178,300 212,238 258"
+    ",240 C305,242 308,300 302,342 C298,382 322,398 360,380 C400,350 420,240 470,205 C490,193 515,195 535"
+    ",205 C485,185 430,220 428,295 C426,370 480,400 525,335 C535,305 543,255 550,200 C540,285 535,360 557"
+    ",385 C575,402 610,392 635,360 C705,300 745,170 753,105 C760,55 723,35 707,72 C687,120 677,300 689,36"
+    "0 C699,400 735,396 770,360 C840,300 890,170 898,105 C905,55 868,35 852,72 C832,120 822,300 834,360 C"
+    "844,400 880,396 915,360 C935,330 950,285 970,250 C990,210 1020,190 1050,192 C1095,195 1115,245 1110,"
+    "295 C1105,355 1075,392 1045,392 C1005,392 980,350 990,300 C1000,255 1060,250 1140,235";
+constexpr const char *kSalemPathD =
+    "M250,228 C220,190 155,200 148,285 C141,370 198,402 243,388 C278,378 305,345 325,300 C335,262 348,228"
+    " 372,208 C410,182 465,196 478,252 C492,320 462,392 410,392 C370,394 348,360 352,318 C390,316 430,315"
+    " 468,314 C498,330 512,368 528,386 C542,396 562,372 572,330 C582,282 590,232 612,207 C628,195 638,215"
+    " 638,250 C638,300 638,350 642,385 C652,398 672,392 690,368 C712,338 725,312 752,302 C792,290 812,265"
+    " 802,235 C790,202 742,197 722,242 C702,292 712,370 752,390 C782,402 812,385 828,360 C835,378 845,394"
+    " 858,390 C875,384 880,320 888,262 C894,225 904,205 920,212 C932,222 930,300 930,388 C942,320 960,240"
+    " 980,212 C994,198 1006,212 1008,250 C1010,300 1008,350 1012,388 C1022,398 1045,390 1065,365";
+constexpr const char *kMerhabaPathD =
+    "M-159,360 C-139,330 -124,262 -114,205 C-111,290 -113,350 -114,390 C-104,290 -79,205 -41,205 C-7,205 "
+    "-2,260 -4,300 C-6,340 -6,370 -6,390 C4,290 31,205 69,205 C103,205 109,260 107,300 C105,345 109,380 1"
+    "32,388 C152,392 169,375 182,355 C214,330 229,310 262,302 C309,292 332,265 321,230 C308,195 250,193 2"
+    "29,242 C208,292 218,372 266,391 C298,403 330,385 349,360 C373,320 383,262 393,215 C413,236 441,237 4"
+    "63,222 C457,280 455,340 463,385 C473,400 495,392 513,372 C560,320 615,190 630,105 C640,55 598,30 580"
+    ",68 C558,115 545,290 540,392 C558,300 592,238 637,240 C683,242 686,300 680,342 C676,382 700,398 733,"
+    "380 C747,330 749,255 775,218 C800,196 857,194 892,205 C845,190 753,228 748,295 C746,372 807,402 865,"
+    "335 C877,305 885,255 892,200 C882,285 877,360 900,385 C915,400 940,392 960,370 C1002,320 1042,190 10"
+    "52,110 C1060,58 1022,40 1007,75 C990,120 982,300 987,385 C1002,345 1022,390 1070,391 C1124,392 1150,"
+    "330 1136,290 C1124,255 1084,244 1068,266 C1084,274 1117,268 1162,262 C1176,330 1178,255 1204,218 C12"
+    "29,196 1286,194 1321,205 C1274,190 1182,228 1177,295 C1175,372 1236,402 1294,335 C1306,305 1314,255 "
+    "1321,200 C1311,285 1306,360 1329,385 C1344,400 1369,392 1389,370";
+
+struct GreetingPath {
+    const char *d;
+    double tx;
+    double ty;
+};
+// Order matches the words list in HelloScreen.qml.
+constexpr std::array<GreetingPath, 12> kGreetings {{
+    { kHelloPathD, kHelloTx, kHelloTy },
+    { kKonnichiwaPathD, 0.0, 0.0 },
+    { kHolaPathD, 0.0, 0.0 },
+    { kAnnyeongPathD, 0.0, 0.0 },
+    { kBonjourPathD, 0.0, 0.0 },
+    { kNihaoPathD, 0.0, 0.0 },
+    { kCiaoPathD, 0.0, 0.0 },
+    { kPrivetPathD, 0.0, 0.0 },
+    { kSalemPathD, 0.0, 0.0 },
+    { kMerhabaPathD, 0.0, 0.0 },
+    { kOlaPathD, 0.0, 0.0 },
+    { kHalloPathD, 0.0, 0.0 },
+}};
+constexpr int kCurveRows = 7;
+// Pen travel between strokes, in units of one drawn segment's pacing weight.
+constexpr double kPenLiftWeight = 14.0;
+
 constexpr int kSegCount = 512;
 constexpr int kChunkSize = 16;
 constexpr int kChunkCount = kSegCount / kChunkSize;
@@ -111,6 +230,8 @@ public:
             case 'M': {
                 const QPointF p = point(base);
                 m_cur = m_start = p;
+                if (!m_points.isEmpty())
+                    m_strokeStarts.push_back(m_points.size());
                 m_points.push_back(p);
                 cmd = rel ? QChar(u'l') : QChar(u'L');
                 m_lastCubic = false;
@@ -175,6 +296,21 @@ public:
             }
         }
         return m_points;
+    }
+
+    // The flattened path split at each pen lift ("M" after the first).
+    QVector<QVector<QPointF>> strokes()
+    {
+        const QVector<QPointF> all = flatten();
+        QVector<QVector<QPointF>> out;
+        int begin = 0;
+        for (int i = 0; i <= m_strokeStarts.size(); ++i) {
+            const int end = i < m_strokeStarts.size() ? m_strokeStarts[i] : all.size();
+            if (end - begin >= 2)
+                out.push_back(all.mid(begin, end - begin));
+            begin = end;
+        }
+        return out;
     }
 
 private:
@@ -295,46 +431,82 @@ private:
     QPointF m_lastCtrl;
     bool m_lastCubic = false;
     QVector<QPointF> m_points;
+    QVector<int> m_strokeStarts;
 };
 
 struct HelloCurve {
     std::array<double, (kSegCount + 1) * 2> normPts {};
+    // Segment i (vertex i to i + 1) is pen travel between strokes.
+    std::array<bool, kSegCount> penUp {};
     std::array<double, kSegCount + 1> cumTime {};
     std::array<double, kSegCount + 1> vertexBirthSec {};
     std::array<double, kSegCount + 1> bounceDirX {};
     std::array<double, kSegCount + 1> bounceDirY {};
 };
 
-// Port of sampleHelloCurve() in hello-screen.js.
-HelloCurve buildHelloCurve()
+// Port of sampleHelloCurve() in hello-screen.js, extended to words with pen
+// lifts: each stroke gets vertices in proportion to its length, and the jump
+// to the next stroke is a single pen-up segment.
+HelloCurve buildHelloCurve(const GreetingPath &greeting)
 {
     HelloCurve curve;
-    const QVector<QPointF> poly = PathFlattener(QString::fromLatin1(kHelloPathD)).flatten();
+    const QVector<QVector<QPointF>> strokes = PathFlattener(QString::fromLatin1(greeting.d)).strokes();
+    const int strokeCount = std::max<int>(1, strokes.size());
 
-    std::vector<double> lengths(poly.size(), 0.0);
-    for (int i = 1; i < poly.size(); ++i) {
-        const QPointF d = poly[i] - poly[i - 1];
-        lengths[i] = lengths[i - 1] + std::hypot(d.x(), d.y());
-    }
-    const double totalLen = lengths.empty() ? 0.0 : lengths.back();
-    int seg = 1;
-    for (int i = 0; i <= kSegCount; ++i) {
-        const double target = (double(i) / kSegCount) * totalLen;
-        while (seg < poly.size() - 1 && lengths[seg] < target)
-            ++seg;
-        QPointF pt = poly.isEmpty() ? QPointF() : poly.first();
-        if (poly.size() > 1) {
-            const double span = std::max(lengths[seg] - lengths[seg - 1], 1e-9);
-            const double f = std::clamp((target - lengths[seg - 1]) / span, 0.0, 1.0);
-            pt = poly[seg - 1] + (poly[seg] - poly[seg - 1]) * f;
+    std::vector<std::vector<double>> lengths(strokes.size());
+    double totalLen = 0.0;
+    for (int s = 0; s < strokes.size(); ++s) {
+        const QVector<QPointF> &poly = strokes[s];
+        lengths[s].assign(poly.size(), 0.0);
+        for (int i = 1; i < poly.size(); ++i) {
+            const QPointF d = poly[i] - poly[i - 1];
+            lengths[s][i] = lengths[s][i - 1] + std::hypot(d.x(), d.y());
         }
-        curve.normPts[i * 2 + 0] = (pt.x() + kHelloTx) / kHelloVbW;
-        curve.normPts[i * 2 + 1] = (pt.y() + kHelloTy) / kHelloVbH;
+        totalLen += lengths[s].back();
+    }
+
+    const int drawSegs = kSegCount - (strokeCount - 1);
+    std::vector<int> segsPerStroke(strokes.size(), 2);
+    int assigned = 0;
+    for (int s = 0; s < strokes.size(); ++s) {
+        segsPerStroke[s] = std::max(2, int(std::round(drawSegs * lengths[s].back() / std::max(totalLen, 1e-9))));
+        assigned += segsPerStroke[s];
+    }
+    if (!strokes.isEmpty())
+        segsPerStroke.back() += drawSegs - assigned;
+
+    std::array<int, kSegCount + 1> strokeOf {};
+    int v = 0;
+    for (int s = 0; s < strokes.size() && v <= kSegCount; ++s) {
+        const QVector<QPointF> &poly = strokes[s];
+        const std::vector<double> &len = lengths[s];
+        const int n = segsPerStroke[s];
+        int seg = 1;
+        for (int k = 0; k <= n && v <= kSegCount; ++k, ++v) {
+            const double target = (double(k) / n) * len.back();
+            while (seg < poly.size() - 1 && len[seg] < target)
+                ++seg;
+            const double span = std::max(len[seg] - len[seg - 1], 1e-9);
+            const double f = std::clamp((target - len[seg - 1]) / span, 0.0, 1.0);
+            const QPointF pt = poly[seg - 1] + (poly[seg] - poly[seg - 1]) * f;
+            curve.normPts[v * 2 + 0] = (pt.x() + greeting.tx) / kHelloVbW;
+            curve.normPts[v * 2 + 1] = (pt.y() + greeting.ty) / kHelloVbH;
+            strokeOf[v] = s;
+        }
+        if (v - 1 < kSegCount && s + 1 < strokes.size())
+            curve.penUp[v - 1] = true;
+    }
+    for (; v <= kSegCount; ++v) {
+        curve.normPts[v * 2 + 0] = curve.normPts[(v - 1) * 2 + 0];
+        curve.normPts[v * 2 + 1] = curve.normPts[(v - 1) * 2 + 1];
+        strokeOf[v] = strokeOf[v - 1];
     }
     const auto &n = curve.normPts;
 
     std::array<double, kSegCount> rawTurn {};
     for (int i = 1; i < kSegCount; ++i) {
+        if (curve.penUp[i - 1] || curve.penUp[i])
+            continue;
         const double ax = (n[i * 2] - n[(i - 1) * 2]) * kHelloVbW;
         const double ay = (n[i * 2 + 1] - n[(i - 1) * 2 + 1]) * kHelloVbH;
         const double bx = (n[(i + 1) * 2] - n[i * 2]) * kHelloVbW;
@@ -356,7 +528,8 @@ HelloCurve buildHelloCurve()
             wSum += w;
         }
         const double avgTurn = sum / wSum;
-        curve.cumTime[i + 1] = curve.cumTime[i] + 1.0 + std::min(1.4, avgTurn * 9.5);
+        curve.cumTime[i + 1] = curve.cumTime[i]
+            + (curve.penUp[i] ? kPenLiftWeight : 1.0 + std::min(1.4, avgTurn * 9.5));
     }
     const double totalTimeWeight = curve.cumTime[kSegCount] != 0 ? curve.cumTime[kSegCount] : 1.0;
     for (double &t : curve.cumTime)
@@ -376,8 +549,8 @@ HelloCurve buildHelloCurve()
 
     std::array<double, kSegCount + 1> tanX {}, tanY {};
     for (int i = 0; i <= kSegCount; ++i) {
-        const int i0 = std::max(0, i - 1);
-        const int i1 = std::min(kSegCount, i + 1);
+        const int i0 = (i > 0 && strokeOf[i - 1] == strokeOf[i]) ? i - 1 : i;
+        const int i1 = (i < kSegCount && strokeOf[i + 1] == strokeOf[i]) ? i + 1 : i;
         const double dx = (n[i1 * 2] - n[i0 * 2]) * kHelloVbW;
         const double dy = (n[i1 * 2 + 1] - n[i0 * 2 + 1]) * kHelloVbH;
         double len = std::hypot(dx, dy);
@@ -388,8 +561,10 @@ HelloCurve buildHelloCurve()
 
     std::array<double, kSegCount + 1> rawBx {}, rawBy {};
     for (int i = 0; i <= kSegCount; ++i) {
-        const int iPrev = std::max(0, i - 4);
-        const int iNext = std::min(kSegCount, i + 4);
+        int iPrev = i;
+        int iNext = i;
+        while (iPrev > std::max(0, i - 4) && strokeOf[iPrev - 1] == strokeOf[i]) --iPrev;
+        while (iNext < std::min(kSegCount, i + 4) && strokeOf[iNext + 1] == strokeOf[i]) ++iNext;
         rawBx[i] = (tanX[iPrev] - tanX[iNext]) * 2.2;
         rawBy[i] = (tanY[iPrev] - tanY[iNext]) * 2.2 - 0.52;
     }
@@ -422,18 +597,15 @@ void put16(QImage &img, int x, int y, double t, int blue = 0)
 
 double encodePos(double v) { return (v - kPosMin) / kPosSpan; }
 
-QImage buildCurveImage()
+void writeCurveRows(QImage &img, int rowBase, const HelloCurve &curve)
 {
-    const HelloCurve curve = buildHelloCurve();
-    QImage img(kSegCount + 1, 7, QImage::Format_RGB32);
-    img.fill(Qt::black);
     for (int i = 0; i <= kSegCount; ++i) {
-        put16(img, i, 0, encodePos(curve.normPts[i * 2 + 0]));
-        put16(img, i, 1, encodePos(curve.normPts[i * 2 + 1]));
-        put16(img, i, 2, (curve.bounceDirX[i] + 1.0) * 0.5);
-        put16(img, i, 3, (curve.bounceDirY[i] + 1.0) * 0.5);
-        put16(img, i, 4, curve.vertexBirthSec[i] / kScribbleDur);
-        put16(img, i, 5, curve.cumTime[i]);
+        put16(img, i, rowBase + 0, encodePos(curve.normPts[i * 2 + 0]), i < kSegCount && curve.penUp[i] ? 255 : 0);
+        put16(img, i, rowBase + 1, encodePos(curve.normPts[i * 2 + 1]));
+        put16(img, i, rowBase + 2, (curve.bounceDirX[i] + 1.0) * 0.5);
+        put16(img, i, rowBase + 3, (curve.bounceDirY[i] + 1.0) * 0.5);
+        put16(img, i, rowBase + 4, curve.vertexBirthSec[i] / kScribbleDur);
+        put16(img, i, rowBase + 5, curve.cumTime[i]);
     }
     for (int c = 0; c < kChunkCount; ++c) {
         double minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
@@ -443,11 +615,20 @@ QImage buildCurveImage()
             minY = std::min(minY, curve.normPts[i * 2 + 1]);
             maxY = std::max(maxY, curve.normPts[i * 2 + 1]);
         }
-        put16(img, c * 4 + 0, 6, encodePos(minX));
-        put16(img, c * 4 + 1, 6, encodePos(minY));
-        put16(img, c * 4 + 2, 6, encodePos(maxX));
-        put16(img, c * 4 + 3, 6, encodePos(maxY));
+        put16(img, c * 4 + 0, rowBase + 6, encodePos(minX));
+        put16(img, c * 4 + 1, rowBase + 6, encodePos(minY));
+        put16(img, c * 4 + 2, rowBase + 6, encodePos(maxX));
+        put16(img, c * 4 + 3, rowBase + 6, encodePos(maxY));
     }
+}
+
+// One block of kCurveRows rows per greeting, stacked in kGreetings order.
+QImage buildCurveImage()
+{
+    QImage img(kSegCount + 1, kCurveRows * int(kGreetings.size()), QImage::Format_RGB32);
+    img.fill(Qt::black);
+    for (size_t w = 0; w < kGreetings.size(); ++w)
+        writeCurveRows(img, int(w) * kCurveRows, buildHelloCurve(kGreetings[w]));
     return img;
 }
 
