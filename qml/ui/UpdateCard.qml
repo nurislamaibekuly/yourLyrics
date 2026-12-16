@@ -120,7 +120,7 @@ Rectangle {
 
                 Image {
                     anchors.fill: parent
-                    source: "qrc:/shared/icon.png"
+                    source: "qrc:/shared/update-icon.png"
                     sourceSize: Qt.size(Math.round(58 * card.screenDpr), Math.round(58 * card.screenDpr))
                     fillMode: Image.PreserveAspectCrop
                     smooth: true

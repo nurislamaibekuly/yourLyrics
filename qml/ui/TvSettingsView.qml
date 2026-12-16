@@ -502,7 +502,7 @@ Item {
 
                             Image {
                                 anchors.fill: parent
-                                source: "qrc:/shared/icon.png"
+                                source: "qrc:/shared/update-icon.png"
                                 sourceSize: Qt.size(96, 96)
                                 fillMode: Image.PreserveAspectCrop
                                 smooth: true

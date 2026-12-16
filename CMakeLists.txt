@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(yourLyrics VERSION 0.7.3 LANGUAGES CXX)
+project(yourLyrics VERSION 0.7.4 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -103,6 +103,7 @@ else()
             "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/icon_speaker.svg"
             "${CMAKE_CURRENT_SOURCE_DIR}/assets/fallback.png"
             "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.png"
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/update-icon.png"
             "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/dots.svg"
             "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/lyricson.svg"
             "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/lyricsoff.svg"

@@ -9,6 +9,7 @@
     <file alias="icons/icon_speaker.svg">icons/icon_speaker.svg</file>
     <file alias="fallback.png">fallback.png</file>
     <file alias="icon.png">icon.png</file>
+    <file alias="update-icon.png">update-icon.png</file>
     <file alias="icons/dots.svg">icons/dots.svg</file>
     <file alias="icons/lyricson.svg">icons/lyricson.svg</file>
     <file alias="icons/lyricsoff.svg">icons/lyricsoff.svg</file>
