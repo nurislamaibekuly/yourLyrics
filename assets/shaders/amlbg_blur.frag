@@ -16,7 +16,10 @@ void main() {
     float sigma2 = sigma * sigma;
     vec3 sum = texture(sourceTexture, qt_TexCoord0).rgb;
     float weightSum = 1.0;
-    for (int i = 1; i <= radius; i += 2) {
+    // OpenGL ES 2.0 only allows constant loop bounds.
+    for (int i = 1; i <= 512; i += 2) {
+        if (i > radius)
+            break;
         float fi = float(i);
         float w1 = exp(-0.5 * fi * fi / sigma2);
         float w = w1;

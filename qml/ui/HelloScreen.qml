@@ -289,7 +289,8 @@ Item {
                 // Same clock B was drawn with, so its tip keeps settling.
                 glass.scribbleElapsed = writeT * (scribbleDur / writeDur)
             }
-            greetingIndex = writeT >= 0 ? next : current
+            // Only "hello" is drawn without the shader, so its label stays.
+            greetingIndex = stage.flatInk ? 0 : (writeT >= 0 ? next : current)
         }
 
         // Resolved Hello Liquid Glass material for optical radius r.
@@ -482,6 +483,9 @@ Item {
         Item {
             id: stage
             anchors.fill: parent
+            // OpenGL ES 2.0 can't run the glass lettering shader.
+            readonly property bool flatInk: GraphicsInfo.api === GraphicsInfo.OpenGL
+                && GraphicsInfo.majorVersion < 3
             transformOrigin: Item.Center
             property real setupBlur: root.settingUp ? 0.75 : 0
             opacity: root.settingUp ? 0 : 1
@@ -528,10 +532,20 @@ Item {
                 mipmap: false
             }
 
+            HelloInk {
+                visible: stage.flatInk && glass.showHello > 0.5
+                x: glass.helloRect.x
+                y: glass.helloRect.y
+                width: glass.helloRect.z
+                height: glass.helloRect.w
+                strokeRadius: glass.strokeRadius
+                writing: visible
+            }
+
             ShaderEffect {
                 id: glass
                 anchors.fill: parent
-                visible: root.started && root.warmupFrames > 0 && root.backdropSource !== null
+                visible: !stage.flatInk && root.started && root.warmupFrames > 0 && root.backdropSource !== null
                 blending: true
                 vertexShader: "qrc:/shaders/default_300es.vert.qsb"
                 fragmentShader: "qrc:/shaders/hello_glass.frag.qsb"

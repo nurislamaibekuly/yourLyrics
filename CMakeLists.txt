@@ -131,14 +131,12 @@ else()
 endif()
 
 qt_add_shaders(yourLyrics "amlbg_shaders"
-    GLSL "300es,330"
+    GLSL "100es,300es,330"
     PREFIX "/shaders"
     BASE "${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders"
     FILES
         assets/shaders/amlbg_blur.frag
         assets/shaders/amlbg_rotate.frag
-        assets/shaders/amlbg_pinch.vert
-        assets/shaders/amlbg_pinch.frag
         assets/shaders/plus_lighter.frag
         assets/shaders/lyrics_blend.frag
         assets/shaders/lyrics_cutout.vert
@@ -148,7 +146,6 @@ qt_add_shaders(yourLyrics "amlbg_shaders"
         assets/shaders/word_sweep.vert
         assets/shaders/word_sweep.frag
         assets/shaders/solarium_glass.frag
-        assets/shaders/hello_glass.frag
         assets/shaders/menu_lens.frag
         assets/shaders/artwork_mask.frag
         assets/shaders/extended_artwork.frag
@@ -162,6 +159,18 @@ qt_add_shaders(yourLyrics "amlbg_shaders"
         assets/shaders/header_blur_composite.frag
         assets/shaders/marquee_fade.frag
         assets/shaders/default_300es.vert
+        assets/shaders/amlbg_flat.frag
+)
+
+# These need OpenGL ES 3.0 (integer maths, texel fetches).
+qt_add_shaders(yourLyrics "es3_shaders"
+    GLSL "300es,330"
+    PREFIX "/shaders"
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders"
+    FILES
+        assets/shaders/amlbg_pinch.vert
+        assets/shaders/amlbg_pinch.frag
+        assets/shaders/hello_glass.frag
 )
 
 file(GLOB AMLBG_MESHES "${CMAKE_CURRENT_SOURCE_DIR}/assets/amlbg/*.png")
@@ -240,6 +249,7 @@ qt_add_resources(yourLyrics "qml_sources"
         qml/solarium/SolariumSprings.js
         qml/ui/AlertView.qml
         qml/ui/HelloScreen.qml
+        qml/ui/HelloInk.qml
         qml/ui/HelloSetup.qml
         qml/ui/LyricsSheet.qml
         qml/ui/MenuView.qml

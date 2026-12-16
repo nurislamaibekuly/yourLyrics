@@ -24,7 +24,10 @@ void main()
     int radius = int(min(ceil(sigma * 3.0), 48.0));
     float weightSum = 1.0;
     // Two texels per fetch via linear filtering.
-    for (int i = 1; i <= radius; i += 2) {
+    // OpenGL ES 2.0 only allows constant loop bounds.
+    for (int i = 1; i <= 48; i += 2) {
+        if (i > radius)
+            break;
         float f1 = float(i);
         float f2 = f1 + 1.0;
         float w1 = exp(-f1 * f1 * inv2s2);

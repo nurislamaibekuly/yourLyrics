@@ -189,7 +189,8 @@ Item {
         vertexShader: "qrc:/shaders/default_300es.vert.qsb"
         fragmentShader: "qrc:/shaders/amlbg_rotate.frag.qsb"
         layer.enabled: true
-        layer.format: ShaderEffectSource.RGBA16F
+        layer.format: GraphicsInfo.api === GraphicsInfo.OpenGL && GraphicsInfo.majorVersion < 3
+            ? ShaderEffectSource.RGBA8 : ShaderEffectSource.RGBA16F
         layer.smooth: true
         layer.textureSize: Qt.size(width, height)
     }
@@ -212,7 +213,8 @@ Item {
         vertexShader: "qrc:/shaders/default_300es.vert.qsb"
         fragmentShader: "qrc:/shaders/amlbg_blur.frag.qsb"
         layer.enabled: true
-        layer.format: ShaderEffectSource.RGBA16F
+        layer.format: GraphicsInfo.api === GraphicsInfo.OpenGL && GraphicsInfo.majorVersion < 3
+            ? ShaderEffectSource.RGBA8 : ShaderEffectSource.RGBA16F
         layer.smooth: true
         layer.textureSize: Qt.size(width, height)
     }
@@ -230,7 +232,8 @@ Item {
         vertexShader: "qrc:/shaders/default_300es.vert.qsb"
         fragmentShader: "qrc:/shaders/amlbg_blur.frag.qsb"
         layer.enabled: true
-        layer.format: ShaderEffectSource.RGBA16F
+        layer.format: GraphicsInfo.api === GraphicsInfo.OpenGL && GraphicsInfo.majorVersion < 3
+            ? ShaderEffectSource.RGBA8 : ShaderEffectSource.RGBA16F
         layer.smooth: true
         layer.textureSize: Qt.size(width, height)
     }
@@ -248,7 +251,10 @@ Item {
         property real contrast: loudnessTap.contrastBoost
         property real saturation: root.saturation + loudnessTap.saturationBoost
         mesh: GridMesh { resolution: root.landscape ? Qt.size(32, 32) : Qt.size(20, 20) }
-        vertexShader: "qrc:/shaders/amlbg_pinch.vert.qsb"
-        fragmentShader: "qrc:/shaders/amlbg_pinch.frag.qsb"
+        // OpenGL ES 2.0 can't run the warped mesh.
+        readonly property bool flat: GraphicsInfo.api === GraphicsInfo.OpenGL
+            && GraphicsInfo.majorVersion < 3
+        vertexShader: flat ? "qrc:/shaders/default_300es.vert.qsb" : "qrc:/shaders/amlbg_pinch.vert.qsb"
+        fragmentShader: flat ? "qrc:/shaders/amlbg_flat.frag.qsb" : "qrc:/shaders/amlbg_pinch.frag.qsb"
     }
 }

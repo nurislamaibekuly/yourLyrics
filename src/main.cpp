@@ -11,6 +11,7 @@
 #include "media/artworkprovider.h"
 #include "media/loudnesstap.h"
 #ifdef Q_OS_ANDROID
+#include "app/androidgraphics.h"
 #include "media/androidmediabackend.h"
 #include <QJniObject>
 #else
@@ -154,6 +155,19 @@ int main(int argc, char *argv[])
     // Wayland shows the icon of the .desktop entry whose name matches the
     // app id; the installer writes yourlyrics.desktop.
     QGuiApplication::setDesktopFileName(QStringLiteral("yourlyrics"));
+#endif
+
+#ifdef Q_OS_ANDROID
+    // Decided before the first window exists.
+    const bool useVulkan = !AndroidGraphics::vulkanCrashedLastTime()
+        && AndroidGraphics::vulkanUsable(QNativeInterface::QAndroidApplication::sdkVersion());
+    if (useVulkan) {
+        AndroidGraphics::markVulkanStarting();
+    } else {
+        qInfo() << "[app] Vulkan unavailable or failed last time; using OpenGL";
+        qputenv("QSG_RHI_BACKEND", "opengl");
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+    }
 #endif
 
     qmlRegisterType<LyricLineItem>("YourLyrics", 1, 0, "LyricLineItem");
@@ -301,6 +315,12 @@ int main(int argc, char *argv[])
     if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0))) {
         window->setPersistentSceneGraph(false);
         window->setPersistentGraphics(false);
+        if (useVulkan) {
+            // A few seconds of frames means the driver holds up.
+            QObject::connect(window, &QQuickWindow::frameSwapped, window, [window]() {
+                QTimer::singleShot(3000, window, []() { AndroidGraphics::markVulkanStarted(); });
+            }, Qt::SingleShotConnection);
+        }
         AndroidMediaBackend *androidMediaPtr = androidMedia.get();
         LoudnessTap *loudnessPtr = &loudnessTap;
         AppSettings *settingsPtr = &appSettings;
@@ -310,7 +330,7 @@ int main(int argc, char *argv[])
                 settingsPtr->refreshDisplayCornerRadius();
         });
         QObject::connect(&app, &QGuiApplication::applicationStateChanged, window,
-            [window, androidMediaPtr, loudnessPtr, settingsPtr, hideAndroidStatusBar, backgrounded](Qt::ApplicationState state) {
+            [window, androidMediaPtr, loudnessPtr, settingsPtr, hideAndroidStatusBar, backgrounded, useVulkan](Qt::ApplicationState state) {
                 if (state == Qt::ApplicationSuspended || state == Qt::ApplicationHidden) {
                     if (*backgrounded)
                         return;
@@ -325,8 +345,10 @@ int main(int argc, char *argv[])
                     // Send SurfaceAboutToBeDestroyed at most ONCE per background transition
                     // so Qt drops VkSwapchainKHR cleanly without double-destroying on
                     // Hidden -> Suspended transitions.
-                    QPlatformSurfaceEvent ev(QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed);
-                    QCoreApplication::sendEvent(window, &ev);
+                    if (useVulkan) {
+                        QPlatformSurfaceEvent ev(QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed);
+                        QCoreApplication::sendEvent(window, &ev);
+                    }
                     qInfo() << "[app] paused media/loudness and released swapchain for background";
                 } else if (state == Qt::ApplicationActive) {
                     const bool wasBackgrounded = *backgrounded;
