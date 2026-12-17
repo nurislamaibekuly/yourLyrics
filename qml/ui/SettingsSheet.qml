@@ -2176,6 +2176,14 @@ SheetView {
         readonly property string label: "Version"
         readonly property string tvValue: updateChecker.currentVersion
     }
+    // Attribution required by the NOTICE file.
+    Item {
+        id: creditRow
+        visible: false
+        readonly property string label: "Made by"
+        readonly property string tvValue: "nurislamaibekuly"
+        readonly property string url: "https://github.com/nurislamaibekuly/yourLyrics"
+    }
     SectionHeading { text: "About" }
 
     // Inline Software Update card + tvOS About rows matching UpdateSheet design
@@ -2202,6 +2210,7 @@ SheetView {
             })
         }
         list.push(versionRow)
+        list.push(creditRow)
         list.push(replayHelloRow)
         list.push(checkUpdatesRow)
         return list
@@ -2274,6 +2283,13 @@ SheetView {
                         font.pixelSize: 15
                         font.weight: Font.Normal
                     }
+                }
+
+                Divider {}
+
+                ActionRow {
+                    label: "yourLyrics by " + creditRow.tvValue
+                    onTriggered: Qt.openUrlExternally(creditRow.url)
                 }
 
                 Divider {}

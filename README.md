@@ -113,3 +113,13 @@ Set `YOURLYRICS_QT_PAUSED=1` or `YOURLYRICS_QT_SEEK=<seconds>` to inspect specif
 ```sh
 node scripts/generate-amlbg.mjs
 ```
+
+## Credits
+
+[yourLyrics](https://github.com/nurislamaibekuly/yourLyrics) by [nurislamaibekuly](https://github.com/nurislamaibekuly).
+
+Licensed under [GPL-3.0](LICENSE) with attribution terms in [NOTICE](NOTICE). If you fork or build on yourLyrics, keep this line in your app's About screen and README:
+
+```
+Based on yourLyrics by nurislamaibekuly: https://github.com/nurislamaibekuly/yourLyrics
+```
