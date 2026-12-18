@@ -1,0 +1,166 @@
+name: Test APK
+
+on:
+  push:
+    branches:
+      - test/opengl
+
+permissions:
+  contents: read
+
+env:
+  TAG: v27.0
+  QT_VERSION: 6.8.3
+
+jobs:
+  apk:
+    name: Universal test APK
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_NDK_VERSION: 26.1.10909125
+      ANDROID_API_LEVEL: 36
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install Android platform and NDK
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found under $ANDROID_HOME/cmdline-tools" >&2
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" \
+            "platforms;android-${ANDROID_API_LEVEL}" \
+            "build-tools;${ANDROID_API_LEVEL}.0.0" \
+            "ndk;${ANDROID_NDK_VERSION}"
+
+      - name: Install Qt ${{ env.QT_VERSION }} (host tools)
+        id: qt-host
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          modules: qtshadertools
+          dir: ${{ runner.temp }}/qt-host
+          cache: true
+
+      - name: Install Qt ${{ env.QT_VERSION }} (Android universal)
+        id: qt-android
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: all_os
+          target: android
+          arch: android_arm64_v8a
+          modules: qtshadertools qtmultimedia
+          dir: ${{ runner.temp }}/qt-android
+          cache: true
+
+      # Multi-ABI builds look for the other ABI kits next to the primary one.
+      - name: Install Qt ${{ env.QT_VERSION }} (Android armeabi-v7a, universal)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: all_os
+          target: android
+          arch: android_armv7
+          modules: qtshadertools qtmultimedia
+          dir: ${{ runner.temp }}/qt-android
+          cache: true
+
+      - name: Install Qt ${{ env.QT_VERSION }} (Android x86_64, universal)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: all_os
+          target: android
+          arch: android_x86_64
+          modules: qtshadertools qtmultimedia
+          dir: ${{ runner.temp }}/qt-android
+          cache: true
+
+      - name: Configure and build APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          ANDROID_SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          ANDROID_NDK_ROOT="$ANDROID_SDK_ROOT/ndk/$ANDROID_NDK_VERSION"
+          BUILD_TOOLS="$ANDROID_SDK_ROOT/build-tools/${ANDROID_API_LEVEL}.0.0"
+          QT_HOST_DIR="${{ runner.temp }}/qt-host/Qt/${QT_VERSION}/gcc_64"
+          QT_ANDROID_DIR="$QT_ROOT_DIR"
+          ABI_ARGS=(-DANDROID_ABI="universal")
+          if [[ "true" == "true" ]]; then
+            # QT_ROOT_DIR points at the last kit installed; build from arm64.
+            QT_ANDROID_DIR="${{ runner.temp }}/qt-android/Qt/${QT_VERSION}/android_arm64_v8a"
+            ABI_ARGS=(-DANDROID_ABI=arm64-v8a "-DQT_ANDROID_ABIS=arm64-v8a;armeabi-v7a;x86_64")
+          fi
+          chmod +x "${{ runner.temp }}/qt-android/Qt/${QT_VERSION}/"android_*/bin/* 2>/dev/null || true
+
+          DEPLOY_TYPE="Debug"
+          if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
+            DEPLOY_TYPE="Release"
+          fi
+
+          "$QT_ANDROID_DIR/bin/qt-cmake" \
+            -S . -B build-android -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DQT_ANDROID_DEPLOYMENT_TYPE="$DEPLOY_TYPE" \
+            -DQT_HOST_PATH="$QT_HOST_DIR" \
+            -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
+            -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" \
+            "${ABI_ARGS[@]}" \
+            -DANDROID_PLATFORM="android-28"
+          cmake --build build-android --target apk --parallel
+          mkdir -p dist
+          APK_PATH="$(find build-android/android-build -maxdepth 5 -name '*.apk' | head -n 1)"
+          if [[ -z "$APK_PATH" ]]; then
+            echo "Error: APK not found under build-android/android-build" >&2
+            find build-android/android-build -maxdepth 5 >&2 || true
+            exit 1
+          fi
+          OUT_APK="dist/yourLyrics-${VERSION}-android-universal.apk"
+          if [[ "$DEPLOY_TYPE" == "Release" ]]; then
+            KEYSTORE_PATH="${{ runner.temp }}/release.jks"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+            "$BUILD_TOOLS/zipalign" -f -p 4 "$APK_PATH" dist/aligned.apk
+            "$BUILD_TOOLS/apksigner" sign \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
+              --ks "$KEYSTORE_PATH" \
+              --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+              --key-pass env:ANDROID_KEY_PASSWORD \
+              --out "$OUT_APK" \
+              dist/aligned.apk
+            "$BUILD_TOOLS/apksigner" verify --verbose "$OUT_APK"
+            rm -f dist/aligned.apk "$KEYSTORE_PATH"
+          else
+            cp "$APK_PATH" "$OUT_APK"
+          fi
+          ls -lh dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-apk
+          path: dist/*.apk
+          retention-days: 7

@@ -159,8 +159,8 @@ int main(int argc, char *argv[])
 
 #ifdef Q_OS_ANDROID
     // Decided before the first window exists.
-    const bool useVulkan = !AndroidGraphics::vulkanCrashedLastTime()
-        && AndroidGraphics::vulkanUsable(QNativeInterface::QAndroidApplication::sdkVersion());
+    // Test build: always OpenGL, to compare with Vulkan on phones where it renders badly.
+    const bool useVulkan = false;
     if (useVulkan) {
         AndroidGraphics::markVulkanStarting();
     } else {
