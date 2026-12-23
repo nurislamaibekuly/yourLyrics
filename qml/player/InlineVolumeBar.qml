@@ -14,6 +14,7 @@ Item {
     required property var theme
     property real value: 0.75
     property real visualHeight: 6
+    property real iconSize: 36
     property bool wide: false
 
     signal volumeChanged(real fraction)
@@ -25,7 +26,7 @@ Item {
     property real dragFraction: value
     property real lastVolumeFraction: value
 
-    height: 40
+    height: Math.max(40, iconSize)
 
     function clamp01(v) { return Math.max(0, Math.min(1, v)) }
 
@@ -53,9 +54,9 @@ Item {
     // Left min speaker icon (single body path, shifts outward with ElasticSlider on Android)
     Image {
         id: minIcon
-        x: -7 + (root.elastic ? volumeSlider.leadingLabelShift : 0)
+        x: -7 * root.iconSize / 36 + (root.elastic ? volumeSlider.leadingLabelShift : 0)
         anchors.verticalCenter: parent.verticalCenter
-        height: 36
+        height: root.iconSize
         width: height * (32.0 / 40.0)
         source: "qrc:/icons/volume-min.svg"
         fillMode: Image.PreserveAspectFit
@@ -84,7 +85,7 @@ Item {
         id: maxIcon
         x: parent.width - width + 4 + (root.elastic ? volumeSlider.trailingLabelShift : 0)
         anchors.verticalCenter: parent.verticalCenter
-        height: 36
+        height: root.iconSize
         width: height * (43.0 / 40.0)
         opacity: (root.elastic && root.dragging) ? 1.0 : (root.wide ? 0.45 : 0.55)
         Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
@@ -158,8 +159,8 @@ Item {
 
     Item {
         id: track
-        readonly property real baseLeft: -7 + 36 * (32.0 / 40.0) + 2
-        readonly property real baseRight: root.width - 36 * (43.0 / 40.0) + 4 - 4
+        readonly property real baseLeft: root.iconSize * (32.0 / 40.0 - 7.0 / 36) + 2
+        readonly property real baseRight: root.width - root.iconSize * (43.0 / 40.0)
         x: baseLeft
         width: Math.max(24, baseRight - baseLeft)
         height: parent.height

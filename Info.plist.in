@@ -27,6 +27,8 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSAudioCaptureUsageDescription</key>
-    <string>yourLyrics pulses its backdrop with the now-playing app's audio, using the raw output of that app.</string>
+    <string>yourLyrics pulses its backdrop with the now-playing app's audio, using the raw output of that app. Sing mode uses it to turn the singer down.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Sing mode turns the music app's own volume down while it plays, so screen recordings don't get the original song too.</string>
 </dict>
 </plist>

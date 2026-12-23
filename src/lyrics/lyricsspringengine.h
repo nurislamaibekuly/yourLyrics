@@ -23,6 +23,8 @@ class LyricsSpringEngine : public QObject
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
     Q_PROPERTY(bool scrolling READ scrolling NOTIFY scrollingChanged)
     Q_PROPERTY(bool lineBlur READ lineBlur WRITE setLineBlur NOTIFY lineBlurChanged)
+    // "iOS 27" blurs inactive lines up to a 10 px radius instead of 6.
+    Q_PROPERTY(bool iosMotion READ iosMotion WRITE setIosMotion NOTIFY iosMotionChanged)
     Q_PROPERTY(bool lineScale READ lineScale WRITE setLineScale NOTIFY lineScaleChanged)
     Q_PROPERTY(bool enhancedLineContrast READ enhancedLineContrast WRITE setEnhancedLineContrast NOTIFY enhancedLineContrastChanged)
     Q_PROPERTY(bool lineFadeTransition READ lineFadeTransition WRITE setLineFadeTransition NOTIFY lineFadeTransitionChanged)
@@ -46,6 +48,8 @@ public:
     bool running() const { return m_running; }
     bool scrolling() const { return m_scrolling; }
     bool lineBlur() const { return m_lineBlur; }
+    bool iosMotion() const { return m_iosMotion; }
+    void setIosMotion(bool ios);
     bool lineScale() const { return m_lineScale; }
     bool enhancedLineContrast() const { return m_enhancedLineContrast; }
     bool lineFadeTransition() const { return m_lineFadeTransition; }
@@ -103,6 +107,7 @@ signals:
     void runningChanged();
     void scrollingChanged();
     void lineBlurChanged();
+    void iosMotionChanged();
     void lineScaleChanged();
     void enhancedLineContrastChanged();
     void lineFadeTransitionChanged();
@@ -169,6 +174,7 @@ private:
         double lastSlide = 1e9;
         double lastScale = -1.0;
         double lastOpacity = -1.0;
+        double lastLayoutHeight = -1.0;
     };
 
     struct LineState {
@@ -210,7 +216,7 @@ private:
     SpringParams dynamicLineSpring(int activeIndex, int interludeIndex, bool seek) const;
     QVector<int> activeIndicesAt(const QVector<double> &starts, const QVector<double> &ends, double position) const;
     int interludeAt(double position) const;
-    void updateTargets(double position, bool seek, bool initial, bool preserveDelay, bool holdView, bool scrollingMode, bool allowStagger = true);
+    void updateTargets(double position, bool seek, bool initial, bool preserveDelay, bool holdView, bool scrollingMode, bool allowStagger = true, bool dotsChanged = false);
     void updateInterludeDots(double position);
     void applyLine(int index, LineState &st, double position, double dt, bool force);
     void setRunning(bool r);
@@ -245,6 +251,7 @@ private:
     bool m_running = false;
     bool m_scrolling = false;
     bool m_lineBlur = true;
+    bool m_iosMotion = false;
     bool m_lineScale = false;
     bool m_enhancedLineContrast = true;
     bool m_lineFadeTransition = true;
@@ -254,6 +261,7 @@ private:
     bool m_containerHovered = false;
     bool m_initialized = false;
     double m_lastPosition = -1.0;
+    bool m_playing = false;
     double m_scrollOffset = 0.0;
     double m_viewHeight = 900.0;
     double m_anchorCenter = 320.0;

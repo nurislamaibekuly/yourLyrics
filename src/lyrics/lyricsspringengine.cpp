@@ -33,6 +33,7 @@ constexpr double kHoverOpacity = 0.35;
 constexpr double kActiveScale = 1.0;
 constexpr double kInactiveScale = 0.98;
 constexpr double kMaxBlurPx = 6.0;
+constexpr double kIosMaxBlurPx = 10.0;
 
 constexpr double kBackgroundInactiveScale = 0.9;
 constexpr double kBackgroundVisibilityCutoff = 2.0 / 255.0;
@@ -569,6 +570,12 @@ void LyricsSpringEngine::renderBackgroundState(int index,
         ? clamp01(1.0 - st.bg.slide.value / ref)
         : (st.bg.isActive ? 1.0 : 0.0);
     st.bg.layoutHeight = std::round(st.bg.height * progress * 100.0) / 100.0;
+    // The line's hover plate grows with the background vocal as it unfolds.
+    if (std::abs(st.bg.layoutHeight - st.bg.lastLayoutHeight) > 1e-3) {
+        st.bg.lastLayoutHeight = st.bg.layoutHeight;
+        if (QQuickItem *row = st.rowItem.data())
+            row->setProperty("bgExtraHeight", st.bg.layoutHeight);
+    }
 
     const double slide = st.bg.slide.value;
     const double scale = st.bg.scale.value;
@@ -604,6 +611,7 @@ void LyricsSpringEngine::renderBackgroundState(int index,
             // Backing bright sweeps to opacity (up to 0.3), upcoming sits at 0.58 * opacity
             const double bgBright = opacity;
             const double bgDim = opacity * 0.58;
+            renderer->setPaused(!playing);
             renderer->updatePlayback(position, dt, bgBright, bgDim, st.bg.isActive, false, 0.0, 0.0);
         }
     }
@@ -668,6 +676,7 @@ void LyricsSpringEngine::updatePlayback(double position, bool playing, bool forc
     if (m_lines.isEmpty())
         return;
 
+    m_playing = playing;
     const bool seek = forceSeek || (m_lastPosition >= 0.0 && std::abs(position - m_lastPosition) > 1.0);
     if (seek && m_scrolling) {
         setScrolling(false);
@@ -720,6 +729,7 @@ void LyricsSpringEngine::updatePlayback(double position, bool playing, bool forc
             && anchor >= 0 && anchor < m_meta.size()
             && !m_meta[m_anchorIndex].isBackground && !m_meta[m_anchorIndex].isCredit
             && !m_meta[anchor].isBackground && !m_meta[anchor].isCredit;
+        const bool dotsChanged = !seek && interlude != m_interludeIndex;
         m_activeIndex = active;
         m_activeIndices = actives;
         m_soundingIndices = sounding;
@@ -729,7 +739,7 @@ void LyricsSpringEngine::updatePlayback(double position, bool playing, bool forc
                 << "anchor=" << anchor << "interlude=" << interlude
                 << "seek=" << seek << "stagger=" << !continuingOverlap;
         syncBackgroundTargets(seek, firstInit);
-        updateTargets(position, seek, firstInit, false, m_scrolling && !seek, false, !continuingOverlap);
+        updateTargets(position, seek, firstInit, false, m_scrolling && !seek, false, !continuingOverlap, dotsChanged);
     } else {
         m_soundingIndices = sounding;
     }
@@ -826,6 +836,7 @@ double LyricsSpringEngine::targetBlurForLine(int index) const
 {
     if (!m_lineBlur || m_scrolling || index < 0 || index >= m_lines.size())
         return 0.0;
+    const double maxBlur = m_iosMotion ? kIosMaxBlurPx : kMaxBlurPx;
     const int first = !m_activeIndices.isEmpty() ? m_activeIndices.first() : m_anchorIndex;
     const int last = !m_activeIndices.isEmpty() ? m_activeIndices.last() : first;
     if (first < 0)
@@ -845,7 +856,7 @@ double LyricsSpringEngine::targetBlurForLine(int index) const
         const int creditDist = creditIndex < first
             ? (first - creditIndex + 1)
             : std::abs(creditIndex - last);
-        return std::min(kMaxBlurPx, (creditDist + 0.75) * 1.25);
+        return std::min(maxBlur, (creditDist + 0.75) * 1.25);
     }
     if (isLineActive(index))
         return 0.0;
@@ -855,7 +866,7 @@ double LyricsSpringEngine::targetBlurForLine(int index) const
     if (m_activeIndices.isEmpty() && m_interludeIndex >= 0 && m_interludeIndex < m_interludes.size()
         && index >= m_interludes[m_interludeIndex].before)
         dist = index - m_interludes[m_interludeIndex].before + 1;
-    return std::min(kMaxBlurPx, (dist + 0.75) * 1.25);
+    return std::min(maxBlur, (dist + 0.75) * 1.25);
 }
 
 void LyricsSpringEngine::setLineBlur(bool enabled)
@@ -872,6 +883,21 @@ void LyricsSpringEngine::setLineBlur(bool enabled)
             applyLine(i, st, pos, 0.0, true);
     }
     emit lineBlurChanged();
+}
+
+void LyricsSpringEngine::setIosMotion(bool ios)
+{
+    if (m_iosMotion == ios)
+        return;
+    m_iosMotion = ios;
+    const double pos = std::max(0.0, m_lastPosition);
+    for (int i = 0; i < m_lines.size(); ++i) {
+        auto &st = m_lines[i];
+        st.blur.jump(targetBlurForLine(i));
+        if (m_initialized)
+            applyLine(i, st, pos, 0.0, true);
+    }
+    emit iosMotionChanged();
 }
 
 void LyricsSpringEngine::setLineScale(bool enabled)
@@ -1067,7 +1093,8 @@ void LyricsSpringEngine::updateTargets(double position,
                                        bool preserveDelay,
                                        bool holdView,
                                        bool scrollingMode,
-                                       bool allowStagger)
+                                       bool allowStagger,
+                                       bool dotsChanged)
 {
     const int count = m_lines.size();
     if (count == 0 || m_anchorIndex < 0 || m_anchorIndex >= count)
@@ -1145,9 +1172,10 @@ void LyricsSpringEngine::updateTargets(double position,
         : (urgentTimeLeft < 0.4 ? urgentOpacityP : dynamicParams);
 
     const bool stagger = allowStagger && !initial && !scrollingMode && !preserveDelay && !holdView
-        && !urgentMovement && m_interludeIndex < 0;
+        && (dotsChanged || (!urgentMovement && m_interludeIndex < 0));
     const bool reverseStagger = stagger && seek && (target > prevTarget + 1.0);
     double delay = 0.0;
+    double dotsDelay = 0.0;
 
     for (int step = 0; step < count; ++step) {
         const int index = reverseStagger ? (count - 1 - step) : step;
@@ -1156,6 +1184,8 @@ void LyricsSpringEngine::updateTargets(double position,
         if (st.completed)
             st.hover.moveTo(0.0);
         const double lineTarget = target + ((interludeBefore >= 0 && index >= interludeBefore) ? interludeExtraH : 0.0);
+        // The dots only push one side of the list, so lines that stay put take no turn.
+        const bool takesTurn = !dotsChanged || std::abs(lineTarget - st.y.value) > interludeExtraH * 0.25;
         const double scaleTarget = targetScaleForLine(index);
         const double opacityTarget = targetOpacityForLine(index);
         const double wordOpacityTarget = targetWordOpacityForLine(index);
@@ -1180,6 +1210,8 @@ void LyricsSpringEngine::updateTargets(double position,
 
             const bool skipCompletedStagger = m_fadeCompletedLines && !scrollingMode && index < m_anchorIndex-1;
             const double rowDelay = skipCompletedStagger ? 0.0 : delay;
+            if (index == interludeBefore)
+                dotsDelay = rowDelay;
             if (preserveDelay) {
                 st.y.retarget(lineTarget);
                 st.scale.retarget(scaleTarget);
@@ -1223,7 +1255,7 @@ void LyricsSpringEngine::updateTargets(double position,
             st.blur.moveTo(blurTarget);
         }
 
-        if (stagger && !(m_fadeCompletedLines && !scrollingMode && index < m_anchorIndex-1)) {
+        if (stagger && takesTurn && !(m_fadeCompletedLines && !scrollingMode && index < m_anchorIndex-1)) {
             const double lineTop = st.baseOffset + lineTarget + st.backgroundTargetHeight;
             if (reverseStagger) {
                 if (lineTop <= m_viewHeight)
@@ -1244,7 +1276,7 @@ void LyricsSpringEngine::updateTargets(double position,
             gap.y.retarget(target);
         } else {
             gap.y.configure(params);
-            gap.y.moveTo(target);
+            gap.y.moveTo(target, dotsDelay);
         }
     }
 
@@ -1428,6 +1460,7 @@ void LyricsSpringEngine::applyLine(int index, LineState &st, double position, do
             item->setProperty("lineActive", active);
         }
         if (LyricLineItem *renderer = st.lineRenderer.data()) {
+            renderer->setPaused(!m_playing);
             const AccelWindow accel = fillAccelerationWindowFor(index);
             const double fillEnd = renderer->updatePlayback(
                 position, dt, bright, dim, soundingOrActive, accel.valid, accel.start, accel.end);
@@ -1438,6 +1471,7 @@ void LyricsSpringEngine::applyLine(int index, LineState &st, double position, do
                     m_fillTails.remove(index);
             }
             if (LyricLineItem *pronRenderer = st.pronRenderer.data()) {
+                pronRenderer->setPaused(!m_playing);
                 pronRenderer->updatePlayback(
                     position, dt, bright, dim, soundingOrActive, accel.valid, accel.start, accel.end);
             }

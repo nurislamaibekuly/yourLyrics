@@ -6,6 +6,10 @@
 #include <algorithm>
 #include <memory>
 
+#ifdef Q_OS_MACOS
+void refreshMacWindowShadow(QWindow *window); // wallpaperhost_mac.mm
+#endif
+
 namespace {
 bool normalWindow(const QWindow *window)
 {
@@ -95,9 +99,38 @@ bool WindowController::eventFilter(QObject *object, QEvent *event)
     if (it != m_states.end() && !it->portrait && !it->restoring && normalWindow(window) &&
         (event->type() == QEvent::Move || event->type() == QEvent::Resize))
         it->desktop = window->geometry();
+    if (it != m_states.end() && (event->type() == QEvent::Resize || event->type() == QEvent::Show
+                                 || event->type() == QEvent::WindowStateChange))
+        refreshShadowSoon(window);
     if (object == m_dragWindow && (event->type() == QEvent::Hide || event->type() == QEvent::WindowDeactivate))
         endDrag();
     return QObject::eventFilter(object, event);
+}
+
+// macOS cuts the shadow out of what a see-through window shows and then keeps it, so
+// after a resize the old outline stays behind. The new frame has to be on screen first:
+// follow along during a resize, and once more when it has settled.
+void WindowController::refreshShadowSoon(QWindow *window)
+{
+#ifdef Q_OS_MACOS
+    auto &state = m_states[window];
+    const QPointer<QWindow> guarded(window);
+    if (!state.shadowQueued) {
+        state.shadowQueued = true;
+        QTimer::singleShot(80, this, [this, guarded] {
+            if (!guarded || !m_states.contains(guarded)) return;
+            m_states[guarded].shadowQueued = false;
+            refreshMacWindowShadow(guarded);
+        });
+    }
+    const quint64 request = ++state.shadowRequest;
+    QTimer::singleShot(450, this, [this, guarded, request] {
+        if (guarded && m_states.contains(guarded) && m_states[guarded].shadowRequest == request)
+            refreshMacWindowShadow(guarded);
+    });
+#else
+    Q_UNUSED(window)
+#endif
 }
 
 QRect WindowController::resizedGeometry(const QRect &start, Qt::Edges edges, const QPoint &delta,

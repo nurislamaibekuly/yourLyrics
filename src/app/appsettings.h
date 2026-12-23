@@ -38,10 +38,27 @@ class AppSettings : public QObject
     Q_PROPERTY(bool desktopWallpaper READ desktopWallpaper WRITE setDesktopWallpaper NOTIFY desktopWallpaperChanged)
     Q_PROPERTY(double loudnessGain READ loudnessGain WRITE setLoudnessGain NOTIFY loudnessGainChanged)
     Q_PROPERTY(bool animatedCovers READ animatedCovers WRITE setAnimatedCovers NOTIFY animatedCoversChanged)
+    Q_PROPERTY(bool wideArtwork READ wideArtwork WRITE setWideArtwork NOTIFY wideArtworkChanged)
     Q_PROPERTY(bool bleedArtwork READ bleedArtwork WRITE setBleedArtwork NOTIFY bleedArtworkChanged)
+
+    // Developer options (unlocked by tapping the version in Settings)
+    Q_PROPERTY(bool developerMode READ developerMode WRITE setDeveloperMode NOTIFY developerModeChanged)
+    // -1 picks a random backdrop mesh each launch, 0-4 pins one.
+    Q_PROPERTY(int backdropMesh READ backdropMesh WRITE setBackdropMesh NOTIFY backdropMeshChanged)
+    Q_PROPERTY(bool backdropAlwaysWarp READ backdropAlwaysWarp WRITE setBackdropAlwaysWarp NOTIFY backdropAlwaysWarpChanged)
+    Q_PROPERTY(bool backdropFlat READ backdropFlat WRITE setBackdropFlat NOTIFY backdropFlatChanged)
+    Q_PROPERTY(bool showStats READ showStats WRITE setShowStats NOTIFY showStatsChanged)
+
+    // Offers the Sing mode button (macOS only).
+    Q_PROPERTY(bool singButton READ singButton WRITE setSingButton NOTIFY singButtonChanged)
+    Q_PROPERTY(bool singVocalsOnly READ singVocalsOnly WRITE setSingVocalsOnly NOTIFY singVocalsOnlyChanged)
 
     // Lyrics
     Q_PROPERTY(QVariantList lyricsProviders READ lyricsProviders NOTIFY lyricsProvidersChanged)
+    // How words move as they are sung: "macos", "ios", or "auto" to follow the layout.
+    Q_PROPERTY(QString lyricsStyle READ lyricsStyle WRITE setLyricsStyle NOTIFY lyricsStyleChanged)
+    // True when words move the iOS 27 way: chosen, or automatic on the iOS and iPadOS layouts.
+    Q_PROPERTY(bool iosLyrics READ iosLyrics NOTIFY lyricsStyleChanged)
     Q_PROPERTY(bool lineBlur READ lineBlur WRITE setLineBlur NOTIFY lineBlurChanged)
     Q_PROPERTY(bool lineScale READ lineScale WRITE setLineScale NOTIFY lineScaleChanged)
     Q_PROPERTY(bool lineFadeTransition READ lineFadeTransition WRITE setLineFadeTransition NOTIFY lineFadeTransitionChanged)
@@ -102,6 +119,20 @@ public:
     void setExplicitBadge(bool enabled);
     void setExplicitFilter(bool enabled);
     Q_INVOKABLE bool hasProfanity(const QString &text) const;
+    Q_INVOKABLE void copyToClipboard(const QString &text) const;
+
+    bool developerMode() const { return m_developerMode; }
+    void setDeveloperMode(bool enabled);
+    int backdropMesh() const { return m_backdropMesh; }
+    void setBackdropMesh(int mesh);
+    bool backdropAlwaysWarp() const { return m_backdropAlwaysWarp; }
+    void setBackdropAlwaysWarp(bool enabled);
+    bool backdropFlat() const { return m_backdropFlat; }
+    void setBackdropFlat(bool enabled);
+    bool showStats() const { return m_showStats; }
+    void setShowStats(bool enabled);
+    // Back to the defaults for everything under Developer options except the unlock itself.
+    Q_INVOKABLE void resetDeveloperOptions();
     void setPinned(bool enabled);
 
     bool backdropPulse() const { return m_backdropPulse; }
@@ -117,6 +148,9 @@ public:
 
     bool bleedArtwork() const { return m_bleedArtwork; }
     void setBleedArtwork(bool enabled);
+    // Immersive artwork without lyrics uses the album's wide photo when there is one.
+    bool wideArtwork() const { return m_wideArtwork; }
+    void setWideArtwork(bool enabled);
 
     bool lineBlur() const { return m_lineBlur; }
     void setLineBlur(bool enabled);
@@ -139,6 +173,19 @@ public:
     int lyricsOffsetMs() const { return m_lyricsOffsetMs; }
     void setLyricsOffsetMs(int ms);
 
+    bool singButton() const { return m_singButton; }
+    void setSingButton(bool enabled);
+    bool singVocalsOnly() const { return m_singVocalsOnly; }
+    void setSingVocalsOnly(bool enabled);
+    QString lyricsStyle() const { return m_lyricsStyle; }
+    bool iosLyrics() const
+    {
+        if (m_lyricsStyle != QLatin1String("auto"))
+            return m_lyricsStyle == QLatin1String("ios");
+        return m_effectiveUiStyle == QLatin1String("ios")
+            || m_effectiveUiStyle == QLatin1String("ipados");
+    }
+    void setLyricsStyle(const QString &style);
     bool tapToSeek() const { return m_tapToSeek; }
     void setTapToSeek(bool enabled);
 
@@ -160,7 +207,6 @@ public:
     Q_INVOKABLE void resetDefaults();
     Q_INVOKABLE void openCacheFolder();
     Q_INVOKABLE int clearCache();
-    Q_INVOKABLE void pickLyricsFile();
 
 signals:
     void uiStyleChanged();
@@ -177,11 +223,17 @@ signals:
     void pinnedChanged();
     void explicitFilterChanged();
     void explicitBadgeChanged();
+    void developerModeChanged();
+    void backdropMeshChanged();
+    void backdropAlwaysWarpChanged();
+    void backdropFlatChanged();
+    void showStatsChanged();
     void backdropPulseChanged();
     void desktopWallpaperChanged();
     void loudnessGainChanged();
     void animatedCoversChanged();
     void bleedArtworkChanged();
+    void wideArtworkChanged();
     void lineBlurChanged();
     void lineScaleChanged();
     void lineFadeTransitionChanged();
@@ -190,12 +242,14 @@ signals:
     void accelerateFillChanged();
     void lyricsOffsetMsChanged();
     void tapToSeekChanged();
+    void lyricsStyleChanged();
+    void singButtonChanged();
+    void singVocalsOnlyChanged();
     void swapPronunciationChanged();
     void animatePronunciationChanged();
     void compactPronunciationChanged();
     void pronounceLatinWordsChanged();
     void lyricsProvidersChanged();
-    void lyricsFilePicked(const QUrl &url);
     void displayCornerRadiusChanged();
 
 private:
@@ -233,7 +287,8 @@ private:
     bool m_desktopWallpaper = false;
     double m_loudnessGain = 0.25;
     bool m_animatedCovers = true;
-    bool m_bleedArtwork = false;
+    bool m_bleedArtwork = true;
+    bool m_wideArtwork = true;
 
     bool m_lineBlur = true;
     bool m_lineScale = false;
@@ -247,4 +302,13 @@ private:
     bool m_animatePronunciation = false;
     bool m_compactPronunciation = true;
     bool m_pronounceLatinWords = true;
+
+    QString m_lyricsStyle = QStringLiteral("auto");
+    bool m_singButton = true;
+    bool m_singVocalsOnly = false;
+    bool m_developerMode = false;
+    int m_backdropMesh = -1;
+    bool m_backdropAlwaysWarp = false;
+    bool m_backdropFlat = false;
+    bool m_showStats = false;
 };

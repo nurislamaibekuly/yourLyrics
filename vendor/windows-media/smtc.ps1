@@ -70,6 +70,8 @@ $script:bufferToArray = [System.Runtime.InteropServices.WindowsRuntime.WindowsRu
   Select-Object -First 1
 $script:dispose = [IDisposable].GetMethod('Dispose')
 
+$script:manager = $null
+$script:followedSource = ''
 $script:controlSession = $null
 $script:lastTimelineTrack = ''
 $script:lastTimeline = $null
@@ -86,7 +88,60 @@ function Get-CurrentSession {
   # after a browser changes tracks. Read the OS-selected session afresh.
   $managerType = $script:managerType
   $manager = Await ($managerType::RequestAsync()) ($managerType)
+  $script:manager = $manager
+  # The app picked in yourLyrics wins as long as it is open.
+  if ($script:followedSource) {
+    foreach ($session in $manager.GetSessions()) {
+      if ([string]$session.SourceAppUserModelId -ceq $script:followedSource) { return $session }
+    }
+  }
   return $manager.GetCurrentSession()
+}
+
+function Get-SourceName([string]$source) {
+  $label = Get-AppLabel $source
+  if ($label -cne $source) { return $label }
+  switch -Regex ($source) {
+    'Chrome' { return 'Google Chrome' }
+    'MSEdge|MicrosoftEdge' { return 'Microsoft Edge' }
+    'Firefox|308046B0AF4A39CB' { return 'Firefox' }
+    'Brave' { return 'Brave' }
+    'Opera' { return 'Opera' }
+    'Vivaldi' { return 'Vivaldi' }
+    'TIDAL' { return 'TIDAL' }
+    'Deezer' { return 'Deezer' }
+    'foobar2000' { return 'foobar2000' }
+    'vlc' { return 'VLC' }
+  }
+  # "Publisher.App_hash!Entry", "C:\...\player.exe" or "player.exe"
+  $name = ($source -split '[\\/]')[-1] -replace '\.exe$', '' -replace '!.*$', '' -replace '_[0-9a-z]{13}$', ''
+  $name = ($name -split '\.')[-1]
+  if ([string]::IsNullOrWhiteSpace($name)) { return $source }
+  return $name.Substring(0, 1).ToUpperInvariant() + $name.Substring(1)
+}
+
+# Every app with a song, one entry per app. An app that does not answer is left out.
+function Get-Sources {
+  $found = [ordered]@{}
+  if ($null -eq $script:manager) { return @() }
+  foreach ($session in $script:manager.GetSessions()) {
+    try {
+      $source = [string]$session.SourceAppUserModelId
+      if ([string]::IsNullOrWhiteSpace($source)) { continue }
+      $playing = [string]$session.GetPlaybackInfo().PlaybackStatus -eq 'Playing'
+      if ($found.Contains($source) -and -not $playing) { continue }
+      $props = Await ($session.TryGetMediaPropertiesAsync()) ($script:propsType) 400
+      if ($null -eq $props -or [string]::IsNullOrWhiteSpace($props.Title)) { continue }
+      $found[$source] = @{
+        id = $source
+        name = Get-SourceName $source
+        title = [string]$props.Title
+        artist = [string]$props.Artist
+        playing = $playing
+      }
+    } catch { }
+  }
+  return @($found.Values)
 }
 
 function Get-AppLabel([string]$source) {
@@ -435,8 +490,10 @@ while ($true) {
     } elseif (@('play', 'pause', 'previous', 'next') -ccontains $requestAction) {
       $payload = Invoke-Playback $requestAction
     } elseif ($requestAction -eq 'info') {
+      $script:followedSource = [string]$request.follow
       $payload = Get-InfoPayload
       $payload.action = 'info'
+      if ($request.sources) { $payload.sources = @(Get-Sources) }
     } else {
       $payload = @{ ok = $false; action = $requestAction; error = 'invalid_action' }
     }

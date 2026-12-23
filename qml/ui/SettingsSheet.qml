@@ -4,13 +4,15 @@ import QtQuick
 import QtQuick.Effects
 import "../solarium"
 
-// Settings sheet using SheetView + Solarium controls.
+// Settings: a front page with a live lyrics preview, search and categories that
+// each open their own page.
 SheetView {
     id: root
 
     required property var appWindow
     required property var menuView
     required property var alertView
+    property Item backdropSource: null
 
     signal openUpdateSheetRequested()
 
@@ -20,33 +22,65 @@ SheetView {
     property bool tvPresentation: false
     fullScreenContent: tvPresentation ? televisionSettings : null
 
+    // Every setting in one list, for the TV layout.
     readonly property var sections: {
         const list = [
-            { title: "Appearance", rows: appearanceCol.children },
-            { title: "Typography", rows: typoCol.children },
-            { title: "Window", rows: windowCol.children },
-            { title: "Backdrop", rows: backdropCol.children },
-            { title: "Artwork", rows: artworkCol.children },
-            { title: "Lyrics", rows: lyricsCol.children },
-            { title: "Lyrics Providers", rows: providerCol.children },
-            { title: "Cache", rows: cacheCol.children },
+            { title: "Appearance", rows: [layoutRow, themeRow, glassRow, scaleRow] },
+            { title: "Typography", rows: rowsOf(typeGroup, sizeGroup) },
+            { title: "Window", rows: [pinRow, miniRow, showLyricsRow] },
+            { title: "Backdrop", rows: rowsOf(backdropGroup) },
+            { title: "Artwork", rows: rowsOf(artworkGroup) },
+            { title: "Lyrics", rows: [styleRow, singRow, vocalsOnlyRow, singModelRow]
+                .concat(rowsOf(explicitGroup, effectsGroup, pronunciationGroup, timingGroup)) },
+            { title: "Lyrics Providers", rows: rowsOf(providerGroup, providerResetGroup) },
+            { title: "Cache", rows: rowsOf(cacheGroup) },
             { title: "About", rows: aboutSectionRows },
-            { title: "Reset", rows: resetCol.children }
+            { title: "Reset", rows: rowsOf(resetGroup) }
         ]
+        if (appSettings.developerMode)
+            list.splice(list.length - 1, 0, { title: "Developer", rows: rowsOf(developerGroup) })
         return list
     }
-    readonly property var remoteRows: {
-        const result = []
-        for (const section of sections) {
-            for (let i = 0; i < section.rows.length; ++i) {
-                const row = section.rows[i]
-                if (row.remoteAction && !row.unsupported)
-                    result.push(row)
-            }
+
+    function rowsOf(...groups) {
+        const rows = []
+        for (const group of groups) {
+            for (let i = 0; i < group.rowItems.length; ++i)
+                rows.push(group.rowItems[i])
         }
-        return result
+        return rows
     }
+
+    // The rows on each page. "" is the front page.
+    readonly property var pageRows: ({
+        "": rowsOf(quickGroup, lookGroup, wordsGroup, appGroup, discordGroup),
+        "appearance": rowsOf(appearanceGroup),
+        "liquidGlass": rowsOf(glassToggleGroup),
+        "text": rowsOf(typeGroup, sizeGroup),
+        "artwork": rowsOf(backdropGroup, artworkGroup),
+        "lyrics": rowsOf(lyricsGroup, effectsGroup, timingGroup, explicitGroup),
+        "pronunciation": rowsOf(pronunciationGroup),
+        "sources": rowsOf(providerGroup, providerResetGroup),
+        "storage": rowsOf(cacheGroup, resetGroup),
+        "about": rowsOf(aboutGroup),
+        "developer": rowsOf(developerGroup)
+    })
+
+    // Moving around with a remote control, on the page being shown.
+    readonly property var remoteRows: pageRows[showingSubPage ? activeSubPage : ""]
+        .filter(row => row.remoteAction && !row.unsupported)
     property var remoteRow: null
+    property var openedFromRow: null
+    onShowingSubPageChanged: {
+        if (!remoteRow)
+            return
+        if (showingSubPage) {
+            openedFromRow = remoteRow
+            remoteRow = remoteRows.length > 0 ? remoteRows[0] : openedFromRow
+        } else {
+            remoteRow = openedFromRow || remoteRows[0]
+        }
+    }
 
     onSheetStateChanged: {
         if (sheetState === "open") {
@@ -56,6 +90,7 @@ SheetView {
         } else if (sheetState === "closed") {
             tvPresentation = false
             remoteRow = null
+            searchInput.text = ""
         }
     }
 
@@ -109,6 +144,8 @@ SheetView {
         const tvView = fullScreenItem
         if (!tvView && showingSubPage)
             popSubPage()
+        else if (!tvView && searching)
+            searchInput.text = ""
         else if (!tvView || !tvView.back())
             dismiss(0)
     }
@@ -121,28 +158,6 @@ SheetView {
             sections: root.sections
             status: root.statusToast
             onCloseRequested: root.dismiss(0)
-        }
-    }
-
-    component SettingsRow: Item {
-        id: settingsRow
-        property string label: ""
-        property string tvValue: ""
-        property bool destructive: false
-        signal remoteAction()
-
-        width: parent.width
-
-        Rectangle {
-            anchors.fill: parent
-            anchors.leftMargin: 4
-            anchors.rightMargin: 4
-            z: 2
-            visible: root.remoteRow === settingsRow
-            color: "transparent"
-            border.color: root.accentColor
-            border.width: 2
-            radius: 12
         }
     }
 
@@ -162,31 +177,175 @@ SheetView {
         onTriggered: root.statusToast = ""
     }
 
-    // Reusable settings sheet UI building blocks
-    component SectionHeading: Text {
-        width: parent.width
-        leftPadding: 36
-        rightPadding: 36
-        topPadding: 6
-        bottomPadding: 8
-        color: root.inkColor
-        opacity: 0.66
-        font.family: root.theme.fontFamily
-        font.pixelSize: 13
-        font.weight: Font.Medium
+    // --- Search ---
+
+    readonly property var pageInfo: ({
+        "": { title: "Settings", symbol: "sym-appearance", tint: "#8e8e93" },
+        "appearance": { title: "Appearance", symbol: "sym-appearance", tint: "#5e5ce6" },
+        "liquidGlass": { title: "Liquid Glass", symbol: "sym-glass", tint: "#32ade6" },
+        "text": { title: "Text", symbol: "sym-text", tint: "#0a84ff" },
+        "artwork": { title: "Backdrop & Artwork", symbol: "sym-artwork", tint: "#ff9500" },
+        "lyrics": { title: "Lyrics", symbol: "sym-lyrics", tint: "#ff375f" },
+        "pronunciation": { title: "Pronunciation", symbol: "sym-pronounce", tint: "#bf5af2" },
+        "sources": { title: "Lyrics Sources", symbol: "sym-sources", tint: "#30b35a" },
+        "storage": { title: "Storage & Reset", symbol: "sym-storage", tint: "#8e8e93" },
+        "about": { title: "About", symbol: "sym-about", tint: "#636369" },
+        "developer": { title: "Developer Options", symbol: "sym-developer", tint: "#48484c" }
+    })
+    readonly property bool searching: searchInput.text.trim().length > 0
+    readonly property var searchResults: {
+        const words = searchInput.text.trim().toLowerCase().split(/\s+/)
+        const found = []
+        if (words[0].length === 0)
+            return found
+        for (const page in pageRows) {
+            if (page === "developer" && !appSettings.developerMode)
+                continue
+            for (const row of pageRows[page]) {
+                if (!row.label || row.unsupported || row === developerRow && !appSettings.developerMode)
+                    continue
+                const text = (row.label + " " + (row.keywords || "") + " " + pageInfo[page].title).toLowerCase()
+                if (words.every(word => text.includes(word)))
+                    found.push({ page: page, row: row, label: row.label, own: row.label.toLowerCase().includes(words[0]) })
+            }
+        }
+        // Settings whose own name matches come before those on a matching page.
+        return found.filter(r => r.own).concat(found.filter(r => !r.own)).slice(0, 12)
     }
 
-    component Divider: Rectangle {
-        width: parent.width - 40
-        x: 20
-        height: 0.5
-        color: root.separatorColor
+    property var flashedRow: null
+    property real flash: 0
+    SequentialAnimation {
+        id: flashAnim
+        // The page is laid out and slides in first.
+        PauseAnimation { duration: 60 }
+        ScriptAction { script: if (root.flashedRow) root.revealRow(root.flashedRow) }
+        PauseAnimation { duration: 260 }
+        NumberAnimation { target: root; property: "flash"; to: 1; duration: 180 }
+        PauseAnimation { duration: 420 }
+        NumberAnimation { target: root; property: "flash"; to: 0; duration: 700; easing.type: Easing.InOutSine }
+    }
+    function openResult(result) {
+        searchInput.focus = false
+        searchInput.text = ""
+        if (result.page.length > 0) {
+            openSubPage(result.page)
+        } else if (result.row.opened) {
+            result.row.opened()
+            return
+        }
+        flash = 0
+        flashedRow = result.row
+        flashAnim.restart()
+    }
+
+    // --- Rows ---
+
+    // Draws its own divider and press highlight, rounded where the card is.
+    component SettingsRow: Item {
+        id: settingsRow
+        property string label: ""
+        property string tvValue: ""
+        // More words that find this row.
+        property string keywords: ""
+        property bool destructive: false
+        // Not offered on this platform: left out of the TV list as well.
+        property bool unsupported: false
+        property string symbol: ""
+        property color tint: "#8e8e93"
+        property bool pressed: false
+        readonly property real leadIn: symbol.length > 0 ? 62 : 20
+        readonly property bool firstRow: y < 1
+        readonly property bool lastRow: parent !== null && y + height > parent.height - 1
+        signal remoteAction()
+
+        width: parent ? parent.width : 0
+        height: 52
+        visible: !unsupported
+
+        Rectangle {
+            anchors.fill: parent
+            topLeftRadius: settingsRow.firstRow ? 26 : 0
+            topRightRadius: topLeftRadius
+            bottomLeftRadius: settingsRow.lastRow ? 26 : 0
+            bottomRightRadius: bottomLeftRadius
+            antialiasing: true
+            color: settingsRow.pressed ? (root.isDark ? "#1fffffff" : "#14000000")
+                : root.flashedRow === settingsRow ? Qt.alpha(root.accentColor, 0.24 * root.flash) : "transparent"
+        }
+
+        Rectangle {
+            visible: !settingsRow.firstRow
+            x: settingsRow.leadIn
+            width: parent.width - x - 20
+            height: 0.5
+            color: root.separatorColor
+        }
+
+        SymbolTile {
+            visible: settingsRow.symbol.length > 0
+            x: 18
+            anchors.verticalCenter: parent.verticalCenter
+            symbol: settingsRow.symbol
+            tint: settingsRow.tint
+        }
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 4
+            z: 2
+            visible: root.remoteRow === settingsRow
+            color: "transparent"
+            border.color: root.accentColor
+            border.width: 2
+            radius: 22
+        }
+    }
+
+    component RowLabel: Text {
+        color: root.inkColor
+        font.family: root.theme.fontFamily
+        font.pixelSize: 16
+        elide: Text.ElideRight
+    }
+
+    component RowValue: Text {
+        color: root.inkColor
+        opacity: 0.55
+        font.family: root.theme.fontFamily
+        font.pixelSize: 15
+    }
+
+    component Chevron: Canvas {
+        property bool down: false
+        width: 10
+        height: 12
+        opacity: 0.34
+        property color ink: root.inkColor
+        onInkChanged: requestPaint()
+        onPaint: {
+            const ctx = getContext("2d")
+            ctx.clearRect(0, 0, width, height)
+            ctx.strokeStyle = ink
+            ctx.lineWidth = 1.7
+            ctx.lineCap = "round"
+            ctx.lineJoin = "round"
+            ctx.beginPath()
+            if (down) {
+                ctx.moveTo(2, 4.4)
+                ctx.lineTo(5, 7.7)
+                ctx.lineTo(8, 4.4)
+            } else {
+                ctx.moveTo(3, 2)
+                ctx.lineTo(7.2, 6)
+                ctx.lineTo(3, 10)
+            }
+            ctx.stroke()
+        }
     }
 
     component SwitchRow: SettingsRow {
         id: switchRow
-        // Not offered on this platform: left out of the TV list as well.
-        property bool unsupported: false
         property bool checked: false
         property real labelLeftInset: 0
         property real labelRightInset: 0
@@ -196,23 +355,15 @@ SheetView {
         tvValue: checked ? "On" : "Off"
         onRemoteAction: toggled(!checked)
 
-        width: parent.width
-        height: 52
-
-        Text {
+        RowLabel {
             anchors.verticalCenter: parent.verticalCenter
             anchors.left: parent.left
-            anchors.leftMargin: 20 + switchRow.labelLeftInset
+            anchors.leftMargin: switchRow.leadIn + switchRow.labelLeftInset
             anchors.right: sw.left
             anchors.rightMargin: 12 + switchRow.labelRightInset
-            text: parent.label
-            color: root.inkColor
+            text: switchRow.label
             opacity: switchRow.labelOpacity
             Behavior on opacity { NumberAnimation { duration: 160 } }
-            font.family: root.theme.fontFamily
-            font.pixelSize: 16
-            font.weight: Font.Normal
-            elide: Text.ElideRight
         }
 
         LiquidGlassSwitch {
@@ -220,11 +371,11 @@ SheetView {
             anchors.verticalCenter: parent.verticalCenter
             anchors.right: parent.right
             anchors.rightMargin: 20
-            checked: parent.checked
+            checked: switchRow.checked
             liquidGlass: root.liquidGlass
             dark: root.isDark
             cardBgColor: root.groupBgColor
-            onToggled: function (next) { parent.toggled(next) }
+            onToggled: function (next) { switchRow.toggled(next) }
         }
     }
 
@@ -234,10 +385,8 @@ SheetView {
         property var options: []
         signal picked(var value)
         tvValue: valueText
+        pressed: menuMouse.pressed
         onRemoteAction: openMenu()
-
-        width: parent.width
-        height: 52
 
         Item {
             id: menuAnchor
@@ -248,56 +397,29 @@ SheetView {
             height: 1
         }
 
-        Text {
+        RowLabel {
             anchors.verticalCenter: parent.verticalCenter
             anchors.left: parent.left
-            anchors.leftMargin: 20
+            anchors.leftMargin: mrow.leadIn
             anchors.right: valLabel.left
             anchors.rightMargin: 12
             text: mrow.label
-            color: root.inkColor
-            font.family: root.theme.fontFamily
-            font.pixelSize: 16
-            font.weight: Font.Normal
-            elide: Text.ElideRight
         }
 
-        Text {
+        RowValue {
             id: valLabel
             anchors.verticalCenter: parent.verticalCenter
             anchors.right: menuChevron.left
             anchors.rightMargin: 7
             text: mrow.valueText
-            color: root.inkColor
-            opacity: 0.55
-            font.family: root.theme.fontFamily
-            font.pixelSize: 15
-            font.weight: Font.Normal
         }
 
-        Canvas {
+        Chevron {
             id: menuChevron
+            down: true
             anchors.verticalCenter: parent.verticalCenter
             anchors.right: parent.right
             anchors.rightMargin: 20
-            width: 10
-            height: 10
-            opacity: 0.34
-            property color ink: root.inkColor
-            onInkChanged: requestPaint()
-            onPaint: {
-                const ctx = getContext("2d")
-                ctx.clearRect(0, 0, width, height)
-                ctx.strokeStyle = ink
-                ctx.lineWidth = 1.6
-                ctx.lineCap = "round"
-                ctx.lineJoin = "round"
-                ctx.beginPath()
-                ctx.moveTo(2, 3.5)
-                ctx.lineTo(5, 6.8)
-                ctx.lineTo(8, 3.5)
-                ctx.stroke()
-            }
         }
 
         function openMenu() {
@@ -311,6 +433,7 @@ SheetView {
         }
 
         MouseArea {
+            id: menuMouse
             anchors.fill: parent
             cursorShape: Qt.PointingHandCursor
             onClicked: mrow.openMenu()
@@ -332,33 +455,19 @@ SheetView {
             edited(root.clamp(minValue + step * stepSize, minValue, maxValue))
         }
 
-        width: parent.width
         height: 84
 
-        Text {
-            anchors.top: parent.top
-            anchors.topMargin: 14
-            anchors.left: parent.left
-            anchors.leftMargin: 20
+        RowLabel {
+            y: 14
+            x: srow.leadIn
             text: srow.label
-            color: root.inkColor
-            font.family: root.theme.fontFamily
-            font.pixelSize: 16
-            font.weight: Font.Normal
         }
 
-        Text {
-            visible: srow.valueText.length > 0
-            anchors.top: parent.top
-            anchors.topMargin: 15
+        RowValue {
+            y: 15
             anchors.right: parent.right
             anchors.rightMargin: 20
             text: srow.valueText
-            color: root.inkColor
-            opacity: 0.55
-            font.family: root.theme.fontFamily
-            font.pixelSize: 15
-            font.weight: Font.Normal
         }
 
         LiquidGlassSlider {
@@ -388,67 +497,43 @@ SheetView {
                 const snapped = srow.stepSize > 0
                     ? Math.round((raw - srow.minValue) / srow.stepSize) * srow.stepSize + srow.minValue
                     : raw
-                const clamped = Math.max(srow.minValue, Math.min(srow.maxValue, snapped))
-                srow.edited(clamped)
+                srow.edited(root.clamp(snapped, srow.minValue, srow.maxValue))
             }
         }
     }
 
     component ActionRow: SettingsRow {
         id: arow
-        property bool roundTop: false
-        property bool roundBottom: false
+        // Shown at the end instead of the arrow.
+        property string valueText: ""
         signal triggered()
+        pressed: arowMouse.pressed
         onRemoteAction: triggered()
 
-        width: parent.width
-        height: 52
-
-        Rectangle {
-            anchors.fill: parent
-            topLeftRadius: arow.roundTop ? 26 : 0
-            topRightRadius: arow.roundTop ? 26 : 0
-            bottomLeftRadius: arow.roundBottom ? 26 : 0
-            bottomRightRadius: arow.roundBottom ? 26 : 0
-            color: arowMouse.pressed
-                ? (root.isDark ? "#26ffffff" : "#18000000")
-                : "transparent"
-        }
-
-        Text {
+        RowLabel {
             anchors.verticalCenter: parent.verticalCenter
             anchors.left: parent.left
-            anchors.leftMargin: 20
+            anchors.leftMargin: arow.leadIn
+            anchors.right: arowValue.left
+            anchors.rightMargin: 12
             text: arow.label
             color: arow.destructive ? root.dangerColor : root.inkColor
-            font.family: root.theme.fontFamily
-            font.pixelSize: 16
-            font.weight: Font.Normal
         }
 
-        Canvas {
-            visible: !arow.destructive
+        Chevron {
+            visible: !arow.destructive && arow.valueText.length === 0
             anchors.verticalCenter: parent.verticalCenter
             anchors.right: parent.right
             anchors.rightMargin: 20
-            width: 10
-            height: 12
-            opacity: 0.34
-            property color ink: root.inkColor
-            onInkChanged: requestPaint()
-            onPaint: {
-                const ctx = getContext("2d")
-                ctx.clearRect(0, 0, width, height)
-                ctx.strokeStyle = ink
-                ctx.lineWidth = 1.7
-                ctx.lineCap = "round"
-                ctx.lineJoin = "round"
-                ctx.beginPath()
-                ctx.moveTo(3, 2)
-                ctx.lineTo(7.2, 6)
-                ctx.lineTo(3, 10)
-                ctx.stroke()
-            }
+        }
+
+        RowValue {
+            id: arowValue
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.right: parent.right
+            anchors.rightMargin: 20
+            width: text.length > 0 ? implicitWidth : 14
+            text: arow.valueText
         }
 
         MouseArea {
@@ -459,92 +544,63 @@ SheetView {
         }
     }
 
-    // Pushes a sub-page inside the sheet (iOS navigation style).
+    // Opens a page inside the sheet.
     component PageRow: SettingsRow {
         id: prow
+        property string page: ""
         property string valueText: ""
-        property var options: []
-        property bool roundTop: false
-        property bool roundBottom: false
-        signal picked(var value)
+        property bool badge: false
         signal opened()
+        label: page.length > 0 ? root.pageInfo[page].title : ""
+        symbol: page.length > 0 ? root.pageInfo[page].symbol : ""
+        tint: page.length > 0 ? root.pageInfo[page].tint : "#8e8e93"
         tvValue: valueText
+        height: 54
+        pressed: prowMouse.pressed
+        onRemoteAction: opened()
+        onOpened: root.openSubPage(page)
 
-        function adjust(direction) {
-            const i = options.findIndex(o => o.label === valueText)
-            const next = root.clamp(i + direction, 0, options.length - 1)
-            if (next !== i)
-                picked(options[next].value)
-        }
-        onRemoteAction: {
-            const i = options.findIndex(o => o.label === valueText)
-            picked(options[(i + 1) % options.length].value)
-        }
-
-        width: parent.width
-        height: 52
-
-        Rectangle {
-            anchors.fill: parent
-            topLeftRadius: prow.roundTop ? 26 : 0
-            topRightRadius: prow.roundTop ? 26 : 0
-            bottomLeftRadius: prow.roundBottom ? 26 : 0
-            bottomRightRadius: prow.roundBottom ? 26 : 0
-            color: prowMouse.pressed
-                ? (root.isDark ? "#26ffffff" : "#18000000")
-                : "transparent"
-        }
-
-        Text {
+        RowLabel {
             anchors.verticalCenter: parent.verticalCenter
             anchors.left: parent.left
-            anchors.leftMargin: 20
+            anchors.leftMargin: prow.leadIn
             anchors.right: prowValue.left
             anchors.rightMargin: 12
             text: prow.label
-            color: root.inkColor
-            font.family: root.theme.fontFamily
-            font.pixelSize: 16
-            font.weight: Font.Normal
-            elide: Text.ElideRight
         }
 
-        Text {
+        RowValue {
             id: prowValue
             anchors.verticalCenter: parent.verticalCenter
             anchors.right: prowChevron.left
-            anchors.rightMargin: 7
-            text: prow.valueText
-            color: root.inkColor
-            opacity: 0.55
-            font.family: root.theme.fontFamily
-            font.pixelSize: 15
-            font.weight: Font.Normal
+            anchors.rightMargin: 8
+            text: prow.badge ? "" : prow.valueText
+            width: prow.badge ? 22 : implicitWidth
+
+            Rectangle {
+                visible: prow.badge
+                anchors.centerIn: parent
+                width: 22
+                height: 22
+                radius: 11
+                color: "#ff3b30"
+                Text {
+                    anchors.centerIn: parent
+                    text: "1"
+                    color: "#ffffff"
+                    font.family: root.theme.fontFamily
+                    font.pixelSize: 13
+                    font.weight: Font.DemiBold
+                }
+            }
+            opacity: prow.badge ? 1 : 0.55
         }
 
-        Canvas {
+        Chevron {
             id: prowChevron
             anchors.verticalCenter: parent.verticalCenter
             anchors.right: parent.right
             anchors.rightMargin: 20
-            width: 10
-            height: 12
-            opacity: 0.34
-            property color ink: root.inkColor
-            onInkChanged: requestPaint()
-            onPaint: {
-                const ctx = getContext("2d")
-                ctx.clearRect(0, 0, width, height)
-                ctx.strokeStyle = ink
-                ctx.lineWidth = 1.7
-                ctx.lineCap = "round"
-                ctx.lineJoin = "round"
-                ctx.beginPath()
-                ctx.moveTo(3, 2)
-                ctx.lineTo(7.2, 6)
-                ctx.lineTo(3, 10)
-                ctx.stroke()
-            }
         }
 
         MouseArea {
@@ -555,71 +611,17 @@ SheetView {
         }
     }
 
-    // Selectable option on a sub-page, with a checkmark when selected.
-    component CheckRow: Item {
-        id: crow
-        property string label: ""
-        property bool checked: false
-        property bool roundTop: false
-        property bool roundBottom: false
-        signal triggered()
+    component Group: SheetGroup { sheet: root }
 
-        width: parent.width
-        height: 52
-
-        Rectangle {
-            anchors.fill: parent
-            topLeftRadius: crow.roundTop ? 26 : 0
-            topRightRadius: crow.roundTop ? 26 : 0
-            bottomLeftRadius: crow.roundBottom ? 26 : 0
-            bottomRightRadius: crow.roundBottom ? 26 : 0
-            color: crowMouse.pressed
-                ? (root.isDark ? "#26ffffff" : "#18000000")
-                : "transparent"
-        }
-
-        Text {
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.left: parent.left
-            anchors.leftMargin: 20
-            text: crow.label
-            color: root.inkColor
-            font.family: root.theme.fontFamily
-            font.pixelSize: 16
-            font.weight: Font.Normal
-        }
-
-        Canvas {
-            visible: crow.checked
-            anchors.verticalCenter: parent.verticalCenter
-            anchors.right: parent.right
-            anchors.rightMargin: 20
-            width: 16
-            height: 14
-            property color ink: root.accentColor
-            onInkChanged: requestPaint()
-            onPaint: {
-                const ctx = getContext("2d")
-                ctx.clearRect(0, 0, width, height)
-                ctx.strokeStyle = ink
-                ctx.lineWidth = 2.2
-                ctx.lineCap = "round"
-                ctx.lineJoin = "round"
-                ctx.beginPath()
-                ctx.moveTo(2, 7.4)
-                ctx.lineTo(6, 11.4)
-                ctx.lineTo(14, 2.6)
-                ctx.stroke()
-            }
-        }
-
-        MouseArea {
-            id: crowMouse
-            anchors.fill: parent
-            cursorShape: Qt.PointingHandCursor
-            onClicked: crow.triggered()
-        }
+    component Page: Column {
+        property string page: ""
+        width: parent ? parent.width : 0
+        visible: root.activeSubPage === page
+        spacing: 24
+        bottomPadding: 24
     }
+
+    // --- Values ---
 
     readonly property var uiScaleOptions: [0.9, 1.0, 1.1, 1.25, 1.5].map(v => ({
         label: Math.round(v * 100) + "%",
@@ -633,13 +635,54 @@ SheetView {
         { label: "100%", value: 1.0 }
     ]
 
-    property string activeSubPage: "uiScale"
+    property string activeSubPage: "appearance"
 
-    function openSubPage(pageId, pageTitle) {
-        activeSubPage = pageId
-        if (pageId === "liquidGlass")
+    // Tapping the version seven times turns on Developer options.
+    property int versionTaps: 0
+    Timer {
+        id: versionTapTimer
+        interval: 2000
+        onTriggered: root.versionTaps = 0
+    }
+    function tapVersion() {
+        if (appSettings.developerMode) {
+            showStatus("Developer options are already on")
+            return
+        }
+        versionTaps += 1
+        versionTapTimer.restart()
+        const left = 7 - versionTaps
+        if (left <= 0) {
+            versionTaps = 0
+            appSettings.developerMode = true
+            showStatus("Developer options are on")
+        } else if (versionTaps >= 3) {
+            showStatus(left + (left === 1 ? " more tap" : " more taps") + " to turn on developer options")
+        }
+    }
+
+    readonly property var backdropMeshOptions: [
+        { label: "Random", value: -1 },
+        { label: "Mesh 1", value: 0 },
+        { label: "Mesh 2", value: 1 },
+        { label: "Mesh 3", value: 2 },
+        { label: "Mesh 4", value: 3 },
+        { label: "Mesh 5", value: 4 }
+    ]
+    function backdropMeshLabel() {
+        return backdropMeshOptions[appSettings.backdropMesh + 1].label
+    }
+
+    DebugInfo {
+        id: debugInfo
+        appVersion: updateChecker.currentVersion
+    }
+
+    function openSubPage(page) {
+        activeSubPage = page
+        if (page === "liquidGlass")
             previewFeed.contentY = previewFeed.initialScrollY
-        root.pushSubPage(pageTitle)
+        root.pushSubPage(pageInfo[page].title)
     }
 
     function scaleLabel(v) {
@@ -652,74 +695,405 @@ SheetView {
         return Math.round(appSettings.glassAppearance * 100) + "%"
     }
 
-    function glassModeName(v) {
-        if (!root.appWindow.liquidGlass) return "Off"
-        if (v <= 0.15) return "Clear"
-        if (v >= 0.85) return "Tinted"
-        if (Math.abs(v - 0.5) < 0.03) return "Default"
-        return Math.round(v * 100) + "%"
+    function styleLabel() {
+        return appSettings.lyricsStyle === "ios" ? "iOS 27"
+            : appSettings.lyricsStyle === "macos" ? "macOS 27" : "Automatic"
     }
 
-    // Pushed sub-pages (UI Scaling & Liquid Glass) sharing SheetView's iOS push/pop transition
-    subPageData: Item {
-        width: parent ? parent.width : 0
-        implicitHeight: root.activeSubPage === "liquidGlass"
-            ? liquidGlassSubPage.implicitHeight
-            : uiScaleSubPage.implicitHeight
+    readonly property int sourcesOn: appSettings.lyricsProviders.filter(p => p.enabled).length
 
-        // --- UI Scaling sub-page ---
-        Item {
-            id: uiScaleSubPage
-            visible: root.activeSubPage === "uiScale"
-            width: parent.width
-            implicitHeight: scaleGroup.implicitHeight + 24
+    function uiStyleLabel(id) {
+        switch (id) {
+        case "auto": return "Auto"
+        case "ios": return "iOS"
+        case "ipados": return "iPadOS"
+        case "tvos": return "tvOS"
+        default: return "macOS"
+        }
+    }
+
+    function fontLabel(id) {
+        switch (id) {
+        case "system": return "System"
+        case "rounded": return "Rounded"
+        case "serif": return "Serif"
+        case "mono": return "Mono"
+        default: return "SF Pro"
+        }
+    }
+
+    function weightLabel(w) {
+        if (w <= 450) return "Regular"
+        if (w <= 550) return "Medium"
+        if (w <= 750) return "Bold"
+        return "Heavy"
+    }
+
+    function caseLabel(c) {
+        if (c === "uppercase") return "UPPERCASE"
+        if (c === "lowercase") return "lowercase"
+        return "Original"
+    }
+
+    function formatOffset(ms) {
+        const sec = (ms / 1000.0).toFixed(2)
+        return (ms > 0 ? "+" : "") + sec + "s"
+    }
+
+    // --- Front page ---
+
+    // Lyrics exactly as they are set up now, in the colours of the song playing.
+    Item {
+        width: parent.width
+        implicitHeight: 186
+
+        LyricsPreview {
+            x: 18
+            width: parent.width - 36
+            height: 170
+            theme: root.theme
+            backdropSource: root.backdropSource
+            running: root.sheetState === "open" && !root.fullScreen && !root.showingSubPage
+
+            MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.openSubPage("text")
+            }
+        }
+    }
+
+    Item {
+        width: parent.width
+        implicitHeight: 40 + 20
+
+        Rectangle {
+            x: 18
+            width: parent.width - 36
+            height: 40
+            radius: 20
+            color: root.isDark ? "#3d787880" : "#1f787880"
+
+            Image {
+                x: 14
+                anchors.verticalCenter: parent.verticalCenter
+                width: 15
+                height: 15
+                source: "qrc:/shared/icons/sf-search.svg"
+                sourceSize: Qt.size(45, 45)
+                fillMode: Image.PreserveAspectFit
+                opacity: 0.55
+                layer.enabled: !root.isDark
+                layer.effect: MultiEffect { colorization: 1; colorizationColor: root.inkColor }
+            }
+
+            TextInput {
+                id: searchInput
+                anchors.fill: parent
+                anchors.leftMargin: 38
+                anchors.rightMargin: 40
+                verticalAlignment: TextInput.AlignVCenter
+                clip: true
+                color: root.inkColor
+                selectionColor: root.accentColor
+                font.family: root.theme.fontFamily
+                font.pixelSize: 16
+                onAccepted: if (root.searchResults.length > 0) root.openResult(root.searchResults[0])
+
+                Text {
+                    anchors.fill: parent
+                    verticalAlignment: Text.AlignVCenter
+                    visible: searchInput.text.length === 0
+                    text: "Search"
+                    color: root.inkColor
+                    opacity: 0.5
+                    font: searchInput.font
+                }
+            }
 
             Rectangle {
-                id: scaleGroup
-                anchors.left: parent.left
+                visible: searchInput.text.length > 0
+                anchors.verticalCenter: parent.verticalCenter
                 anchors.right: parent.right
-                anchors.leftMargin: 18
-                anchors.rightMargin: 18
-                implicitHeight: scaleCol.implicitHeight
-                radius: 26
-                color: root.groupBgColor
-                antialiasing: true
+                anchors.rightMargin: 11
+                width: 18
+                height: 18
+                radius: 9
+                color: Qt.alpha(root.inkColor, clearMouse.pressed ? 0.6 : 0.4)
+                Image {
+                    anchors.centerIn: parent
+                    width: 8
+                    height: 8
+                    source: "qrc:/shared/icons/sf-xmark.svg"
+                    sourceSize: Qt.size(24, 24)
+                    layer.enabled: true
+                    layer.effect: MultiEffect { colorization: 1; brightness: root.isDark ? -1 : 0; colorizationColor: root.isDark ? "#000000" : "#ffffff" }
+                }
+                MouseArea {
+                    id: clearMouse
+                    anchors.fill: parent
+                    anchors.margins: -8
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: searchInput.text = ""
+                }
+            }
+        }
+    }
 
-                Column {
-                    id: scaleCol
-                    width: parent.width
+    Column {
+        id: resultsPage
+        width: parent.width
+        visible: root.searching
+        bottomPadding: 24
 
-                    Repeater {
-                        model: root.uiScaleOptions
+        Text {
+            visible: root.searchResults.length === 0
+            width: parent.width
+            topPadding: 28
+            horizontalAlignment: Text.AlignHCenter
+            text: "No settings found"
+            color: root.inkColor
+            opacity: 0.55
+            font.family: root.theme.fontFamily
+            font.pixelSize: 16
+        }
 
-                        Column {
-                            id: scaleOption
-                            required property var modelData
-                            required property int index
-                            width: scaleCol.width
+        Group {
+            visible: root.searchResults.length > 0
 
-                            Divider { visible: scaleOption.index > 0 }
+            Repeater {
+                model: root.searchResults
 
-                            CheckRow {
-                                label: scaleOption.modelData.label
-                                checked: Math.abs(appSettings.uiScale - scaleOption.modelData.value) < 0.001
-                                roundTop: scaleOption.index === 0
-                                roundBottom: scaleOption.index === root.uiScaleOptions.length - 1
-                                onTriggered: appSettings.uiScale = scaleOption.modelData.value
-                            }
+                SettingsRow {
+                    id: resultRow
+                    required property var modelData
+                    label: modelData.label
+                    height: 60
+                    symbol: modelData.row.symbol || root.pageInfo[modelData.page].symbol
+                    tint: modelData.row.symbol ? modelData.row.tint : root.pageInfo[modelData.page].tint
+                    pressed: resultMouse.pressed
+
+                    Column {
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: resultRow.leadIn
+                        width: parent.width - x - 44
+                        spacing: 1
+                        RowLabel { width: parent.width; text: resultRow.label }
+                        RowValue {
+                            width: parent.width
+                            font.pixelSize: 13
+                            text: root.pageInfo[resultRow.modelData.page].title
                         }
+                    }
+
+                    Chevron {
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.right: parent.right
+                        anchors.rightMargin: 20
+                    }
+
+                    MouseArea {
+                        id: resultMouse
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.openResult(resultRow.modelData)
                     }
                 }
             }
         }
+    }
 
-        // --- Liquid Glass sub-page ---
-        Column {
-            id: liquidGlassSubPage
-            visible: root.activeSubPage === "liquidGlass"
-            width: parent.width
+    Column {
+        width: parent.width
+        visible: !root.searching
+        spacing: 20
+        bottomPadding: 24
+
+        Group {
+            id: quickGroup
+
+            SwitchRow {
+                id: singRow
+                label: "Sing mode"
+                keywords: "karaoke vocals voice mute"
+                symbol: "sf-music-mic"
+                tint: "#ff375f"
+                height: 54
+                unsupported: !singMode.available
+                checked: appSettings.singButton
+                onToggled: function (next) { appSettings.singButton = next }
+            }
+
+            // Off, the Sing button takes the singer out; on, everything else.
+            SwitchRow {
+                id: vocalsOnlyRow
+                label: "Vocals only"
+                keywords: "sing acapella a cappella isolate singer remove music instrumental"
+                symbol: "sf-music-note"
+                tint: "#bf5af2"
+                height: 54
+                unsupported: !singMode.available || !appSettings.singButton
+                checked: appSettings.singVocalsOnly
+                onToggled: function (next) { appSettings.singVocalsOnly = next }
+            }
+
+            // Windows and Linux download the voice model separately.
+            ActionRow {
+                id: singModelRow
+                unsupported: !singMode.available || !singModel.required
+                label: singModel.downloading ? "Stop downloading voice model"
+                    : singModel.ready ? "Remove voice model" : "Download voice model"
+                keywords: "sing"
+                symbol: "sym-download"
+                tint: "#ff375f"
+                height: 54
+                tvValue: singModel.downloading ? Math.round(singModel.progress * 100) + "%" : singModel.sizeText
+                valueText: tvValue
+                destructive: singModel.ready
+                onTriggered: {
+                    if (singModel.downloading) {
+                        singModel.cancel()
+                    } else if (singModel.ready) {
+                        singMode.enabled = false
+                        singModel.remove()
+                    } else {
+                        singModel.download()
+                    }
+                }
+            }
+
+            SwitchRow {
+                id: miniRow
+                unsupported: Qt.platform.os === "android"
+                label: "Mini player"
+                symbol: "sym-mini"
+                tint: "#ff9f0a"
+                height: 54
+                checked: root.appWindow.miniPlayer
+                onToggled: function (next) { root.appWindow.setMiniPlayer(next) }
+            }
+
+            SwitchRow {
+                id: pinRow
+                label: "Keep window on top"
+                keywords: "pin always"
+                symbol: "sym-pin"
+                tint: "#30b35a"
+                height: 54
+                checked: root.appWindow.pinned
+                onToggled: function (next) { root.appWindow.setPinned(next) }
+            }
+        }
+
+        Group {
+            id: lookGroup
+
+            PageRow { page: "appearance"; valueText: root.sheetTheme === "light" ? "Light" : "Dark" }
+            PageRow {
+                id: glassRow
+                page: "liquidGlass"
+                valueText: root.glassAppearanceLabel()
+                // The TV layout offers these instead of the page.
+                readonly property var options: root.glassPresetOptions
+                function picked(v) {
+                    root.appWindow.liquidGlass = v >= 0
+                    if (v >= 0)
+                        appSettings.glassAppearance = v
+                }
+            }
+            PageRow { page: "artwork" }
+        }
+
+        Group {
+            id: wordsGroup
+
+            PageRow { page: "text"; valueText: root.fontLabel(appSettings.fontFamily) }
+            PageRow { page: "lyrics"; valueText: root.styleLabel() }
+            PageRow { page: "pronunciation" }
+            PageRow { page: "sources"; valueText: root.sourcesOn + " on" }
+        }
+
+        Group {
+            id: appGroup
+
+            PageRow { page: "storage" }
+            PageRow { page: "about"; badge: updateChecker.updateAvailable; valueText: updateChecker.currentVersion }
+            PageRow { id: developerRow; page: "developer"; visible: appSettings.developerMode; unsupported: !appSettings.developerMode }
+        }
+
+        Group {
+            id: discordGroup
+
+            ActionRow {
+                id: discordRow
+                label: "Join our Discord"
+                // Spelled out for TVs, which often have no browser to open it in.
+                tvValue: "necois.gay/discord"
+                keywords: "server community chat help support"
+                symbol: "sym-people"
+                tint: "#5865f2"
+                height: 54
+                onTriggered: Qt.openUrlExternally("https://necois.gay/discord")
+            }
+        }
+    }
+
+    // --- Pages ---
+
+    subPageData: Item {
+        width: parent ? parent.width : 0
+        implicitHeight: {
+            for (let i = 0; i < children.length; ++i) {
+                if (children[i].page === root.activeSubPage)
+                    return children[i].implicitHeight
+            }
+            return 0
+        }
+
+        Page {
+            page: "appearance"
+
+            Group {
+                id: appearanceGroup
+                MenuRow {
+                    id: layoutRow
+                    label: "Layout"
+                    keywords: "style ui macos ios ipados tvos"
+                    valueText: root.uiStyleLabel(root.appWindow.uiStyle)
+                    options: [
+                        { label: "Auto", value: "auto" },
+                        { label: "macOS", value: "macos" },
+                        { label: "iOS", value: "ios" },
+                        { label: "iPadOS", value: "ipados" },
+                        { label: "tvOS", value: "tvos" }
+                    ]
+                    onPicked: function (v) { root.appWindow.uiStyle = v }
+                }
+                MenuRow {
+                    id: themeRow
+                    label: "Theme"
+                    keywords: "dark light mode"
+                    valueText: root.sheetTheme === "light" ? "Light" : "Dark"
+                    options: [
+                        { label: "Dark", value: "dark" },
+                        { label: "Light", value: "light" }
+                    ]
+                    onPicked: function (v) { root.appWindow.uiTheme = v }
+                }
+                MenuRow {
+                    id: scaleRow
+                    label: "Interface size"
+                    keywords: "ui scaling scale zoom"
+                    valueText: root.scaleLabel(appSettings.uiScale)
+                    options: root.uiScaleOptions
+                    onPicked: function (v) { appSettings.uiScale = v }
+                }
+            }
+        }
+
+        Page {
+            page: "liquidGlass"
             spacing: 16
-            bottomPadding: 24
 
             // Scrollable Apple Park photo feed with floating interactive Liquid Glass controls
             Item {
@@ -1432,173 +1806,41 @@ SheetView {
                 }
             }
 
-            // Liquid Glass master toggle card
+            Group {
+                id: glassToggleGroup
+                SwitchRow {
+                    label: "Liquid Glass"
+                    checked: root.appWindow.liquidGlass
+                    onToggled: function (next) { root.appWindow.liquidGlass = next }
+                    // Left and right on a remote control move the slider above.
+                    function adjust(direction) {
+                        appSettings.glassAppearance = root.clamp(appSettings.glassAppearance + direction * 0.05, 0, 1)
+                    }
+                }
+            }
+        }
+
+        Page {
+            page: "text"
+
             Item {
                 width: parent.width
-                implicitHeight: glassToggleGroup.implicitHeight
-
-                Rectangle {
-                    id: glassToggleGroup
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.leftMargin: 18
-                    anchors.rightMargin: 18
-                    implicitHeight: glassToggleRow.implicitHeight
-                    radius: 26
-                    color: root.groupBgColor
-                    antialiasing: true
-
-                    SwitchRow {
-                        id: glassToggleRow
-                        label: "Liquid Glass"
-                        checked: root.appWindow.liquidGlass
-                        onToggled: function (next) { root.appWindow.liquidGlass = next }
-                    }
+                implicitHeight: 210
+                LyricsPreview {
+                    x: 18
+                    width: parent.width - 36
+                    height: 210
+                    theme: root.theme
+                    backdropSource: root.backdropSource
+                    running: root.showingSubPage && root.activeSubPage === "text"
                 }
             }
-        }
-    }
 
-    function uiStyleLabel(id) {
-        switch (id) {
-        case "auto": return "Auto"
-        case "ios": return "iOS"
-        case "ipados": return "iPadOS"
-        case "tvos": return "tvOS"
-        default: return "macOS"
-        }
-    }
-
-    function fontLabel(id) {
-        switch (id) {
-        case "system": return "System"
-        case "rounded": return "Rounded"
-        case "serif": return "Serif"
-        case "mono": return "Mono"
-        default: return "SF Pro"
-        }
-    }
-
-    function weightLabel(w) {
-        if (w <= 450) return "Regular"
-        if (w <= 550) return "Medium"
-        if (w <= 750) return "Bold"
-        return "Heavy"
-    }
-
-    function caseLabel(c) {
-        if (c === "uppercase") return "UPPERCASE"
-        if (c === "lowercase") return "lowercase"
-        return "Original"
-    }
-
-    function formatOffset(ms) {
-        const sec = (ms / 1000.0).toFixed(2)
-        return (ms > 0 ? "+" : "") + sec + "s"
-    }
-
-    // Appearance
-    SectionHeading { text: "Appearance" }
-
-    Item {
-        width: parent.width
-        implicitHeight: appearanceGroup.implicitHeight + 24
-
-        Rectangle {
-            id: appearanceGroup
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.leftMargin: 18
-            anchors.rightMargin: 18
-            implicitHeight: appearanceCol.implicitHeight
-            radius: 26
-            color: root.groupBgColor
-            antialiasing: true
-
-            Column {
-                id: appearanceCol
-                width: parent.width
-
-                MenuRow {
-                    label: "Layout"
-                    valueText: root.uiStyleLabel(root.appWindow.uiStyle)
-                    options: [
-                        { label: "Auto", value: "auto" },
-                        { label: "macOS", value: "macos" },
-                        { label: "iOS", value: "ios" },
-                        { label: "iPadOS", value: "ipados" },
-                        { label: "tvOS", value: "tvos" }
-                    ]
-                    onPicked: function (v) { root.appWindow.uiStyle = v }
-                }
-
-                Divider {}
-
-                MenuRow {
-                    label: "Theme"
-                    valueText: root.sheetTheme === "light" ? "Light" : "Dark"
-                    options: [
-                        { label: "Dark", value: "dark" },
-                        { label: "Light", value: "light" }
-                    ]
-                    onPicked: function (v) { root.appWindow.uiTheme = v }
-                }
-
-                Divider {}
-
-                PageRow {
-                    label: "Liquid Glass"
-                    valueText: root.glassAppearanceLabel()
-                    options: root.glassPresetOptions
-                    onPicked: function (v) {
-                        if (v < 0) {
-                            root.appWindow.liquidGlass = false
-                        } else {
-                            root.appWindow.liquidGlass = true
-                            appSettings.glassAppearance = v
-                        }
-                    }
-                    onOpened: root.openSubPage("liquidGlass", "Liquid Glass")
-                }
-
-                Divider {}
-
-                PageRow {
-                    label: "UI Scaling"
-                    roundBottom: true
-                    valueText: root.scaleLabel(appSettings.uiScale)
-                    options: root.uiScaleOptions
-                    onPicked: function (v) { appSettings.uiScale = v }
-                    onOpened: root.openSubPage("uiScale", "UI Scaling")
-                }
-            }
-        }
-    }
-
-    // Typography
-    SectionHeading { text: "Typography" }
-
-    Item {
-        width: parent.width
-        implicitHeight: typoGroup.implicitHeight + 24
-
-        Rectangle {
-            id: typoGroup
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.leftMargin: 18
-            anchors.rightMargin: 18
-            implicitHeight: typoCol.implicitHeight
-            radius: 26
-            color: root.groupBgColor
-            antialiasing: true
-
-            Column {
-                id: typoCol
-                width: parent.width
-
+            Group {
+                id: typeGroup
                 MenuRow {
                     label: "Font"
+                    keywords: "typeface"
                     valueText: root.fontLabel(appSettings.fontFamily)
                     options: [
                         { label: "SF Pro", value: "sf-pro" },
@@ -1609,11 +1851,9 @@ SheetView {
                     ]
                     onPicked: function (v) { appSettings.fontFamily = v }
                 }
-
-                Divider {}
-
                 MenuRow {
                     label: "Font weight"
+                    keywords: "bold heavy"
                     valueText: root.weightLabel(appSettings.lyricsWeight)
                     options: [
                         { label: "Regular", value: 400 },
@@ -1623,11 +1863,9 @@ SheetView {
                     ]
                     onPicked: function (v) { appSettings.lyricsWeight = v }
                 }
-
-                Divider {}
-
                 MenuRow {
                     label: "Lyric case"
+                    keywords: "uppercase lowercase capitals"
                     valueText: root.caseLabel(appSettings.lyricsTextCase)
                     options: [
                         { label: "Original", value: "original" },
@@ -1636,20 +1874,19 @@ SheetView {
                     ]
                     onPicked: function (v) { appSettings.lyricsTextCase = v }
                 }
+            }
 
-                Divider {}
-
+            Group {
+                id: sizeGroup
                 SliderRow {
                     label: "Text size"
+                    keywords: "bigger smaller font"
                     value: appSettings.lyricsFontVh
                     minValue: 3.5
                     maxValue: 8.0
                     stepSize: 0.05
                     onEdited: function (v) { appSettings.lyricsFontVh = v }
                 }
-
-                Divider {}
-
                 SliderRow {
                     label: "Line spacing"
                     value: appSettings.lyricsSpacing
@@ -1661,104 +1898,28 @@ SheetView {
                 }
             }
         }
-    }
 
-    // Window
-    SectionHeading { text: "Window" }
+        Page {
+            page: "artwork"
 
-    Item {
-        width: parent.width
-        implicitHeight: windowGroup.implicitHeight + 24
-
-        Rectangle {
-            id: windowGroup
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.leftMargin: 18
-            anchors.rightMargin: 18
-            implicitHeight: windowCol.implicitHeight
-            radius: 26
-            color: root.groupBgColor
-            antialiasing: true
-
-            Column {
-                id: windowCol
-                width: parent.width
-
+            Group {
+                id: backdropGroup
+                title: "Backdrop"
                 SwitchRow {
-                    label: "Keep window on top"
-                    checked: root.appWindow.pinned
-                    onToggled: function (next) { root.appWindow.setPinned(next) }
-                }
-
-                Divider {}
-
-                SwitchRow {
-                    visible: Qt.platform.os !== "android"
-                    unsupported: Qt.platform.os === "android"
-                    label: "Mini player"
-                    checked: root.appWindow.miniPlayer
-                    onToggled: function (next) { root.appWindow.setMiniPlayer(next) }
-                }
-
-                Divider { visible: Qt.platform.os !== "android" }
-
-                SwitchRow {
-                    label: "Show lyrics"
-                    checked: root.appWindow.lyricsVisible
-                    onToggled: function (next) { root.appWindow.lyricsVisible = next }
-                }
-            }
-        }
-    }
-
-    // Backdrop (audio-reactive loudness tap on desktop & Android)
-    SectionHeading {
-        text: "Backdrop"
-    }
-
-    Item {
-        width: parent.width
-        implicitHeight: backdropGroup.implicitHeight + 24
-
-        Rectangle {
-            id: backdropGroup
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.leftMargin: 18
-            anchors.rightMargin: 18
-            implicitHeight: backdropCol.implicitHeight
-            radius: 26
-            color: root.groupBgColor
-            antialiasing: true
-
-            Column {
-                id: backdropCol
-                width: parent.width
-
-                SwitchRow {
-                    visible: wallpaperHost.supported
-                        && Qt.platform.os !== "android" && Qt.platform.os !== "ios"
+                    unsupported: !wallpaperHost.supported || Qt.platform.os === "android" || Qt.platform.os === "ios"
                     label: "Use as desktop wallpaper"
                     checked: appSettings.desktopWallpaper
                     onToggled: function (next) { appSettings.desktopWallpaper = next }
                 }
-
-                Divider {
-                    visible: wallpaperHost.supported
-                        && Qt.platform.os !== "android" && Qt.platform.os !== "ios"
-                }
-
                 SwitchRow {
                     label: "Backdrop pulse"
+                    keywords: "beat bass loudness background"
                     checked: appSettings.backdropPulse
                     onToggled: function (next) { appSettings.backdropPulse = next }
                 }
-
-                Divider {}
-
                 SliderRow {
                     label: "Pulse amount"
+                    keywords: "beat bass loudness background"
                     value: appSettings.loudnessGain
                     minValue: 0.0
                     maxValue: 1.0
@@ -1766,168 +1927,116 @@ SheetView {
                     onEdited: function (v) { appSettings.loudnessGain = v }
                 }
             }
-        }
-    }
 
-    // Artwork
-    SectionHeading { text: "Artwork" }
-
-    Item {
-        width: parent.width
-        implicitHeight: artworkGroup.implicitHeight + 24
-
-        Rectangle {
-            id: artworkGroup
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.leftMargin: 18
-            anchors.rightMargin: 18
-            implicitHeight: artworkCol.implicitHeight
-            radius: 26
-            color: root.groupBgColor
-            antialiasing: true
-
-            Column {
-                id: artworkCol
-                width: parent.width
-
+            Group {
+                id: artworkGroup
+                title: "Artwork"
                 SwitchRow {
                     label: "Animated covers"
+                    keywords: "video motion"
                     checked: appSettings.animatedCovers
                     onToggled: function (next) { appSettings.animatedCovers = next }
                 }
-
-                Divider {}
-
                 SwitchRow {
                     label: "Immersive artwork"
+                    keywords: "bleed big full"
                     checked: appSettings.bleedArtwork
                     onToggled: function (next) { appSettings.bleedArtwork = next }
                 }
+                SwitchRow {
+                    label: "Wide photos"
+                    keywords: "banner landscape 16:9 immersive hero"
+                    visible: appSettings.bleedArtwork
+                    checked: appSettings.wideArtwork
+                    onToggled: function (next) { appSettings.wideArtwork = next }
+                }
             }
         }
-    }
 
-    // Lyrics
-    SectionHeading { text: "Lyrics" }
+        Page {
+            page: "lyrics"
 
-    Item {
-        width: parent.width
-        implicitHeight: lyricsGroup.implicitHeight + 24
-
-        Rectangle {
-            id: lyricsGroup
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.leftMargin: 18
-            anchors.rightMargin: 18
-            implicitHeight: lyricsCol.implicitHeight
-            radius: 26
-            color: root.groupBgColor
-            antialiasing: true
-
-            Column {
-                id: lyricsCol
+            Item {
                 width: parent.width
-
-                SwitchRow {
-                    label: "Explicit badge"
-                    checked: appSettings.explicitBadge
-                    onToggled: function (next) { appSettings.explicitBadge = next }
+                implicitHeight: 170
+                LyricsPreview {
+                    x: 18
+                    width: parent.width - 36
+                    height: 170
+                    theme: root.theme
+                    backdropSource: root.backdropSource
+                    running: root.showingSubPage && root.activeSubPage === "lyrics"
                 }
+            }
 
-                Divider {}
-
+            Group {
+                id: lyricsGroup
                 SwitchRow {
-                    label: "Explicit filter"
-                    checked: appSettings.explicitFilter
-                    onToggled: function (next) { appSettings.explicitFilter = next }
+                    id: showLyricsRow
+                    label: "Show lyrics"
+                    checked: root.appWindow.lyricsVisible
+                    // This song has none, so there is nothing to show.
+                    readonly property bool usable: root.appWindow.lyricsAvailable
+                    enabled: usable
+                    opacity: usable ? 1 : 0.4
+                    tvValue: !usable ? "None for this song" : checked ? "On" : "Off"
+                    onToggled: function (next) { if (usable) root.appWindow.lyricsWanted = next }
                 }
+                MenuRow {
+                    id: styleRow
+                    label: "Lyrics style"
+                    keywords: "ios macos animation"
+                    valueText: root.styleLabel()
+                    options: [
+                        { label: "Automatic", value: "auto" },
+                        { label: "macOS 27", value: "macos" },
+                        { label: "iOS 27", value: "ios" }
+                    ]
+                    onPicked: function (v) { appSettings.lyricsStyle = v }
+                }
+            }
 
-                Divider {}
-
+            Group {
+                id: effectsGroup
+                title: "Lines"
                 SwitchRow {
                     label: "Line blur"
                     checked: appSettings.lineBlur
                     onToggled: function (next) { appSettings.lineBlur = next }
                 }
-
-                Divider {}
-
                 SwitchRow {
                     label: "Line scale"
                     checked: appSettings.lineScale
                     onToggled: function (next) { appSettings.lineScale = next }
                 }
-
-                Divider {}
-
                 SwitchRow {
                     label: "Line fade transition"
                     checked: appSettings.lineFadeTransition
                     onToggled: function (next) { appSettings.lineFadeTransition = next }
                 }
-
-                Divider {}
-
                 SwitchRow {
                     label: "Enhanced line contrast"
                     checked: appSettings.enhancedLineContrast
                     onToggled: function (next) { appSettings.enhancedLineContrast = next }
                 }
-
-                Divider {}
-
                 SwitchRow {
                     label: "Fade completed lines"
                     checked: appSettings.fadeCompletedLines
                     onToggled: function (next) { appSettings.fadeCompletedLines = next }
                 }
-
-                Divider {}
-
-                SwitchRow {
-                    label: "Swap pronunciation & lyrics"
-                    checked: appSettings.swapPronunciation
-                    onToggled: function (next) { appSettings.swapPronunciation = next }
-                }
-
-                Divider {}
-
-                SwitchRow {
-                    label: "Tight pronunciation spacing"
-                    checked: appSettings.compactPronunciation
-                    onToggled: function (next) { appSettings.compactPronunciation = next }
-                }
-
-                Divider {}
-
-                SwitchRow {
-                    label: "Pronunciation for English words"
-                    checked: appSettings.pronounceLatinWords
-                    onToggled: function (next) { appSettings.pronounceLatinWords = next }
-                }
-
-                Divider {}
-
-                SwitchRow {
-                    label: "Animate pronunciation"
-                    checked: appSettings.animatePronunciation
-                    onToggled: function (next) { appSettings.animatePronunciation = next }
-                }
-
-                Divider {}
-
                 SwitchRow {
                     label: "Accelerate karaoke fill"
                     checked: appSettings.accelerateFill
                     onToggled: function (next) { appSettings.accelerateFill = next }
                 }
+            }
 
-                Divider {}
-
+            Group {
+                id: timingGroup
+                title: "Timing"
                 SliderRow {
                     label: "Lyrics timing offset"
+                    keywords: "delay sync early late"
                     value: appSettings.lyricsOffsetMs
                     minValue: -2000
                     maxValue: 2000
@@ -1935,39 +2044,66 @@ SheetView {
                     valueText: root.formatOffset(appSettings.lyricsOffsetMs)
                     onEdited: function (v) { appSettings.lyricsOffsetMs = Math.round(v) }
                 }
-
-                Divider {}
-
                 SwitchRow {
                     label: "Tap lyric to seek"
+                    keywords: "click jump"
                     checked: appSettings.tapToSeek
                     onToggled: function (next) { appSettings.tapToSeek = next }
                 }
             }
+
+            Group {
+                id: explicitGroup
+                title: "Explicit songs"
+                SwitchRow {
+                    label: "Explicit badge"
+                    checked: appSettings.explicitBadge
+                    onToggled: function (next) { appSettings.explicitBadge = next }
+                }
+                SwitchRow {
+                    label: "Explicit filter"
+                    keywords: "censor swear clean"
+                    checked: appSettings.explicitFilter
+                    onToggled: function (next) { appSettings.explicitFilter = next }
+                }
+            }
         }
-    }
 
-    SectionHeading { text: "Lyrics Providers" }
+        Page {
+            page: "pronunciation"
 
-    Item {
-        width: parent.width
-        implicitHeight: providerGroup.implicitHeight + providerHint.implicitHeight + 14
+            Group {
+                id: pronunciationGroup
+                note: "Pronunciation shows how to say lyrics written in another script."
+                SwitchRow {
+                    label: "Swap pronunciation & lyrics"
+                    checked: appSettings.swapPronunciation
+                    onToggled: function (next) { appSettings.swapPronunciation = next }
+                }
+                SwitchRow {
+                    label: "Tight spacing"
+                    checked: appSettings.compactPronunciation
+                    onToggled: function (next) { appSettings.compactPronunciation = next }
+                }
+                SwitchRow {
+                    label: "Include English words"
+                    checked: appSettings.pronounceLatinWords
+                    onToggled: function (next) { appSettings.pronounceLatinWords = next }
+                }
+                SwitchRow {
+                    label: "Animate pronunciation"
+                    checked: appSettings.animatePronunciation
+                    onToggled: function (next) { appSettings.animatePronunciation = next }
+                }
+            }
+        }
 
-        Rectangle {
-            id: providerGroup
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.leftMargin: 18
-            anchors.rightMargin: 18
-            implicitHeight: providerCol.implicitHeight
-            radius: 26
-            color: root.groupBgColor
-            antialiasing: true
+        Page {
+            page: "sources"
 
-            Column {
-                id: providerCol
-                width: parent.width
-
+            Group {
+                id: providerGroup
+                note: "yourLyrics looks for lyrics in the sources that are on, from top to bottom. Use the arrows to change the order."
                 Repeater {
                     id: providerRows
                     model: appSettings.lyricsProviders.length
@@ -2076,78 +2212,33 @@ SheetView {
                                 }
                             }
                         }
-
-                        Rectangle {
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.bottom: parent.bottom
-                            anchors.leftMargin: 20
-                            anchors.rightMargin: 20
-                            height: 0.5
-                            color: root.separatorColor
-                        }
                     }
                 }
+            }
 
+            Group {
+                id: providerResetGroup
                 ActionRow {
-                    label: "Reset providers"
-                    roundBottom: true
+                    label: "Reset sources"
                     onTriggered: appSettings.resetLyricsProviders()
                 }
             }
         }
 
-        Text {
-            id: providerHint
-            anchors.top: providerGroup.bottom
-            anchors.left: providerGroup.left
-            anchors.right: providerGroup.right
-            leftPadding: 18
-            rightPadding: 18
-            topPadding: 7
-            text: "Lyrics are fetched from enabled providers in this order. Use the arrows to change priority."
-            color: root.inkColor
-            opacity: 0.66
-            font.family: root.theme.fontFamily
-            font.pixelSize: 13
-            wrapMode: Text.WordWrap
-        }
-    }
+        Page {
+            page: "storage"
 
-    // Cache
-    SectionHeading { text: "Cache" }
-
-    Item {
-        width: parent.width
-        implicitHeight: cacheGroup.implicitHeight + 24
-
-        Rectangle {
-            id: cacheGroup
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.leftMargin: 18
-            anchors.rightMargin: 18
-            implicitHeight: cacheCol.implicitHeight
-            radius: 26
-            color: root.groupBgColor
-            antialiasing: true
-
-            Column {
-                id: cacheCol
-                width: parent.width
-
+            Group {
+                id: cacheGroup
+                title: "Cache"
+                note: "Downloaded lyrics and animated covers. Files you added yourself are kept."
                 ActionRow {
                     label: "Open cache folder"
-                    roundTop: true
                     onTriggered: appSettings.openCacheFolder()
                 }
-
-                Divider {}
-
                 ActionRow {
                     label: "Clear cache"
                     destructive: true
-                    roundBottom: true
                     onTriggered: {
                         root.alertView.confirm(
                             "Clear cache?",
@@ -2166,17 +2257,192 @@ SheetView {
                     }
                 }
             }
+
+            Group {
+                id: resetGroup
+                ActionRow {
+                    label: "Reset settings"
+                    keywords: "defaults"
+                    destructive: true
+                    onTriggered: {
+                        root.alertView.confirm(
+                            "Reset settings?",
+                            "All appearance, typography, artwork, and lyrics settings will return to their defaults.",
+                            {
+                                confirmText: "Reset Settings",
+                                cancelText: "Cancel",
+                                destructive: true,
+                                onConfirm: function () {
+                                    appSettings.resetDefaults()
+                                    root.appWindow.lyricsWanted = false
+                                    root.showStatus("Settings reset to defaults")
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        Page {
+            page: "about"
+
+            Item {
+                width: parent.width
+                implicitHeight: identity.implicitHeight
+
+                Column {
+                    id: identity
+                    width: parent.width
+                    spacing: 2
+
+                    Image {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: 96
+                        height: 96
+                        source: "qrc:/shared/update-icon.png"
+                        sourceSize: Qt.size(288, 288)
+                        fillMode: Image.PreserveAspectFit
+                        smooth: true
+                        mipmap: true
+                    }
+                    Text {
+                        width: parent.width
+                        topPadding: 6
+                        horizontalAlignment: Text.AlignHCenter
+                        text: "yourLyrics"
+                        color: root.inkColor
+                        font.family: root.theme.fontFamily
+                        font.pixelSize: 24
+                        font.weight: Font.Bold
+                        font.letterSpacing: -0.5
+                    }
+                    Text {
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        text: "Version " + updateChecker.currentVersion
+                        color: root.inkColor
+                        opacity: 0.55
+                        font.family: root.theme.fontFamily
+                        font.pixelSize: 15
+                    }
+                }
+
+                MouseArea {
+                    anchors.fill: identity
+                    onClicked: root.tapVersion()
+                }
+            }
+
+            UpdateCard {
+                id: settingsUpdateCard
+                visible: updateChecker.updateAvailable
+                x: 18
+                width: parent.width - 36
+                theme: root.theme
+                isDark: root.isDark
+                inkColor: root.inkColor
+                accentColor: root.accentColor
+                cardColor: root.groupBgColor
+                showLater: false
+                onUpdateClicked: updateChecker.startUpdate()
+                onLearnMoreClicked: updateChecker.openReleasePage()
+            }
+
+            Group {
+                id: aboutGroup
+                ActionRow {
+                    id: checkUpdatesRow
+                    label: updateChecker.checking ? "Checking for updates…" : "Check for updates"
+                    tvValue: updateChecker.checking
+                        ? "Checking…"
+                        : (updateChecker.updateAvailable ? ("v" + updateChecker.version) : "")
+                    opacity: updateChecker.checking ? 0.55 : 1.0
+                    onTriggered: {
+                        if (!updateChecker.checking)
+                            updateChecker.check(true)
+                    }
+                }
+                ActionRow {
+                    id: replayHelloRow
+                    label: "Replay Hello"
+                    keywords: "welcome setup intro"
+                    onTriggered: root.appWindow.replayHello()
+                }
+                // Attribution required by the NOTICE file.
+                ActionRow {
+                    label: "yourLyrics by " + creditRow.tvValue
+                    keywords: "github credits author"
+                    onTriggered: Qt.openUrlExternally(creditRow.url)
+                }
+            }
+        }
+
+        Page {
+            page: "developer"
+
+            Group {
+                id: developerGroup
+                MenuRow {
+                    label: "Backdrop mesh"
+                    valueText: root.backdropMeshLabel()
+                    options: root.backdropMeshOptions
+                    onPicked: function (v) { appSettings.backdropMesh = v }
+                }
+                SwitchRow {
+                    label: "Always warp backdrop"
+                    checked: appSettings.backdropAlwaysWarp
+                    onToggled: function (next) { appSettings.backdropAlwaysWarp = next }
+                }
+                SwitchRow {
+                    label: "Flat backdrop"
+                    checked: appSettings.backdropFlat
+                    onToggled: function (next) { appSettings.backdropFlat = next }
+                }
+                SwitchRow {
+                    label: "Show performance stats"
+                    checked: appSettings.showStats
+                    onToggled: function (next) { appSettings.showStats = next }
+                }
+                ActionRow {
+                    label: "Copy debug info"
+                    tvValue: debugInfo.graphics
+                    onTriggered: {
+                        appSettings.copyToClipboard(debugInfo.report())
+                        root.showStatus("Copied " + debugInfo.graphics + " debug info")
+                    }
+                }
+                ActionRow {
+                    label: "Reset developer options"
+                    onTriggered: {
+                        appSettings.resetDeveloperOptions()
+                        root.showStatus("Developer options reset")
+                    }
+                }
+                ActionRow {
+                    label: "Turn off developer options"
+                    destructive: true
+                    onTriggered: {
+                        appSettings.resetDeveloperOptions()
+                        appSettings.developerMode = false
+                        if (root.showingSubPage)
+                            root.popSubPage()
+                        root.showStatus("Developer options are off")
+                    }
+                }
+            }
         }
     }
 
-    // About
+    // --- About, in the TV layout's list ---
     Item {
         id: versionRow
         visible: false
         readonly property string label: "Version"
         readonly property string tvValue: updateChecker.currentVersion
+        // Remote control: select the version to count taps.
+        readonly property var remoteAction: function () { root.tapVersion() }
     }
-    // Attribution required by the NOTICE file.
     Item {
         id: creditRow
         visible: false
@@ -2184,9 +2450,6 @@ SheetView {
         readonly property string tvValue: "nurislamaibekuly"
         readonly property string url: "https://github.com/nurislamaibekuly/yourLyrics"
     }
-    SectionHeading { text: "About" }
-
-    // Inline Software Update card + tvOS About rows matching UpdateSheet design
     readonly property var aboutSectionRows: {
         const list = []
         if (updateChecker.updateAvailable) {
@@ -2211,172 +2474,42 @@ SheetView {
         }
         list.push(versionRow)
         list.push(creditRow)
+        list.push(discordRow)
         list.push(replayHelloRow)
         list.push(checkUpdatesRow)
         return list
     }
 
-    Item {
-        visible: updateChecker.updateAvailable
-        width: parent.width
-        implicitHeight: visible ? (settingsUpdateCard.implicitHeight + 14) : 0
-
-        UpdateCard {
-            id: settingsUpdateCard
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.leftMargin: 18
-            anchors.rightMargin: 18
-            theme: root.theme
-            isDark: root.isDark
-            inkColor: root.inkColor
-            accentColor: root.accentColor
-            cardColor: root.groupBgColor
-            showLater: false
-            onUpdateClicked: updateChecker.startUpdate()
-            onLearnMoreClicked: updateChecker.openReleasePage()
+    // Short confirmations, floating at the bottom of the sheet.
+    overlayData: Rectangle {
+        id: toast
+        property string text: ""
+        Connections {
+            target: root
+            function onStatusToastChanged() { if (root.statusToast.length > 0) toast.text = root.statusToast }
         }
-    }
+        visible: opacity > 0 && !root.fullScreen
+        opacity: root.statusToast.length > 0 && root.isOpen ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: parent.height - height - 22 + (1 - opacity) * 14
+        width: Math.min(toastText.implicitWidth + 36, root.sheetWidth - 36)
+        height: 40
+        radius: 20
+        color: root.isDark ? "#f248484c" : "#f2ffffff"
+        border.width: 0.5
+        border.color: root.separatorColor
 
-    Item {
-        width: parent.width
-        implicitHeight: aboutGroup.implicitHeight + 24
-
-        Rectangle {
-            id: aboutGroup
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.leftMargin: 18
-            anchors.rightMargin: 18
-            implicitHeight: aboutCol.implicitHeight
-            radius: 26
-            color: root.groupBgColor
-            antialiasing: true
-
-            Column {
-                id: aboutCol
-                width: parent.width
-
-                Item {
-                    width: parent.width
-                    height: 52
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.left: parent.left
-                        anchors.leftMargin: 20
-                        text: "Version"
-                        color: root.inkColor
-                        font.family: root.theme.fontFamily
-                        font.pixelSize: 16
-                        font.weight: Font.Normal
-                    }
-
-                    Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.right: parent.right
-                        anchors.rightMargin: 20
-                        text: versionRow.tvValue
-                        color: root.inkColor
-                        opacity: 0.55
-                        font.family: root.theme.fontFamily
-                        font.pixelSize: 15
-                        font.weight: Font.Normal
-                    }
-                }
-
-                Divider {}
-
-                ActionRow {
-                    label: "yourLyrics by " + creditRow.tvValue
-                    onTriggered: Qt.openUrlExternally(creditRow.url)
-                }
-
-                Divider {}
-
-                ActionRow {
-                    id: replayHelloRow
-                    label: "Replay Hello"
-                    onTriggered: root.appWindow.replayHello()
-                }
-
-                Divider {}
-
-                ActionRow {
-                    id: checkUpdatesRow
-                    label: updateChecker.checking ? "Checking for updates…" : "Check for updates"
-                    tvValue: updateChecker.checking
-                        ? "Checking…"
-                        : (updateChecker.updateAvailable ? ("v" + updateChecker.version) : "")
-                    opacity: updateChecker.checking ? 0.55 : 1.0
-                    roundBottom: true
-                    onTriggered: {
-                        if (!updateChecker.checking)
-                            updateChecker.check(true)
-                    }
-                }
-            }
+        Text {
+            id: toastText
+            anchors.centerIn: parent
+            width: Math.min(implicitWidth, root.sheetWidth - 72)
+            text: toast.text
+            color: root.inkColor
+            font.family: root.theme.fontFamily
+            font.pixelSize: 14
+            font.weight: Font.Medium
+            elide: Text.ElideRight
         }
-    }
-
-    // Reset
-    SectionHeading { text: "Reset" }
-
-    Item {
-        width: parent.width
-        implicitHeight: resetGroup.implicitHeight + 24
-
-        Rectangle {
-            id: resetGroup
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.leftMargin: 18
-            anchors.rightMargin: 18
-            implicitHeight: resetCol.implicitHeight
-            radius: 26
-            color: root.groupBgColor
-            antialiasing: true
-
-            Column {
-                id: resetCol
-                width: parent.width
-
-                ActionRow {
-                    label: "Reset settings"
-                    destructive: true
-                    roundTop: true
-                    roundBottom: true
-                    onTriggered: {
-                        root.alertView.confirm(
-                            "Reset settings?",
-                            "All appearance, typography, artwork, and lyrics settings will return to their defaults.",
-                            {
-                                confirmText: "Reset Settings",
-                                cancelText: "Cancel",
-                                destructive: true,
-                                onConfirm: function () {
-                                    appSettings.resetDefaults()
-                                    root.showStatus("Settings reset to defaults")
-                                }
-                            }
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    // Subtle inline status feedback for Cache / Reset actions
-    Text {
-        visible: root.statusToast.length > 0
-        width: parent.width
-        horizontalAlignment: Text.AlignHCenter
-        bottomPadding: 16
-        text: root.statusToast
-        color: root.inkColor
-        opacity: 0.65
-        font.family: root.theme.fontFamily
-        font.pixelSize: 13
-        font.weight: Font.Medium
     }
 }

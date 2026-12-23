@@ -1,4 +1,6 @@
 #include "animatedartprovider.h"
+#include "catalogsearch.h"
+#include "songfiles.h"
 
 #ifdef HAVE_QT_MULTIMEDIA
 #include <QMediaPlayer>
@@ -6,6 +8,7 @@
 #include <QVideoSink>
 #endif
 #include <QImage>
+#include <QImageReader>
 #include <QSaveFile>
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -821,12 +824,35 @@ void AnimatedArtProvider::applyResult(quint64 reqId, const QString &url, const Q
     }
 }
 
+void AnimatedArtProvider::setCustom(bool custom)
+{
+    if (m_custom == custom)
+        return;
+    m_custom = custom;
+    emit customChanged();
+}
+
 void AnimatedArtProvider::setFrameUrl(const QString &url)
 {
     if (url == m_frameUrl)
         return;
     m_frameUrl = url;
     emit frameChanged();
+}
+
+void AnimatedArtProvider::saveFrame(const QImage &image, const QString &path)
+{
+    if (image.isNull())
+        return;
+    // Centre-crop to the square the backdrop samples (tall loops are 3:4).
+    const int side = std::min(image.width(), image.height());
+    const QImage square = image.copy((image.width() - side) / 2, (image.height() - side) / 2, side, side)
+                              .scaled(512, 512, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    QSaveFile out(path);
+    if (out.open(QIODevice::WriteOnly) && square.save(&out, "PNG") && out.commit())
+        setFrameUrl(QUrl::fromLocalFile(path).toString());
+    else
+        qWarning() << "[animated-art] could not save first frame to" << path;
 }
 
 void AnimatedArtProvider::updateFrame()
@@ -855,6 +881,11 @@ void AnimatedArtProvider::updateFrame()
     }
     setFrameUrl(QString());
 
+    if (m_videoUrl.endsWith(QLatin1String(".gif")) || m_videoUrl.endsWith(QLatin1String(".webp"))) {
+        saveFrame(QImageReader(QUrl(m_videoUrl).toLocalFile()).read(), framePath);
+        return;
+    }
+
     // No audio output is attached, so this decodes silently until the first frame.
     auto *player = new QMediaPlayer(this);
     auto *sink = new QVideoSink(player);
@@ -875,15 +906,7 @@ void AnimatedArtProvider::updateFrame()
         const QImage image = frame.toImage();
         if (image.isNull())
             return;
-        // Centre-crop to the square the backdrop samples (tall loops are 3:4).
-        const int side = std::min(image.width(), image.height());
-        const QImage square = image.copy((image.width() - side) / 2, (image.height() - side) / 2, side, side)
-                                  .scaled(512, 512, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-        QSaveFile out(framePath);
-        if (out.open(QIODevice::WriteOnly) && square.save(&out, "PNG") && out.commit())
-            setFrameUrl(QUrl::fromLocalFile(framePath).toString());
-        else
-            qWarning() << "[animated-art] could not save first frame to" << framePath;
+        saveFrame(image, framePath);
         finish();
     });
     connect(player, &QMediaPlayer::errorOccurred, this,
@@ -913,11 +936,31 @@ void AnimatedArtProvider::request(const QString &title,
     qInfo() << "[animated-art] request title=" << cleanTitle << "artist=" << cleanArtist
             << "album=" << cleanAlbum << "dur=" << durationSeconds << "aspect=" << aspect
             << "enabled=" << enabled;
-    if (!enabled || cleanTitle.isEmpty() || cleanTitle == QLatin1String("No song playing")
+    if (cleanTitle.isEmpty() || cleanTitle == QLatin1String("No song playing")
         || cleanTitle == QLatin1String("Enable Notification Access")) {
         clear();
+        setCustom(false);
         return;
     }
+
+    const QString own = SongFiles::path(QStringLiteral("animated"), cleanTitle, cleanArtist);
+    if (!own.isEmpty()) {
+        const QString ownKey = aspect + QLatin1Char('\x1f') + own;
+        if (ownKey != m_lastRequestKey) {
+            m_lastRequestKey = ownKey;
+            cancelActive(false);
+            applyResult(++m_nextRequestId, QUrl::fromLocalFile(own).toString(), aspect);
+        }
+        setCustom(true);
+        return;
+    }
+    // Their own still cover isn't hidden behind the album's animated one.
+    if (!enabled || !SongFiles::path(QStringLiteral("artwork"), cleanTitle, cleanArtist).isEmpty()) {
+        clear();
+        setCustom(false);
+        return;
+    }
+    setCustom(false);
 
     const QString key = aspect + QLatin1Char('\x1f') + cleanTitle + QLatin1Char('\x1f')
         + cleanArtist + QLatin1Char('\x1f') + cleanAlbum;
@@ -1044,19 +1087,22 @@ void AnimatedArtProvider::request(const QString &title,
                 const HttpJsonResult res = httpGetJson(url, cancelled);
                 if (cancelled->load(std::memory_order_acquire))
                     return;
+                // The service answers with "video_url"; it used to send "hasMotion" and "video".
+                QString candidate = res.object.value(QStringLiteral("video_url")).toString().trimmed();
+                if (candidate.isEmpty())
+                    candidate = res.object.value(QStringLiteral("video")).toString().trimmed();
                 qInfo() << "[animated-art] animatedart status" << res.status << "album" << albumId
-                        << "aspect" << tryAspect
-                        << "hasMotion" << res.object.value(QStringLiteral("hasMotion")).toBool(false);
+                        << "aspect" << tryAspect << "video" << !candidate.isEmpty();
 
                 bool missing = false;
                 if (res.status == 404) {
                     missing = true;
                 } else if (res.status == 200) {
-                    if (res.object.value(QStringLiteral("hasMotion")).isBool()
+                    if (candidate.isEmpty()
+                        && res.object.value(QStringLiteral("hasMotion")).isBool()
                         && !res.object.value(QStringLiteral("hasMotion")).toBool()) {
                         missing = true;
-                    } else if (res.object.value(QStringLiteral("hasMotion")).toBool(false)) {
-                        const QString candidate = res.object.value(QStringLiteral("video")).toString().trimmed();
+                    } else if (!candidate.isEmpty()) {
                         const QUrl parsed(candidate);
                         if (parsed.isValid() && parsed.scheme() == QLatin1String("https")
                             && parsed.userName().isEmpty() && parsed.password().isEmpty()) {
@@ -1069,6 +1115,7 @@ void AnimatedArtProvider::request(const QString &title,
                             }
                         }
                     } else {
+                        qWarning() << "[animated-art] unexpected answer, fields:" << res.object.keys();
                         allDefinitiveMissing = false;
                     }
                 } else {
@@ -1134,3 +1181,86 @@ void AnimatedArtProvider::request(const QString &title,
     });
     worker->start();
 }
+
+namespace Catalog {
+
+QList<Album> findAlbums(int step, const QString &title, const QString &artist, const QString &album,
+                        double durationSeconds, bool *answered, const Cancelled &cancelled)
+{
+    QList<Album> found;
+    auto add = [&found](const QString &id, const QJsonObject &attributes = {}) {
+        if (!id.isEmpty() && std::none_of(found.cbegin(), found.cend(), [&](const Album &a) { return a.id == id; }))
+            found.append({id, attributes});
+    };
+    auto search = [&](const QString &term, const QString &type) {
+        QUrl url(QString::fromLatin1(kLyricsFlowRoot) + QStringLiteral("/search"));
+        QUrlQuery q;
+        q.addQueryItem(QStringLiteral("term"), QString::fromUtf8(QUrl::toPercentEncoding(term)));
+        q.addQueryItem(QStringLiteral("types"), type);
+        q.addQueryItem(QStringLiteral("storefront"), QStringLiteral("us"));
+        q.addQueryItem(QStringLiteral("limit"), QStringLiteral("25"));
+        q.addQueryItem(QStringLiteral("extend"), QStringLiteral("editorialArtwork"));
+        url.setQuery(q);
+        const HttpJsonResult res = httpGetJson(url, cancelled);
+        if (res.status != 200)
+            *answered = false;
+        return res.object.value(QStringLiteral("results")).toObject()
+            .value(type).toObject().value(QStringLiteral("data")).toArray();
+    };
+    const QStringList artists = splitArtists(artist);
+    const QString searchArtist = artists.isEmpty() ? artist : artists.first();
+
+    if (album.isEmpty()) {
+        if (step == 0)
+            for (const QString &id : resolveAlbumCandidates(title, artist, album, durationSeconds, cancelled).albumIds)
+                add(id);
+    } else if (step == 0) {
+        for (const QJsonValue &row : search(album + QLatin1Char(' ') + searchArtist, QStringLiteral("albums"))) {
+            const QJsonObject item = row.toObject();
+            const QJsonObject attributes = item.value(QStringLiteral("attributes")).toObject();
+            if (sameAlbum(attributes, album, artist))
+                add(item.value(QStringLiteral("id")).toString(), attributes);
+        }
+    } else if (step < 3) {
+        // The search leaves some albums and explicit songs out, but another song leads there.
+        for (const QJsonValue &row : search((step == 1 ? title : album) + QLatin1Char(' ') + searchArtist, QStringLiteral("songs"))) {
+            const QJsonObject attributes = row.toObject().value(QStringLiteral("attributes")).toObject();
+            if (matchTitle(attributes.value(QStringLiteral("albumName")).toString(), album) >= 5.0
+                && matchArtist(attributes.value(QStringLiteral("artistName")).toString(), artist) > 0.0)
+                add(albumIdFromUrl(attributes.value(QStringLiteral("url")).toString()));
+        }
+    } else {
+        for (const QString &id : lookupSiblingAlbumsByArtist(artist, album, {}, cancelled))
+            add(id);
+    }
+    return found;
+}
+
+QJsonObject albumAttributes(const QString &albumId, int *status, const Cancelled &cancelled)
+{
+    QUrl url(QString::fromLatin1(kLyricsFlowRoot) + QStringLiteral("/albums/") + albumId);
+    QUrlQuery q;
+    q.addQueryItem(QStringLiteral("storefront"), QStringLiteral("us"));
+    // Without the web platform the answer leaves the editorial artwork out.
+    q.addQueryItem(QStringLiteral("platform"), QStringLiteral("web"));
+    q.addQueryItem(QStringLiteral("extend"), QStringLiteral("editorialArtwork"));
+    url.setQuery(q);
+    const HttpJsonResult res = httpGetJson(url, cancelled);
+    if (status)
+        *status = res.status;
+    return res.object.value(QStringLiteral("data")).toArray().first().toObject()
+        .value(QStringLiteral("attributes")).toObject();
+}
+
+bool sameAlbum(const QJsonObject &attributes, const QString &album, const QString &artist)
+{
+    return (album.isEmpty() || matchTitle(attributes.value(QStringLiteral("name")).toString(), album) >= 5.0)
+        && (artist.isEmpty() || matchArtist(attributes.value(QStringLiteral("artistName")).toString(), artist) > 0.0);
+}
+
+QByteArray download(const QUrl &url, int maxBytes, const Cancelled &cancelled)
+{
+    return httpGetRaw(url, QStringLiteral("image/*"), maxBytes, cancelled).body;
+}
+
+} // namespace Catalog

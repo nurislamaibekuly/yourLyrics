@@ -49,6 +49,10 @@ Item {
 
     default property alias contentData: contentHost.data
     property alias overlayData: overlayHost.data
+    // Behind the main list, reaching the sheet's top edge. It stays put when the list
+    // scrolls, since moving it up would show it above the sheet.
+    property alias backgroundData: backgroundHost.data
+    readonly property real scrollOffset: scrollView.contentY
 
     // iOS-style pushed sub-page: the main list slides out to the left (and
     // dims) while the sub-page slides in from the right, driven by a
@@ -140,12 +144,13 @@ Item {
     }
 
     function revealRow(row) {
-        const y = row.mapToItem(contentHost, 0, 0).y
-        const topInset = contentHost.topPadding
-        scrollView.cancelFlick()
-        scrollView.contentY = clamp(scrollView.contentY,
-            Math.max(0, y + row.height - scrollView.height + 8),
-            Math.max(0, y - topInset))
+        const host = showingSubPage ? subPageHost : contentHost
+        const view = showingSubPage ? subScrollView : scrollView
+        const y = row.mapToItem(host, 0, 0).y
+        // The bottom overshootPad of the sheet is below the window.
+        const low = Math.max(0, y + row.height - (view.height - overshootPad) + 24)
+        view.cancelFlick()
+        view.contentY = clamp(view.contentY, low, Math.max(low, y - host.topPadding))
     }
 
     function present() {
@@ -515,7 +520,7 @@ Item {
                         id: closeGlass
                         anchors.fill: parent
                         visible: root.liquidGlass
-                        backdropSource: root.pageProgress > 0.5 ? subPage : scrollView
+                        backdropSource: pages
                         backdropColor: root.bgColor
                         material: "regular"
                         dark: root.isDark
@@ -600,28 +605,50 @@ Item {
                 id: pages
                 anchors.fill: parent
 
-                // Scrollable content viewport that glides behind the header fade gradient
-                Flickable {
-                    id: scrollView
-                    anchors.top: parent.top
-                    anchors.topMargin: headerBar.visible ? 8 : (grabberBar.visible ? 18 : 0)
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    clip: true
-                    interactive: root.scrollable && !root.showingSubPage
-                    enabled: !root.showingSubPage
-                    contentWidth: width
-                    contentHeight: root.scrollable ? (contentHost.implicitHeight + root.overshootPad + 24) : scrollView.height
-                    boundsBehavior: Flickable.DragAndOvershootBounds
-                    flickableDirection: Flickable.VerticalFlick
-                    pressDelay: Qt.platform.os === "android" ? 80 : 0
+                Item {
+                    anchors.fill: parent
+                    // Not hidden with "visible", which would collapse the list's layout.
+                    opacity: root.pageProgress > 0.9995 ? 0 : 1
+                    // Sliding away, its cards would show outside the rounded top corners.
+                    layer.enabled: root.pageProgress > 0.0005 && root.pageProgress <= 0.9995
+                    layer.smooth: true
+                    layer.effect: MultiEffect {
+                        maskEnabled: true
+                        maskSource: subPageMask
+                        maskThresholdMin: 0.5
+                        maskSpreadAtMin: 1.0
+                    }
 
-                    Column {
-                        id: contentHost
-                        width: scrollView.width
-                        topPadding: headerBar.visible ? 64 : 8
+                    Item {
+                        id: backgroundHost
+                        width: parent.width
+                        height: parent.height
                         transform: Translate { x: -0.3 * scrollView.width * root.pageProgress }
+                    }
+
+                    // Scrollable content viewport that glides behind the header fade gradient
+                    Flickable {
+                        id: scrollView
+                        anchors.top: parent.top
+                        anchors.topMargin: headerBar.visible ? 8 : (grabberBar.visible ? 18 : 0)
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        clip: true
+                        interactive: root.scrollable && !root.showingSubPage
+                        enabled: !root.showingSubPage
+                        contentWidth: width
+                        contentHeight: root.scrollable ? (contentHost.implicitHeight + root.overshootPad + 24) : scrollView.height
+                        boundsBehavior: Flickable.DragAndOvershootBounds
+                        flickableDirection: Flickable.VerticalFlick
+                        pressDelay: Qt.platform.os === "android" ? 80 : 0
+
+                        Column {
+                            id: contentHost
+                            width: scrollView.width
+                            topPadding: headerBar.visible ? 64 : 8
+                            transform: Translate { x: -0.3 * scrollView.width * root.pageProgress }
+                        }
                     }
                 }
 

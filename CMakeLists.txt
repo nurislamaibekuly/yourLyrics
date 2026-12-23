@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(yourLyrics VERSION 27.0.1 LANGUAGES CXX)
+project(yourLyrics VERSION 27.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,10 +39,21 @@ qt_add_executable(yourLyrics
     src/lyrics/sharelyricsexporter.h
     src/media/animatedartprovider.cpp
     src/media/animatedartprovider.h
+    src/media/catalogsearch.h
+    src/media/wideartprovider.cpp
+    src/media/wideartprovider.h
     src/media/artworkprovider.cpp
     src/media/artworkprovider.h
     src/media/loudnesstap.cpp
     src/media/loudnesstap.h
+    src/media/singmode.cpp
+    src/media/singmode.h
+    src/media/singmodel.cpp
+    src/media/singmodel.h
+    src/media/songfiles.cpp
+    src/media/songfiles.h
+    src/ui/appiconprovider.cpp
+    src/ui/appiconprovider.h
     src/ui/helloimageprovider.cpp
     src/ui/helloimageprovider.h
     src/ui/motioncurves.cpp
@@ -56,6 +67,16 @@ qt_add_executable(yourLyrics
 target_include_directories(yourLyrics PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
 )
+
+# Test builds made by scripts/insider/insider.sh.
+set(YOURLYRICS_INSIDER_VERSION "" CACHE STRING "Version of an insider build, for example 27.0.2-insider.1")
+set(YOURLYRICS_INSIDER_FEED "" CACHE STRING "Address of the insider builds' update list")
+if(YOURLYRICS_INSIDER_VERSION AND YOURLYRICS_INSIDER_FEED)
+    target_compile_definitions(yourLyrics PRIVATE
+        YOURLYRICS_INSIDER_VERSION="${YOURLYRICS_INSIDER_VERSION}"
+        YOURLYRICS_INSIDER_FEED="${YOURLYRICS_INSIDER_FEED}"
+    )
+endif()
 
 # On macOS, compile the ~33 MB of bundled SF Pro fonts & PNGs into a binary
 # .rcc file (<0.5s, zero Clang parsing of 165 MB C++ hex arrays) and bundle it
@@ -143,11 +164,17 @@ qt_add_shaders(yourLyrics "amlbg_shaders"
         assets/shaders/lyrics_cutout.frag
         assets/shaders/line_blur.frag
         assets/shaders/progress_bar.frag
+        assets/shaders/playing_bars.frag
+        assets/shaders/soft_region.frag
         assets/shaders/word_sweep.vert
         assets/shaders/word_sweep.frag
         assets/shaders/solarium_glass.frag
         assets/shaders/menu_lens.frag
         assets/shaders/artwork_mask.frag
+        assets/shaders/immersive_artwork.frag
+        assets/shaders/wide_artwork.frag
+        assets/shaders/immersive_open.frag
+        assets/shaders/immersive_glow.frag
         assets/shaders/extended_artwork.frag
         assets/shaders/numeric_text.vert
         assets/shaders/numeric_text.frag
@@ -158,6 +185,9 @@ qt_add_shaders(yourLyrics "amlbg_shaders"
         assets/shaders/mini_blur.frag
         assets/shaders/header_blur_composite.frag
         assets/shaders/marquee_fade.frag
+        assets/shaders/cover_melt.frag
+        assets/shaders/glow_sweep.frag
+        assets/shaders/wave_glow.frag
         assets/shaders/default_300es.vert
         assets/shaders/amlbg_flat.frag
 )
@@ -199,6 +229,27 @@ qt_add_resources(yourLyrics "qt_assets"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/translation.svg"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/translate.svg"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sf-explicit.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sf-music-mic.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sf-music-note.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sf-sparkle.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-about.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-appearance.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-artwork.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-developer.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-download.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-file.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-glass.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-lyrics.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-mini.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-motion.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-pencil.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-people.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-pin.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-plus.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-pronounce.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-sources.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-storage.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-text.png"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/volume-min.svg"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/volume-max.svg"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/volume-max-1.svg"
@@ -220,39 +271,55 @@ qt_add_resources(yourLyrics "qml_sources"
         qml/Theme.qml
         qml/player/ElasticSlider.qml
         qml/player/ExtendedArtwork.qml
+        qml/player/ImmersiveArtworkBlur.qml
         qml/player/ProgressiveBlur.qml
         qml/chrome/Backdrop.qml
         qml/chrome/IosBottomBar.qml
         qml/chrome/LyricsPill.qml
+        qml/chrome/SingControl.qml
+        qml/chrome/WaveGlow.qml
         qml/chrome/MiniPlayer.qml
         qml/chrome/ResizeHandles.qml
         qml/chrome/VolumePill.qml
+        qml/chrome/AirplayButton.qml
         qml/chrome/WallpaperWindows.qml
         qml/chrome/WindowChrome.qml
         qml/lyrics/LyricsColumn.qml
         qml/lyrics/LyricsSpinner.qml
         qml/player/AnimatedArtworkLayer.qml
+        qml/player/WideArtwork.qml
+        qml/player/CoverImage.qml
+        qml/player/HeldVideo.qml
         qml/player/InlineVolumeBar.qml
         qml/player/MarqueeLabel.qml
         qml/player/MetadataMenu.qml
         qml/player/PlaybackMotion.js
         qml/player/PlayerColumn.qml
         qml/player/ProgressBar.qml
+        qml/player/SweepLabel.qml
+        qml/player/PlayingBars.qml
         qml/player/TransportControls.qml
         qml/solarium/GlassPillSurface.qml
         qml/solarium/LiquidGlassSlider.qml
         qml/solarium/LiquidGlassSwitch.qml
         qml/solarium/LiquidGlassView.qml
         qml/solarium/MenuMorph.js
+        qml/solarium/Popover.js
         qml/solarium/SoftShadow.qml
         qml/solarium/SolariumMaterials.js
         qml/solarium/SolariumSprings.js
         qml/ui/AlertView.qml
         qml/ui/HelloScreen.qml
         qml/ui/HelloInk.qml
+        qml/ui/DebugInfo.qml
+        qml/ui/DebugStats.qml
         qml/ui/HelloSetup.qml
+        qml/ui/LyricsPreview.qml
         qml/ui/LyricsSheet.qml
+        qml/ui/SheetGroup.qml
+        qml/ui/SymbolTile.qml
         qml/ui/MenuView.qml
+        qml/ui/SourceHeader.qml
         qml/ui/SettingsSheet.qml
         qml/ui/ShareLyricsSheet.qml
         qml/ui/TvSettingsView.qml
@@ -261,6 +328,9 @@ qt_add_resources(yourLyrics "qml_sources"
         qml/ui/UpdateSheet.qml
         qml/installer/InstallerWindow.qml
 )
+
+# Sing mode on Windows and Linux needs ONNX Runtime. The voice model is downloaded by the app.
+set(YOURLYRICS_SING_DIR "" CACHE PATH "Folder filled by scripts/fetch-sing-runtime.py")
 
 if(ANDROID)
     target_sources(yourLyrics PRIVATE
@@ -271,6 +341,8 @@ else()
     target_sources(yourLyrics PRIVATE
         src/media/mediaremotebackend.cpp
         src/media/mediaremotebackend.h
+        src/media/mediasources.cpp
+        src/media/mediasources.h
     )
 endif()
 
@@ -280,7 +352,7 @@ target_sources(yourLyrics PRIVATE
 )
 if(APPLE)
     enable_language(OBJCXX)
-    target_sources(yourLyrics PRIVATE src/ui/wallpaperhost_mac.mm)
+    target_sources(yourLyrics PRIVATE src/ui/wallpaperhost_mac.mm src/ui/appiconprovider_mac.mm)
     target_link_libraries(yourLyrics PRIVATE "-framework AppKit")
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
     # Desktop wallpaper mode: X11 via xcb, Wayland via layer-shell (both optional)
@@ -304,6 +376,23 @@ if(WIN32)
     set_target_properties(yourLyricsLoudness PROPERTIES AUTOMOC OFF)
     target_link_libraries(yourLyricsLoudness PRIVATE ole32 uuid)
     add_dependencies(yourLyrics yourLyricsLoudness)
+
+    if(YOURLYRICS_SING_DIR)
+        add_executable(yourLyricsSing vendor/windows-sing/main.cpp
+            vendor/sing-mode/keeping_up.h vendor/sing-mode/spleeter_model.h vendor/sing-mode/spleeter_stream.h)
+        set_target_properties(yourLyricsSing PROPERTIES AUTOMOC OFF)
+        target_compile_features(yourLyricsSing PRIVATE cxx_std_20)
+        target_compile_definitions(yourLyricsSing PRIVATE _WIN32_WINNT=0x0A00 NTDDI_VERSION=0x0A00000B)
+        target_include_directories(yourLyricsSing PRIVATE "${YOURLYRICS_SING_DIR}/include")
+        target_link_libraries(yourLyricsSing PRIVATE
+            "${YOURLYRICS_SING_DIR}/lib/onnxruntime.lib"
+            ole32 mmdevapi avrt shell32 runtimeobject uuid user32 winmm)
+        add_dependencies(yourLyrics yourLyricsSing)
+        add_custom_command(TARGET yourLyricsSing POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${YOURLYRICS_SING_DIR}/lib/onnxruntime.dll" "$<TARGET_FILE_DIR:yourLyricsSing>/onnxruntime.dll"
+        )
+    endif()
     target_sources(yourLyrics PRIVATE
         src/media/windowsmediasession.cpp
         src/media/windowsmediasession.h
@@ -321,6 +410,25 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         src/media/linuxmediasession.h
     )
     target_link_libraries(yourLyrics PRIVATE Qt6::DBus)
+    if(YOURLYRICS_SING_DIR)
+        find_package(PkgConfig REQUIRED)
+        pkg_check_modules(PULSE REQUIRED IMPORTED_TARGET libpulse)
+        add_executable(yourLyricsSing vendor/linux-sing/main.cpp
+            vendor/sing-mode/keeping_up.h vendor/sing-mode/spleeter_model.h vendor/sing-mode/spleeter_stream.h)
+        set_target_properties(yourLyricsSing PROPERTIES
+            AUTOMOC OFF
+            BUILD_WITH_INSTALL_RPATH ON
+            INSTALL_RPATH "$ORIGIN")
+        target_compile_features(yourLyricsSing PRIVATE cxx_std_20)
+        target_include_directories(yourLyricsSing PRIVATE "${YOURLYRICS_SING_DIR}/include")
+        target_link_libraries(yourLyricsSing PRIVATE
+            "${YOURLYRICS_SING_DIR}/lib/libonnxruntime.so.1" PkgConfig::PULSE pthread)
+        add_dependencies(yourLyrics yourLyricsSing)
+        add_custom_command(TARGET yourLyricsSing POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${YOURLYRICS_SING_DIR}/lib/libonnxruntime.so.1" "$<TARGET_FILE_DIR:yourLyricsSing>/libonnxruntime.so.1"
+        )
+    endif()
 endif()
 
 target_link_libraries(yourLyrics PRIVATE
@@ -330,6 +438,10 @@ target_link_libraries(yourLyrics PRIVATE
 )
 if(NOT APPLE)
     target_link_libraries(yourLyrics PRIVATE yourLyricsSharedAssets)
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
+    # The packaged app has to find its asset library in its own folder.
+    set_target_properties(yourLyrics PROPERTIES BUILD_RPATH "$ORIGIN")
 endif()
 
 target_precompile_headers(yourLyrics PRIVATE
@@ -370,6 +482,11 @@ if(TARGET Qt6::Multimedia)
 endif()
 
 if(ANDROID)
+    # For choosing a file with the system's picker.
+    if(NOT TARGET Qt6::CorePrivate)
+        find_package(Qt6 REQUIRED COMPONENTS CorePrivate)
+    endif()
+    target_link_libraries(yourLyrics PRIVATE Qt6::CorePrivate)
     # A two-part version such as 27.0 leaves the patch number empty.
     if(NOT PROJECT_VERSION_PATCH)
         set(PROJECT_VERSION_PATCH 0)
@@ -434,14 +551,72 @@ if(APPLE)
             COMMENT "Bundling mediaremote-adapter into app resources"
         )
     endif()
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/vendor/loudness-tap/build/loudness-tap")
+    if(NOT IOS)
+        enable_language(OBJCXX)
+        add_executable(yourLyricsLoudnessTap vendor/loudness-tap/main.mm vendor/loudness-common/analyzer.h)
+        set_target_properties(yourLyricsLoudnessTap PROPERTIES
+            OUTPUT_NAME loudness-tap
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/loudness-tap"
+            AUTOMOC OFF
+            OBJCXX_STANDARD 20
+        )
+        target_compile_options(yourLyricsLoudnessTap PRIVATE -fobjc-arc -O2 -mmacosx-version-min=14.2)
+        target_link_options(yourLyricsLoudnessTap PRIVATE -mmacosx-version-min=14.2)
+        target_link_libraries(yourLyricsLoudnessTap PRIVATE
+            "-framework Accelerate" "-framework AppKit" "-framework CoreAudio" "-framework Foundation")
+        add_dependencies(yourLyrics yourLyricsLoudnessTap)
         add_custom_command(TARGET yourLyrics POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E make_directory
                 "$<TARGET_BUNDLE_CONTENT_DIR:yourLyrics>/Resources/vendor/loudness-tap"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "${CMAKE_CURRENT_SOURCE_DIR}/vendor/loudness-tap/build/loudness-tap"
+                "$<TARGET_FILE:yourLyricsLoudnessTap>"
                 "$<TARGET_BUNDLE_CONTENT_DIR:yourLyrics>/Resources/vendor/loudness-tap/loudness-tap"
             COMMENT "Bundling loudness-tap helper into app resources"
+        )
+        # Lists the apps that play music. A library, because the system's perl loads it.
+        enable_language(OBJC)
+        add_library(yourLyricsMediaSources MODULE vendor/media-sources/main.m)
+        set_target_properties(yourLyricsMediaSources PROPERTIES
+            OUTPUT_NAME media-sources
+            PREFIX ""
+            SUFFIX ".dylib"
+            LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/media-sources"
+            AUTOMOC OFF
+        )
+        target_compile_options(yourLyricsMediaSources PRIVATE -fobjc-arc -O2 -Wall)
+        target_link_libraries(yourLyricsMediaSources PRIVATE
+            "-framework CoreServices" "-framework Foundation")
+        add_dependencies(yourLyrics yourLyricsMediaSources)
+        add_custom_command(TARGET yourLyrics POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory
+                "$<TARGET_BUNDLE_CONTENT_DIR:yourLyrics>/Resources/vendor/media-sources"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "$<TARGET_FILE:yourLyricsMediaSources>"
+                "${CMAKE_CURRENT_SOURCE_DIR}/vendor/media-sources/media-sources.pl"
+                "$<TARGET_BUNDLE_CONTENT_DIR:yourLyrics>/Resources/vendor/media-sources"
+            COMMENT "Bundling media-sources helper into app resources"
+        )
+        add_executable(yourLyricsSingMode vendor/sing-mode/main.mm
+            vendor/sing-mode/quiet_player.h vendor/sing-mode/vocal_filter.h)
+        set_target_properties(yourLyricsSingMode PROPERTIES
+            OUTPUT_NAME sing-mode
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sing-mode"
+            AUTOMOC OFF
+            OBJCXX_STANDARD 20
+        )
+        target_compile_options(yourLyricsSingMode PRIVATE -fobjc-arc -mmacosx-version-min=14.2)
+        target_link_options(yourLyricsSingMode PRIVATE -mmacosx-version-min=14.2)
+        target_link_libraries(yourLyricsSingMode PRIVATE
+            "-framework AppKit" "-framework AudioToolbox" "-framework CoreAudio" "-framework CoreServices"
+            "-framework Foundation")
+        add_dependencies(yourLyrics yourLyricsSingMode)
+        add_custom_command(TARGET yourLyrics POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory
+                "$<TARGET_BUNDLE_CONTENT_DIR:yourLyrics>/Resources/vendor/sing-mode"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "$<TARGET_FILE:yourLyricsSingMode>"
+                "$<TARGET_BUNDLE_CONTENT_DIR:yourLyrics>/Resources/vendor/sing-mode/sing-mode"
+            COMMENT "Bundling sing-mode helper into app resources"
         )
     endif()
 endif()

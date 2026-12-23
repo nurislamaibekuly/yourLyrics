@@ -21,7 +21,7 @@ Item {
     SoftShadow {
         anchors.fill: parent
         offsetY: 12
-        radius: root.height / 2
+        radius: Math.min(root.width, root.height) / 2
         blur: 34
         spread: 0
         color: "#26000000"
@@ -30,7 +30,7 @@ Item {
     SoftShadow {
         anchors.fill: parent
         offsetY: 2
-        radius: root.height / 2
+        radius: Math.min(root.width, root.height) / 2
         blur: 8
         spread: 0
         color: "#14000000"
@@ -47,7 +47,7 @@ Item {
             backdropSource: root.backdropSource
             material: "regular"
             dark: root.dark
-            cornerRadius: height * 0.5
+            cornerRadius: Math.min(width, height) * 0.5
             capturePad: root.capturePad
             pressScaleAmount: root.pressScaleAmount
             pressTranslateAmount: root.pressTranslateAmount
@@ -57,7 +57,7 @@ Item {
         Rectangle {
             id: pillMask
             anchors.fill: parent
-            radius: height / 2
+            radius: Math.min(width, height) / 2
             color: "white"
             antialiasing: true
             visible: false

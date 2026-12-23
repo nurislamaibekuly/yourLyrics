@@ -178,9 +178,11 @@ public:
                 return;
             }
             emitLine("{\"type\":\"sample\",\"low\":%.5f,\"mid\":%.5f,\"high\":%.5f,"
-                     "\"overall\":%.5f,\"rms\":%.5f,\"peak\":%.5f}",
+                     "\"overall\":%.5f,\"rms\":%.5f,\"peak\":%.5f,"
+                     "\"bars\":[%.3f,%.3f,%.3f,%.3f,%.3f,%.3f]}",
                      sample.low, sample.mid, sample.high, sample.overall, sample.rms,
-                     sample.peak);
+                     sample.peak, sample.bars[0], sample.bars[1], sample.bars[2],
+                     sample.bars[3], sample.bars[4], sample.bars[5]);
         });
 
         hr = client->Start();

@@ -104,6 +104,9 @@ constexpr std::uint32_t kTapRingCapacity = 1 << 16;
 constexpr std::uint32_t kTapRingMask = kTapRingCapacity - 1;
 
 } // namespace
+// Sing mode turns the player down and says here by how much to make up for it.
+static std::atomic<float> g_boost{1.0F};
+
 @interface LoudnessAnalyzer : NSObject
 - (instancetype)initWithSink:(const std::function<void(const LoudnessSample&)>&)sink;
 - (void)ingestMono:(const float*)frames count:(std::size_t)count sampleRate:(double)rate;
@@ -617,9 +620,10 @@ static OSStatus TapIOProc(
         }
         const std::uint32_t n = std::min(available, static_cast<std::uint32_t>(kMaxFftSize));
         const float* const ring = _ring.data();
+        const float boost = g_boost.load(std::memory_order_relaxed);
         float* const scratch = _scratch.data();
         for (std::uint32_t i = 0; i < n; ++i) {
-            scratch[i] = ring[(r + i) & kTapRingMask];
+            scratch[i] = std::clamp(ring[(r + i) & kTapRingMask] * boost, -1.0F, 1.0F);
         }
         _ringRead.store(r + n, std::memory_order_release);
         [_analyzer ingestMono:scratch count:n sampleRate:_sampleRate];
@@ -749,9 +753,11 @@ napi_value addonStart(napi_env env, napi_callback_info info) {
                 return;
             }
             emitLine("{\"type\":\"sample\",\"low\":%.5f,\"mid\":%.5f,\"high\":%.5f,"
-                     "\"overall\":%.5f,\"rms\":%.5f,\"peak\":%.5f}",
+                     "\"overall\":%.5f,\"rms\":%.5f,\"peak\":%.5f,"
+                     "\"bars\":[%.3f,%.3f,%.3f,%.3f,%.3f,%.3f]}",
                      sample.low, sample.mid, sample.high, sample.overall, sample.rms,
-                     sample.peak);
+                     sample.peak, sample.bars[0], sample.bars[1], sample.bars[2],
+                     sample.bars[3], sample.bars[4], sample.bars[5]);
         }];
     }
 
@@ -805,10 +811,31 @@ int main(int argc, const char* argv[]) {
                 return;
             }
             emitLine("{\"type\":\"sample\",\"low\":%.5f,\"mid\":%.5f,\"high\":%.5f,"
-                     "\"overall\":%.5f,\"rms\":%.5f,\"peak\":%.5f}",
+                     "\"overall\":%.5f,\"rms\":%.5f,\"peak\":%.5f,"
+                     "\"bars\":[%.3f,%.3f,%.3f,%.3f,%.3f,%.3f]}",
                      sample.low, sample.mid, sample.high, sample.overall, sample.rms,
-                     sample.peak);
+                     sample.peak, sample.bars[0], sample.bars[1], sample.bars[2],
+                     sample.bars[3], sample.bars[4], sample.bars[5]);
         }];
+
+        // One number per line: the boost. The end of input means nothing here.
+        static std::string pending;
+        dispatch_source_t boosts = dispatch_source_create(
+            DISPATCH_SOURCE_TYPE_READ, STDIN_FILENO, 0, dispatch_get_main_queue());
+        dispatch_source_set_event_handler(boosts, ^{
+            char chunk[128];
+            const ssize_t count = read(STDIN_FILENO, chunk, sizeof(chunk));
+            if (count <= 0) {
+                dispatch_source_cancel(boosts);
+                return;
+            }
+            pending.append(chunk, static_cast<std::size_t>(count));
+            for (std::size_t end; (end = pending.find('\n')) != std::string::npos; pending.erase(0, end + 1)) {
+                const float boost = strtof(pending.substr(0, end).c_str(), nullptr);
+                g_boost.store(boost >= 1.0F ? boost : 1.0F, std::memory_order_relaxed);
+            }
+        });
+        dispatch_resume(boosts);
 
         // Orderly teardown on quit: the aggregate device and the tap are ours
         // to destroy, and leaving them alive after the process is gone is how a

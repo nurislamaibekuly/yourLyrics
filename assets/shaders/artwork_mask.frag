@@ -10,11 +10,10 @@ layout(std140, binding = 0) uniform buf {
     float radius;
     float bleedProgress;
     float fadeX;
+    float fadeStart;
 };
 
 layout(binding = 1) uniform sampler2D source;
-
-const float PI = 3.14159265359;
 
 void main() {
     vec2 uv = qt_TexCoord0;
@@ -27,17 +26,18 @@ void main() {
     float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
     float cornerAlpha = 1.0 - smoothstep(-0.75, 0.75, d);
 
-    // Cosine-eased bottom fade (0.46 -> 1.0, matching styles.css .is-bleed-artwork)
-    float vy = clamp((uv.y - 0.46) / 0.54, 0.0, 1.0);
-    float vFade = 0.5 + 0.5 * cos(vy * PI);
-    float maskY = mix(1.0, vFade, clamp(bleedProgress, 0.0, 1.0));
-
-    // Cosine-eased right fade (0.58 -> 1.0, disabled when lyrics are hidden)
-    float hx = clamp((uv.x - 0.58) / 0.42, 0.0, 1.0);
-    float hFade = 0.5 + 0.5 * cos(hx * PI);
-    float maskX = mix(1.0, hFade, clamp(fadeX, 0.0, 1.0));
+    // One fade that dissolves the art into the backdrop toward the bottom and right.
+    // The two directions share a single distance, so the bottom-right corner rounds
+    // off in a smooth arc instead of pinching where two separate fades multiply.
+    float vy = clamp((uv.y - 0.50) / 0.50, 0.0, 1.0) * clamp(bleedProgress, 0.0, 1.0);
+    float hx = clamp((uv.x - 0.55) / 0.45, 0.0, 1.0) * clamp(fadeX, 0.0, 1.0);
+    // The left and top edges too, while the art is on its way between its places.
+    hx = max(hx, clamp((0.30 - uv.x) / 0.30, 0.0, 1.0) * clamp(fadeStart, 0.0, 1.0));
+    vy = max(vy, clamp((0.30 - uv.y) / 0.30, 0.0, 1.0) * clamp(fadeStart, 0.0, 1.0));
+    float t = clamp(length(vec2(hx, vy)), 0.0, 1.0);
+    float fade = 1.0 - t * t * (3.0 - 2.0 * t);
 
     vec4 tex = texture(source, uv);
-    float alpha = cornerAlpha * maskY * maskX * qt_Opacity;
+    float alpha = cornerAlpha * fade * qt_Opacity;
     fragColor = tex * alpha;
 }

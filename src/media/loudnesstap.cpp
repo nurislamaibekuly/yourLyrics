@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
@@ -91,6 +92,12 @@ LoudnessTap::LoudnessTap(QObject *parent)
     , m_helperPath(resolveHelperPath())
     , m_gain(readDefaultPulseGain())
 {
+    m_barsSilence.setSingleShot(true);
+    m_barsSilence.setInterval(1000);
+    connect(&m_barsSilence, &QTimer::timeout, this, [this]() {
+        m_barsHeard = false;
+        emit barsChanged();
+    });
     m_restartTimer.setSingleShot(true);
     m_restartTimer.setInterval(kRestartDelayMs);
     connect(&m_restartTimer, &QTimer::timeout, this, [this]() {
@@ -227,6 +234,22 @@ void LoudnessTap::setEnabled(bool enabled)
     }
 }
 
+void LoudnessTap::setInputBoost(double boost)
+{
+    if (qFuzzyCompare(m_inputBoost, boost))
+        return;
+    m_inputBoost = boost;
+    sendInputBoost();
+}
+
+void LoudnessTap::sendInputBoost()
+{
+#if defined(Q_OS_MACOS) && QT_CONFIG(process)
+    if (m_process)
+        m_process->write(QByteArray::number(m_inputBoost, 'f', 3) + '\n');
+#endif
+}
+
 void LoudnessTap::setGain(double gain)
 {
     const double clamped = std::clamp(std::isfinite(gain) ? gain : kDefaultPulseGain, 0.0, 1.0);
@@ -326,7 +349,13 @@ void LoudnessTap::startChild()
         }
     });
 
+    #ifdef Q_OS_MACOS
+    proc->start(QIODevice::ReadWrite);
+#else
     proc->start(QIODevice::ReadOnly);
+#endif
+    if (m_inputBoost > 1.0)
+        sendInputBoost();
 #endif
 }
 
@@ -381,6 +410,18 @@ void LoudnessTap::handleLine(const QByteArray &line)
     m_rawBands[3] = overall;
     m_sampleAge.restart();
     m_hasSample = true;
+    const QJsonArray bars = obj.value(QStringLiteral("bars")).toArray();
+    if (m_barsWanted && bars.size() == 6) {
+        // Quiet parts become dots, loud ones reach the top.
+        const auto level = [&bars](int i) {
+            return float(std::pow(clamp01((bars.at(i).toDouble() - 0.30) / 0.52), 1.4));
+        };
+        m_barsLow = {level(0), level(1), level(2)};
+        m_barsHigh = {level(3), level(4), level(5)};
+        m_barsHeard = true;
+        m_barsSilence.start();
+        emit barsChanged();
+    }
     if (m_enabled && !m_active) {
         m_active = true;
         emit reactiveChanged();

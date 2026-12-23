@@ -1,5 +1,6 @@
 #include "androidmediabackend.h"
 #include "artworkprovider.h"
+#include "songfiles.h"
 #include "lyrics/lyricsparser.h"
 
 #include <QCoreApplication>
@@ -41,6 +42,11 @@ AndroidMediaBackend::AndroidMediaBackend(ArtworkImageProvider *artworkProvider, 
     m_tickTimer.setInterval(100);
     m_tickTimer.setTimerType(Qt::PreciseTimer);
     connect(&m_tickTimer, &QTimer::timeout, this, &AndroidMediaBackend::tick);
+}
+
+double AndroidMediaBackend::artworkLean() const
+{
+    return m_artworkProvider ? m_artworkProvider->lean(artwork()) : 0;
 }
 
 AndroidMediaBackend::~AndroidMediaBackend()
@@ -184,6 +190,8 @@ void AndroidMediaBackend::applyStateJson(const QString &json)
                                          || artworkUri.startsWith(QStringLiteral("https://")))) {
         if (artworkUri != m_lastArtworkUri) {
             m_lastArtworkUri = artworkUri;
+            // Shown until this one arrives, but not for good if it never does.
+            nextArtwork.clear();
             fetchArtworkUri(artworkUri);
         }
     } else if (nextTitle != m_title || nextArtist != m_artist) {
@@ -199,11 +207,16 @@ void AndroidMediaBackend::applyStateJson(const QString &json)
     const bool playChanged = (nextPlaying != m_playing);
     const bool ctrlChanged = (nextControls != m_controlsAvailable);
 
+    const bool newSong = nextTitle != m_title || nextArtist != m_artist;
+    const QString shownArtwork = artwork();
     m_title = nextTitle;
     m_artist = nextArtist;
     m_album = nextAlbum;
+    if (newSong)
+        loadSavedArtwork();
     m_source = nextSource;
     m_artworkUrl = nextArtwork;
+    m_artworkHold.update(shownArtwork, songArtwork(), newSong);
     m_duration = nextDur;
     m_playing = nextPlaying;
     m_playbackRate = nextRate;
@@ -260,6 +273,7 @@ void AndroidMediaBackend::fetchArtworkUri(const QString &uri)
             const QString url = self->m_artworkProvider->setArtworkBytes(imgBytes);
             if (!url.isEmpty() && url != self->m_artworkUrl) {
                 self->m_artworkUrl = url;
+                self->m_artworkHold.update({}, url, false);
                 emit self->trackChanged();
             }
         }, Qt::QueuedConnection);
@@ -273,6 +287,7 @@ void AndroidMediaBackend::fetchArtworkUri(const QString &uri)
 
 void AndroidMediaBackend::publishIdle(bool hasPermission)
 {
+    const QString shownArtwork = artwork();
     m_lastArtworkRevision = -1;
     m_lastArtworkUri.clear();
     if (m_artworkProvider)
@@ -303,6 +318,10 @@ void AndroidMediaBackend::publishIdle(bool hasPermission)
     m_album.clear();
     m_source.clear();
     m_artworkUrl.clear();
+    m_customArtworkUrl.clear();
+    if (m_artworkProvider)
+        m_artworkProvider->setCustomArtwork({});
+    m_artworkHold.update(shownArtwork, {}, false);
     m_lyrics.clear();
     m_duration = 0.0;
     m_position = 0.0;
@@ -390,6 +409,9 @@ void AndroidMediaBackend::requestLyricsIfNeeded(const QString &title,
         return;
     }
 
+    if (loadSavedLyrics(cleanTitle, cleanArtist))
+        return;
+
     m_lyricsRequestId = m_lyricsProvider.fetch({cleanTitle, cleanArtist, cleanAlbum, duration});
 }
 
@@ -444,20 +466,18 @@ void AndroidMediaBackend::onLyricsResolved(quint64 requestId,
     emit lyricsChanged();
 }
 
-bool AndroidMediaBackend::loadLocalLyricsFile(const QUrl &fileUrl)
+// The person's own file for this song, unless they switched to another source.
+bool AndroidMediaBackend::loadSavedLyrics(const QString &title, const QString &artist)
 {
-    const QString localPath = fileUrl.isLocalFile() ? fileUrl.toLocalFile() : fileUrl.toString();
-    if (localPath.isEmpty())
+    if (LyricsProvider::trackOverride(title, artist).value(QStringLiteral("source")).toString()
+        != QLatin1String(SongFiles::lyricsSourceId))
         return false;
-    QFileInfo info(localPath);
-    if (!info.exists() || !info.isFile() || info.size() > 4 * 1024 * 1024)
+    QFile file(SongFiles::path(QStringLiteral("lyrics"), title, artist));
+    if (file.fileName().isEmpty() || !file.open(QIODevice::ReadOnly))
         return false;
-    QFile file(localPath);
-    if (!file.open(QIODevice::ReadOnly))
-        return false;
-    const QString text = QString::fromUtf8(file.readAll());
+    const QString name = SongFiles::name(QStringLiteral("lyrics"), title, artist);
     LyricsParser::LyricsCredits credits;
-    QVariantList lines = LyricsParser::parseLyrics(text, info.fileName(), &credits);
+    QVariantList lines = LyricsParser::parseLyrics(QString::fromUtf8(file.readAll()), name, &credits);
     if (lines.isEmpty())
         return false;
     LyricsParser::appendCreditLines(lines, credits);
@@ -467,11 +487,33 @@ bool AndroidMediaBackend::loadLocalLyricsFile(const QUrl &fileUrl)
     m_lyrics = lines;
     clearLyricsMetadata();
     m_lyricsLocal = true;
-    m_lyricsSource = info.fileName();
+    m_lyricsSource = name;
     m_lyricsWriters = credits.writers.join(QStringLiteral(", "));
     m_lyricsLoading = false;
     emit lyricsChanged();
     return true;
+}
+
+void AndroidMediaBackend::loadSavedArtwork()
+{
+    if (m_artworkProvider)
+        m_customArtworkUrl = m_artworkProvider->setCustomArtwork(
+            SongFiles::path(QStringLiteral("artwork"), m_title, m_artist));
+}
+
+void AndroidMediaBackend::songFilesChanged(const QString &kind, const QString &title, const QString &artist)
+{
+    if (!SongFiles::sameSong(title, artist, m_title, m_artist))
+        return;
+    if (kind == QLatin1String("lyrics")) {
+        m_lyricsTrackIdentity.clear();
+        m_lyricsLocal = false;
+        requestLyricsIfNeeded(m_title, m_artist, m_album, m_duration);
+    } else if (kind == QLatin1String("artwork")) {
+        loadSavedArtwork();
+        m_artworkHold.update({}, songArtwork(), false);
+        emit trackChanged();
+    }
 }
 
 double AndroidMediaBackend::livePosition() const

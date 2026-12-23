@@ -31,3 +31,9 @@ bool wallpaperMacCovered(QWindow *window)
     NSWindow *win = wallpaperNSWindow(window);
     return win && !(win.occlusionState & NSWindowOcclusionStateVisible);
 }
+
+void refreshMacWindowShadow(QWindow *window)
+{
+    if (window && window->handle())
+        [wallpaperNSWindow(window) invalidateShadow];
+}

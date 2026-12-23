@@ -10,6 +10,8 @@ Item {
     property string uiStyle: "macos"
     property real windowWidth: 1335
     property real windowHeight: 935
+    // Phone landscape: the buttons grow with the artwork once the window outgrows a phone.
+    property real artworkSize: 0
 
     readonly property bool isIos: uiStyle === "ios"
     readonly property bool isPhoneLandscape: uiStyle === "phone_landscape"
@@ -24,8 +26,8 @@ Item {
 
     readonly property real basePlayerSize: {
         if (isIos) return iosCluster * 0.135
-        if (isPhoneLandscape) return theme.clamp(38, windowHeight * 0.13, 54)
-        if (isIpados) return theme.clamp(34, windowHeight * 0.064, 56)
+        if (isPhoneLandscape) return Math.max(theme.clamp(38, windowHeight * 0.13, 54), artworkSize * 0.15)
+        if (isIpados) return theme.clamp(40, windowHeight * 0.089, 78)
         return Math.max(theme.playerMinSize, windowHeight * theme.playerSizeRatio)
     }
     readonly property real maxFitPlayerSize: Math.max(24, (width - auxSize * 2.1 - 24) / (isIpados ? 3.15 : 3.0))
@@ -33,8 +35,8 @@ Item {
 
     readonly property real basePlayButtonSize: {
         if (isIos) return iosCluster * 0.16
-        if (isPhoneLandscape) return theme.clamp(44, windowHeight * 0.155, 62)
-        if (isIpados) return theme.clamp(40, windowHeight * 0.074, 64)
+        if (isPhoneLandscape) return Math.max(theme.clamp(44, windowHeight * 0.155, 62), artworkSize * 0.175)
+        if (isIpados) return theme.clamp(42, windowHeight * 0.08, 70)
         return basePlayerSize
     }
     property real playButtonSize: isCompactMobile

@@ -18,6 +18,9 @@ SheetView {
     id: root
 
     required property var nowPlaying
+    // The person's own title and artist for this song, or the player's.
+    readonly property string shownTitle: (songFiles.namesRevision, songFiles.shownTitle(nowPlaying.title, nowPlaying.artist))
+    readonly property string shownArtist: (songFiles.namesRevision, songFiles.shownArtist(nowPlaying.title, nowPlaying.artist))
     required property Item backdropSource
 
     title: "Share Lyrics"
@@ -693,8 +696,8 @@ SheetView {
 
                     Text {
                         width: parent.width
-                        text: (root.nowPlaying.title && root.nowPlaying.title.length > 0)
-                            ? root.nowPlaying.title
+                        text: (root.shownTitle.length > 0)
+                            ? root.shownTitle
                             : "Your lyrics"
                         color: root.inkColor
                         font.family: root.theme.fontFamily
@@ -707,7 +710,7 @@ SheetView {
                     Text {
                         width: parent.width
                         visible: text.length > 0
-                        text: root.nowPlaying.artist || ""
+                        text: root.shownArtist
                         color: root.inkColor
                         opacity: 0.55
                         font.family: root.theme.fontFamily
@@ -1123,8 +1126,8 @@ SheetView {
                         shareLyricsExporter.copyImage(
                             root.backdropSource,
                             root.selectedSlice(),
-                            root.nowPlaying.title || "",
-                            root.nowPlaying.artist || "",
+                            root.shownTitle,
+                            root.shownArtist,
                             root.theme.fontFamily,
                             root.theme.arabicFontFamily
                         )
@@ -1243,8 +1246,8 @@ SheetView {
                         shareLyricsExporter.saveImage(
                             root.backdropSource,
                             root.selectedSlice(),
-                            root.nowPlaying.title || "",
-                            root.nowPlaying.artist || "",
+                            root.shownTitle,
+                            root.shownArtist,
                             root.theme.fontFamily,
                             root.theme.arabicFontFamily
                         )

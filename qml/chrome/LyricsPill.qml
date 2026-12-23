@@ -14,6 +14,8 @@ Item {
     property real windowHeight: 935
     property real tvButtonSize: Math.max(32, windowHeight * 0.034)
     property bool lyricsVisible: true
+    // Off for songs without lyrics: dimmed, and it cannot be pressed.
+    property bool lyricsAvailable: true
     property bool translationAvailable: false
     property bool translationButtonVisible: true
     property bool translationEnabled: false
@@ -259,7 +261,7 @@ Item {
                 source: "qrc:/shared/icons/lyricsoff.svg"
                 fillMode: Image.PreserveAspectFit
                 smooth: true
-                opacity: (root.lyricsVisible ? 0 : 0.86) * (1.0 - lyricsButton.focusProgress)
+                opacity: (root.lyricsVisible ? 0 : root.lyricsAvailable ? 0.86 : 0.32) * (1.0 - lyricsButton.focusProgress)
                 visible: opacity > 0.001
 
                 Behavior on opacity {
@@ -288,6 +290,7 @@ Item {
             MouseArea {
                 preventStealing: true   // keep drags on the glass, not the lyrics scroller
                 anchors.fill: parent
+                enabled: root.lyricsAvailable
                 cursorShape: Qt.ArrowCursor
                 onPressed: function (ev) {
                     if (!root.liquidGlass) return

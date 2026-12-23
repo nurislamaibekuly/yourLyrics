@@ -7,6 +7,7 @@
 #include <QPointer>
 #include <QTimer>
 #include <QUrl>
+#include <QVariantList>
 #include <QVariantMap>
 
 class QNetworkReply;
@@ -24,12 +25,18 @@ public:
     void refresh();
     void command(const QString &action);
     void seek(double seconds);
+    // Prefers this player over the others while it is open; empty picks by itself.
+    void follow(const QString &id);
+    void setWatching(bool watching);
 
 signals:
     void snapshotReceived(const QJsonObject &payload);
+    void sourcesChanged(const QVariantList &sources);
 
 private:
     void finishPoll();
+    void reportSources();
+    void lookUpName(const QString &service);
     void updateArtwork(const QUrl &url);
     void publish();
 
@@ -39,6 +46,9 @@ private:
     qsizetype m_pendingPlayers = 0;
     QMap<QString, QVariantMap> m_players;
     QString m_service;
+    QString m_followed;
+    bool m_watching = false;
+    QMap<QString, QString> m_names;
     QVariantMap m_properties;
     QDBusObjectPath m_trackId;
     QJsonObject m_snapshot;

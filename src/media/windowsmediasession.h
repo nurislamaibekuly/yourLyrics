@@ -7,6 +7,7 @@
 #include <QProcess>
 #include <QQueue>
 #include <QTimer>
+#include <QVariantList>
 
 // Owns the bundled Windows SMTC helper and its local named-pipe connection.
 class WindowsMediaSession final : public QObject
@@ -22,9 +23,13 @@ public:
     void refresh();
     void command(const QString &action);
     void seek(double seconds);
+    // Prefers this app over the one Windows has in front while it is open; empty stops that.
+    void follow(const QString &id);
+    void setWatching(bool watching);
 
 signals:
     void snapshotReceived(const QJsonObject &payload);
+    void sourcesChanged(const QVariantList &sources);
 
 private:
     void launch();
@@ -48,6 +53,9 @@ private:
     QElapsedTimer m_seekConfirmation;
     qint64 m_seekAtMicros = 0;
     double m_seekPosition = 0;
+    QString m_followed;
+    bool m_watching = false;
+    QElapsedTimer m_sourcesAge;
     QString m_pendingAction;
     QString m_infoError;
     qint64 m_requestId = 0;

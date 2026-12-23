@@ -1,5 +1,7 @@
 #include "mediaremotebackend.h"
 #include "artworkprovider.h"
+#include "mediasources.h"
+#include "songfiles.h"
 #include "lyrics/lyricsparser.h"
 #if defined(Q_OS_WIN)
 #include "windowsmediasession.h"
@@ -15,12 +17,16 @@
 #include <QJsonDocument>
 #include <QJsonValue>
 #include <QSet>
+#include <QSettings>
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace {
 
+const QString kChosenSourceKey = QStringLiteral("media/source");
+const QString kChosenSourceNameKey = QStringLiteral("media/sourceName");
 const QString kPerlPath = QStringLiteral("/usr/bin/perl");
 
 const QSet<QString> &transientSameTrackKeys()
@@ -152,6 +158,7 @@ MediaRemoteBackend::MediaRemoteBackend(ArtworkImageProvider *artworkProvider, QO
 {
 #if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     m_desktopMedia = std::make_unique<DesktopMediaSession>();
+    connect(m_desktopMedia.get(), &DesktopMediaSession::sourcesChanged, this, &MediaRemoteBackend::setSources);
     connect(m_desktopMedia.get(), &DesktopMediaSession::snapshotReceived, this, [this](const QJsonObject &payload) {
         const bool available = payloadHasMedia(payload) && payload.value(QStringLiteral("canControl")).toBool(true);
         const bool changed = available != m_controlsAvailable;
@@ -163,7 +170,16 @@ MediaRemoteBackend::MediaRemoteBackend(ArtworkImageProvider *artworkProvider, QO
     });
 #else
     isAdapterAvailable(&m_scriptPath, &m_frameworkPath);
+    m_mediaSources = new MediaSources(this);
+    connect(m_mediaSources, &MediaSources::sourcesChanged, this, &MediaRemoteBackend::setSources);
+    connect(m_mediaSources, &MediaSources::songChanged, this, &MediaRemoteBackend::onChosenSong);
+    connect(m_mediaSources, &MediaSources::lost, this, [this]() {
+        followFrontApp();
+        emit sourcesChanged();
+    });
 #endif
+    m_chosenSource = QSettings().value(kChosenSourceKey).toString();
+    m_chosenSourceName = QSettings().value(kChosenSourceNameKey).toString();
     m_clock.start();
 
     connect(&m_lyricsProvider, &LyricsProvider::lyricsResolved,
@@ -175,6 +191,11 @@ MediaRemoteBackend::MediaRemoteBackend(ArtworkImageProvider *artworkProvider, QO
     m_tickTimer.start();
 }
 
+double MediaRemoteBackend::artworkLean() const
+{
+    return m_artworkProvider ? m_artworkProvider->lean(artwork()) : 0;
+}
+
 MediaRemoteBackend::~MediaRemoteBackend()
 {
     stop();
@@ -184,6 +205,7 @@ void MediaRemoteBackend::start()
 {
 #if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     m_stopping = false;
+    m_desktopMedia->follow(m_chosenSource);
     m_desktopMedia->start();
     return;
 #endif
@@ -226,6 +248,7 @@ void MediaRemoteBackend::start()
 
     m_streamProcess->start(QIODevice::ReadOnly);
     seedFromGet();
+    m_mediaSources->follow(m_chosenSource);
 }
 
 void MediaRemoteBackend::stop()
@@ -254,9 +277,112 @@ void MediaRemoteBackend::stop()
         proc = nullptr;
     };
 
+    if (m_mediaSources)
+        m_mediaSources->stop();
+    m_onChosenSource = false;
     killProc(m_streamProcess);
     killProc(m_seedProcess);
     killProc(m_seekProcess);
+}
+
+bool MediaRemoteBackend::sourcesSupported() const
+{
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+    return true;
+#else
+    return m_mediaSources && m_mediaSources->supported();
+#endif
+}
+
+void MediaRemoteBackend::watchSources(bool watch)
+{
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+    m_desktopMedia->setWatching(watch);
+#else
+    m_mediaSources->setWatching(watch);
+#endif
+}
+
+void MediaRemoteBackend::chooseSource(const QString &id)
+{
+    if (id == m_chosenSource)
+        return;
+    qInfo() << "[sources] following" << (id.isEmpty() ? QStringLiteral("the front app") : id);
+    m_chosenSource = id;
+    m_chosenSourceName.clear();
+    for (const QVariant &source : std::as_const(m_sources)) {
+        if (source.toMap().value(QStringLiteral("id")).toString() == id)
+            m_chosenSourceName = source.toMap().value(QStringLiteral("name")).toString();
+    }
+    QSettings settings;
+    if (id.isEmpty()) {
+        settings.remove(kChosenSourceKey);
+        settings.remove(kChosenSourceNameKey);
+    } else {
+        settings.setValue(kChosenSourceKey, id);
+        settings.setValue(kChosenSourceNameKey, m_chosenSourceName);
+    }
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+    m_desktopMedia->follow(id);
+#else
+    // Keep showing this app's song until the new one answers.
+    m_mediaSources->follow(id);
+    if (id.isEmpty())
+        followFrontApp();
+#endif
+    emit sourcesChanged();
+}
+
+void MediaRemoteBackend::setSources(const QVariantList &sources)
+{
+    if (sources == m_sources)
+        return;
+    m_sources = sources;
+    emit sourcesChanged();
+}
+
+void MediaRemoteBackend::onChosenSong(const QString &id, const QJsonObject &song)
+{
+    if (m_stopping || id != m_chosenSource)
+        return;
+    if (!payloadHasMedia(song)) {
+        followFrontApp();
+        return;
+    }
+    if (!m_onChosenSource) {
+        m_onChosenSource = true;
+        m_hasPendingSeek = false;
+        m_awaitingPauseConfirm = false;
+        m_anchor = PlaybackAnchor{};
+    }
+    handleStreamEvent({{QStringLiteral("type"), QStringLiteral("data")},
+                       {QStringLiteral("diff"), false},
+                       {QStringLiteral("payload"), song}});
+}
+
+// macOS: back to the app the system has in front, which is nothing at all when no app plays.
+void MediaRemoteBackend::followFrontApp()
+{
+    if (!m_onChosenSource || m_stopping)
+        return;
+    m_onChosenSource = false;
+    m_hasSeenMedia = false;
+    m_awaitingPauseConfirm = false;
+    m_remoteState = QJsonObject();
+    m_anchor = PlaybackAnchor{};
+    // The stream only sends changes, and it was ignored so far: start it over.
+    if (m_streamProcess) {
+        m_streamProcess->disconnect();
+        m_streamProcess->kill();
+        connect(m_streamProcess, &QProcess::finished, m_streamProcess, &QObject::deleteLater);
+        m_streamProcess = nullptr;
+        m_stdoutBuffer.clear();
+    }
+    start();
+    QTimer::singleShot(1500, this, [this]() {
+        if (!m_onChosenSource && !m_hasSeenMedia && !m_stopping)
+            publishIdle();
+    });
 }
 
 void MediaRemoteBackend::reloadProviderLyrics()
@@ -276,6 +402,11 @@ void MediaRemoteBackend::refresh()
 #endif
     if (m_stopping || m_scriptPath.isEmpty() || m_frameworkPath.isEmpty())
         return;
+    if (m_onChosenSource) {
+        m_anchor = PlaybackAnchor{};
+        m_mediaSources->repeat();
+        return;
+    }
 
     auto *child = new QProcess(this);
     child->setProgram(kPerlPath);
@@ -290,7 +421,9 @@ void MediaRemoteBackend::refresh()
             this, [this, child](int exitCode, QProcess::ExitStatus status) {
         const QByteArray out = child->readAllStandardOutput();
         child->deleteLater();
-        if (m_stopping || exitCode != 0 || status != QProcess::NormalExit || out.isEmpty())
+        if (m_stopping || m_onChosenSource)
+            return;
+        if (exitCode != 0 || status != QProcess::NormalExit || out.isEmpty())
             return;
         QJsonParseError err;
         const QJsonDocument doc = QJsonDocument::fromJson(out, &err);
@@ -331,7 +464,7 @@ void MediaRemoteBackend::seedFromGet()
         child->deleteLater();
         if (m_stopping || exitCode != 0 || status != QProcess::NormalExit || out.isEmpty())
             return;
-        if (m_streamEventRevision != startRev || m_hasSeenMedia)
+        if (m_onChosenSource || m_streamEventRevision != startRev || m_hasSeenMedia)
             return;
         QJsonParseError err;
         const QJsonDocument doc = QJsonDocument::fromJson(out, &err);
@@ -356,7 +489,9 @@ void MediaRemoteBackend::handleStdout()
     while ((nl = m_stdoutBuffer.indexOf('\n')) >= 0) {
         const QByteArray line = m_stdoutBuffer.left(nl);
         m_stdoutBuffer.remove(0, nl + 1);
-        handleLine(line);
+        // The front app may be another one than the app picked here.
+        if (!m_onChosenSource)
+            handleLine(line);
     }
 }
 
@@ -512,6 +647,15 @@ double MediaRemoteBackend::computeCurrentPosition(const QJsonObject &payload,
     if (!sameSample && m_anchor.valid && m_anchor.trackKey == trackKey && playing
         && m_anchor.rate > 0.0 && std::abs(sampled - expected) < 0.3)
         pos = expected;
+    // Pausing here freezes the position on the spot. The confirmation from the player
+    // carries its own, slightly different, elapsed time: keep the position the person saw.
+    if (m_awaitingPauseConfirm && !playing && m_anchor.valid && m_anchor.trackKey == trackKey) {
+        if (std::abs(sampled - m_anchorPosition) < 3.0)
+            pos = m_anchorPosition;
+        m_awaitingPauseConfirm = false;
+    } else if (playing) {
+        m_awaitingPauseConfirm = false;
+    }
     pos = std::max(0.0, pos);
     if (hasDur && dur > 0.0)
         pos = std::min(pos, dur);
@@ -566,11 +710,16 @@ void MediaRemoteBackend::publishPayload(const QJsonObject &payload, bool hasElap
         || !qFuzzyCompare(nextDur + 1.0, m_duration + 1.0));
     const bool playChanged = (nextPlaying != m_playing);
 
+    const bool newSong = nextTitle != m_title || nextArtist != m_artist;
+    const QString shownArtwork = artwork();
     m_title = nextTitle;
     m_artist = nextArtist;
     m_album = nextAlbum;
+    if (newSong)
+        loadSavedArtwork();
     m_source = nextSource;
     m_artworkUrl = nextArtwork;
+    m_artworkHold.update(shownArtwork, songArtwork(), newSong);
     m_duration = nextDur;
     m_playing = nextPlaying;
     m_playbackRate = nextRate;
@@ -655,6 +804,9 @@ void MediaRemoteBackend::requestLyricsIfNeeded(const QString &title,
         return;
     }
 
+    if (loadSavedLyrics(cleanTitle, cleanArtist))
+        return;
+
     m_lyricsRequestId = m_lyricsProvider.fetch({cleanTitle, cleanArtist, cleanAlbum, duration});
 }
 
@@ -709,20 +861,18 @@ void MediaRemoteBackend::onLyricsResolved(quint64 requestId,
     emit lyricsChanged();
 }
 
-bool MediaRemoteBackend::loadLocalLyricsFile(const QUrl &fileUrl)
+// The person's own file for this song, unless they switched to another source.
+bool MediaRemoteBackend::loadSavedLyrics(const QString &title, const QString &artist)
 {
-    const QString localPath = fileUrl.isLocalFile() ? fileUrl.toLocalFile() : fileUrl.toString();
-    if (localPath.isEmpty())
+    if (LyricsProvider::trackOverride(title, artist).value(QStringLiteral("source")).toString()
+        != QLatin1String(SongFiles::lyricsSourceId))
         return false;
-    QFileInfo info(localPath);
-    if (!info.exists() || !info.isFile() || info.size() > 4 * 1024 * 1024)
+    QFile file(SongFiles::path(QStringLiteral("lyrics"), title, artist));
+    if (file.fileName().isEmpty() || !file.open(QIODevice::ReadOnly))
         return false;
-    QFile file(localPath);
-    if (!file.open(QIODevice::ReadOnly))
-        return false;
-    const QString text = QString::fromUtf8(file.readAll());
+    const QString name = SongFiles::name(QStringLiteral("lyrics"), title, artist);
     LyricsParser::LyricsCredits credits;
-    QVariantList lines = LyricsParser::parseLyrics(text, info.fileName(), &credits);
+    QVariantList lines = LyricsParser::parseLyrics(QString::fromUtf8(file.readAll()), name, &credits);
     if (lines.isEmpty())
         return false;
     LyricsParser::appendCreditLines(lines, credits);
@@ -732,15 +882,38 @@ bool MediaRemoteBackend::loadLocalLyricsFile(const QUrl &fileUrl)
     m_lyrics = lines;
     clearLyricsMetadata();
     m_lyricsLocal = true;
-    m_lyricsSource = info.fileName();
+    m_lyricsSource = name;
     m_lyricsWriters = credits.writers.join(QStringLiteral(", "));
     m_lyricsLoading = false;
     emit lyricsChanged();
     return true;
 }
 
+void MediaRemoteBackend::loadSavedArtwork()
+{
+    if (m_artworkProvider)
+        m_customArtworkUrl = m_artworkProvider->setCustomArtwork(
+            SongFiles::path(QStringLiteral("artwork"), m_title, m_artist));
+}
+
+void MediaRemoteBackend::songFilesChanged(const QString &kind, const QString &title, const QString &artist)
+{
+    if (!SongFiles::sameSong(title, artist, m_title, m_artist))
+        return;
+    if (kind == QLatin1String("lyrics")) {
+        m_lyricsTrackIdentity.clear();
+        m_lyricsLocal = false;
+        requestLyricsIfNeeded(m_title, m_artist, m_album, m_duration);
+    } else if (kind == QLatin1String("artwork")) {
+        loadSavedArtwork();
+        m_artworkHold.update({}, songArtwork(), false);
+        emit trackChanged();
+    }
+}
+
 void MediaRemoteBackend::publishIdle()
 {
+    const QString shownArtwork = artwork();
     m_anchor = PlaybackAnchor{};
     m_lastArtworkBase64.clear();
     if (m_artworkProvider)
@@ -758,6 +931,10 @@ void MediaRemoteBackend::publishIdle()
     m_album.clear();
     m_source.clear();
     m_artworkUrl.clear();
+    m_customArtworkUrl.clear();
+    if (m_artworkProvider)
+        m_artworkProvider->setCustomArtwork({});
+    m_artworkHold.update(shownArtwork, {}, false);
     m_lyrics.clear();
     m_duration = 0.0;
     m_position = 0.0;
@@ -801,6 +978,7 @@ void MediaRemoteBackend::play()
 #endif
     // Optimistic UI update on the same frame; MediaRemote stream confirms shortly after.
     if (!m_playing) {
+        m_awaitingPauseConfirm = false;
         m_position = livePosition();
         m_anchorPosition = m_position;
         m_playing = true;
@@ -824,6 +1002,7 @@ void MediaRemoteBackend::pause()
         m_anchorPosition = m_position;
         m_playing = false;
         m_playbackRate = 0.0;
+        m_awaitingPauseConfirm = true;
         m_clock.restart();
         emit positionChanged();
         emit playingChanged();
@@ -857,6 +1036,10 @@ void MediaRemoteBackend::sendCommand(const QString &mrCommand)
 {
     if (m_stopping || m_scriptPath.isEmpty() || m_frameworkPath.isEmpty())
         return;
+    if (m_onChosenSource) {
+        m_mediaSources->send(m_chosenSource, mrCommand);
+        return;
+    }
     auto *child = new QProcess(this);
     child->setProgram(kPerlPath);
     child->setArguments({
@@ -900,6 +1083,10 @@ void MediaRemoteBackend::pumpSeek()
         return;
     const qint64 micros = m_pendingSeekMicros;
     m_hasPendingSeek = false;
+    if (m_onChosenSource) {
+        m_mediaSources->seek(m_chosenSource, micros);
+        return;
+    }
 
     auto *child = new QProcess(this);
     m_seekProcess = child;

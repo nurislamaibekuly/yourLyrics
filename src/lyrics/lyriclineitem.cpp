@@ -26,6 +26,12 @@ constexpr double kAnimationHeadstart = 0.1;
 constexpr double kFillAccelDuration = 0.25;
 const double kWordRiseFrequency = std::sqrt(14.0);
 
+// iOS 27 motion: a 2 pt syllable lift, a 5 pt glow blur radius (sigma 2.5) and a
+// fixed 30 pt karaoke feather. The springs are the same critically damped ones.
+constexpr double kIosLift = -2.0;
+constexpr double kIosGlowSigma = 2.5;
+constexpr double kIosFeather = 30.0;
+
 inline double clamp01(double v) { return std::clamp(v, 0.0, 1.0); }
 
 // Emphasis glyph motion parameters.
@@ -36,14 +42,14 @@ double springPosition(double time, double frequency, double damping)
     return decay * (std::cos(omega * time) + (damping / omega) * std::sin(omega * time));
 }
 
-double wordRiseOffset(double elapsedMs)
+double wordRiseOffset(double elapsedMs, double peak = kWordRisePeak)
 {
     if (elapsedMs <= 0.0)
         return 0.0;
     if (elapsedMs >= kWordRiseDurationMs)
-        return kWordRisePeak;
+        return peak;
     const double rise = 1.0 - springPosition(elapsedMs / 1000.0, kWordRiseFrequency, 3.5);
-    return kWordRisePeak * rise;
+    return peak * rise;
 }
 
 double springProgress(double time, double response)
@@ -622,6 +628,14 @@ void LyricLineItem::setPronounceLatinWords(bool p)
     markLayoutDirty();
 }
 
+void LyricLineItem::setIosMotion(bool ios)
+{
+    if (m_iosMotion == ios)
+        return;
+    m_iosMotion = ios;
+    markLayoutDirty();
+}
+
 void LyricLineItem::setAnimateMotion(bool a)
 {
     if (m_animateMotion == a)
@@ -762,6 +776,16 @@ double LyricLineItem::wordFillFrontierFor(const VisualRun &run, double position)
     return 0.0;
 }
 
+// The word (checkpoint) being sung at `progress`, i.e. the last one that has started.
+const LyricLineItem::FillSegment *LyricLineItem::segmentAt(const VisualRun &run, double progress) const
+{
+    for (int i = run.segments.size() - 1; i >= 0; --i) {
+        if (progress >= run.segments[i].time)
+            return &run.segments[i];
+    }
+    return nullptr;
+}
+
 double LyricLineItem::lineFillFrontierFor(const VisualRun &run,
                                           double position,
                                           bool hasAccelWindow,
@@ -799,9 +823,8 @@ void LyricLineItem::ensureLayout()
     m_rtl = m_hasExplicitRtl ? m_explicitRtl : detectRtlDirection(fullText);
     m_arabic = containsArabic(fullText);
 
-    const auto resolvedWeight = [&](bool bg) -> QFont::Weight {
-        if (bg)
-            return QFont::DemiBold;
+    // Background vocals follow the weight setting like the lead line.
+    const auto resolvedWeight = [&](bool) -> QFont::Weight {
         if (m_fontWeight <= 450) return QFont::Normal;
         if (m_fontWeight <= 550) return QFont::Medium;
         if (m_fontWeight <= 750) return QFont::Bold;
@@ -820,7 +843,9 @@ void LyricLineItem::ensureLayout()
     const QFontMetricsF fm(font);
     const double rowHeight = m_fontSize * m_lineHeightFactor;
     m_baselineInRow = (rowHeight - (fm.ascent() + fm.descent())) * 0.5 + fm.ascent();
-    m_fadeWidth = m_fillFeather > 0.0 ? m_fillFeather : m_fontSize * kWordFadeEm;
+    m_fadeWidth = m_fillFeather > 0.0 ? m_fillFeather
+        : m_iosMotion ? kIosFeather
+        : m_fontSize * kWordFadeEm;
 
     auto applyCase = [&](const QString &s) -> QString {
         if (m_textCase == QLatin1String("uppercase"))
@@ -1255,7 +1280,9 @@ void LyricLineItem::ensureLayout()
                     pieceParams.spanDuration = std::max(hold + resp * 2.0, 3.0);
                 }
 
-                // Split into individual codepoints preserving kerning via prefix advances
+                // Split into individual codepoints. Kerning only shows in the advance of a
+                // prefix once the second letter of a pair is there, so each letter is
+                // placed back from the end of its own prefix, not at the end of the last.
                 const auto ucs = drawText.toUcs4();
                 QString prefix;
                 double prevAdv = 0.0;
@@ -1264,18 +1291,21 @@ void LyricLineItem::ensureLayout()
                     const QString ch = QString::fromUcs4(&cp, 1);
                     prefix += ch;
                     const double nextAdv = fm.horizontalAdvance(prefix);
-                    const double chW = std::max(0.0, nextAdv - prevAdv);
+                    const double step = std::max(0.0, nextAdv - prevAdv);
+                    // Marks that sit on the letter before them have no width of their own.
+                    const double chW = step > 0.0 && !QChar::isMark(cp) ? fm.horizontalAdvance(ch) : step;
+                    const double chX = nextAdv - chW;
                     if (!QChar::isSpace(cp)) {
                         const int globalCharIdx = charOffset + localCharIdx;
                         GlyphPiece p;
                         p.text = ch;
                         p.wordIndex = wi;
                         p.runIndex = runIdx;
-                        p.x = cursorX + prevAdv;
+                        p.x = cursorX + chX;
                         p.y = rowY;
                         p.width = chW;
                         p.height = rowHeight;
-                        p.runOffset = cursorX + prevAdv;
+                        p.runOffset = cursorX + chX;
                         p.rtl = w.rtl;
                         p.hasCharMotion = true;
                         p.wordStart = w.start;
@@ -1547,9 +1577,8 @@ void LyricLineItem::ensureAtlas()
         return;
     }
 
-    const auto resolvedWeight = [&](bool bg) -> QFont::Weight {
-        if (bg)
-            return QFont::DemiBold;
+    // Background vocals follow the weight setting like the lead line.
+    const auto resolvedWeight = [&](bool) -> QFont::Weight {
         if (m_fontWeight <= 450) return QFont::Normal;
         if (m_fontWeight <= 550) return QFont::Medium;
         if (m_fontWeight <= 750) return QFont::Bold;
@@ -1580,7 +1609,9 @@ void LyricLineItem::ensureAtlas()
     // Shelf-pack all pieces (plus pre-blurred glow sprites) into one Retina atlas
     const double dpr = m_dpr;
     const int glyphPadPx = static_cast<int>(std::ceil(4.0 * dpr));
-    const double glowSigmaCss = m_fontSize * 0.14; // matches CSS 0.28em shadow blur radius
+    const double glowSigmaCss = m_iosMotion
+        ? kIosGlowSigma
+        : m_fontSize * 0.14; // matches CSS 0.28em shadow blur radius
     const int glowPadPx = static_cast<int>(std::ceil(glowSigmaCss * 2.8 * dpr));
     const int maxAtlasW = std::max(512, static_cast<int>(std::ceil(std::max(m_lineWidth, 640.0) * dpr)));
 
@@ -1778,7 +1809,52 @@ double LyricLineItem::updatePlayback(double position,
     //    When a line deactivates, ease words smoothly back to rest (never teleporting!).
     const double effPos = position + kAnimationHeadstart;
     const double clampedDt = std::clamp(dt, 0.0, 0.05);
+
+    // Paused mid-word: the fill carries on at the song's own pace until that word ends,
+    // as if playback never stopped. Playing again never pulls it back: it is held until
+    // the song's own fill catches up.
+    if (!active) {
+        m_pauseElapsed = 0.0;
+        m_heldFrontier.clear();
+        m_heldSegTime.clear();
+    } else {
+        if (m_heldFrontier.size() != m_runs.size()) {
+            m_heldFrontier = QVector<double>(m_runs.size(), 0.0);
+            m_heldSegTime = QVector<double>(m_runs.size(), -1.0);
+        }
+        const double progress = position + kAnimationHeadstart;
+        if (m_paused)
+            m_pauseElapsed += clampedDt;
+        else
+            m_pauseElapsed = 0.0;
+        for (int r = 0; r < m_runs.size(); ++r) {
+            const FillSegment *seg = segmentAt(m_runs[r], progress);
+            if (!seg) {
+                m_heldSegTime[r] = -1.0;
+                continue;
+            }
+            if (m_paused) {
+                const double endTime = seg->time + seg->duration;
+                const double reach = std::min(progress + m_pauseElapsed, endTime);
+                const double held = wordFillFrontierFor(m_runs[r], reach);
+                frontiers[r] = std::max(frontiers[r], held);
+                m_heldFrontier[r] = frontiers[r];
+                m_heldSegTime[r] = seg->time;
+                if (progress + m_pauseElapsed < endTime)
+                    m_hasSettlingMotion = true;
+            } else if (m_heldSegTime[r] == seg->time) {
+                frontiers[r] = std::max(frontiers[r], m_heldFrontier[r]);
+            } else {
+                m_heldSegTime[r] = -1.0;
+            }
+        }
+    }
     const double settleDecay = clampedDt > 0.0 ? std::exp(-clampedDt / 0.28) : 1.0;
+    const double liftPeak = m_iosMotion ? kIosLift : kWordRisePeak;
+    // Word lift after its start, in points (negative is up).
+    const auto riseOffset = [liftPeak](double elapsedMs) {
+        return wordRiseOffset(elapsedMs, liftPeak);
+    };
 
     for (auto &p : m_pieces) {
         if (p.isPronunciation) {
@@ -1794,7 +1870,7 @@ double LyricLineItem::updatePlayback(double position,
             if (m_animatePronunciation) {
                 if (active) {
                     const double elapsedMs = (effPos - p.pronStart) * 1000.0;
-                    dy = elapsedMs <= 0.0 ? 0.0 : wordRiseOffset(elapsedMs);
+                    dy = elapsedMs <= 0.0 ? 0.0 : riseOffset(elapsedMs);
                 } else {
                     dy = p.dy * settleDecay;
                     if (std::abs(dy) < 0.015)
@@ -1837,7 +1913,7 @@ double LyricLineItem::updatePlayback(double position,
             glowOp = 0.0;
             const double elapsedMs = (effPos - p.wordStart) * 1000.0;
             if (!p.hasCharMotion || !p.params.valid) {
-                dy = elapsedMs <= 0.0 ? 0.0 : wordRiseOffset(elapsedMs);
+                dy = elapsedMs <= 0.0 ? 0.0 : riseOffset(elapsedMs);
             } else {
                 const EmphasisParams &ep = p.params;
                 const double spanMs = ep.spanDuration * 1000.0;
@@ -1850,7 +1926,7 @@ double LyricLineItem::updatePlayback(double position,
                 }
 
                 if (local >= spanMs) {
-                    dy = kWordRisePeak;
+                    dy = liftPeak;
                 } else if (local > 0.0) {
                     const double time = local / 1000.0;
                     const double s0 = springProgress(time, ep.response);
@@ -1860,7 +1936,7 @@ double LyricLineItem::updatePlayback(double position,
                     scale = (ep.scaleDelta > 0.0 && pulse > 0.0)
                         ? std::pow(1.0 + ep.scaleDelta, pulse)
                         : 1.0;
-                    dy = kWordRisePeak * (s11 + ep.liftExtra * pulse);
+                    dy = liftPeak * (s11 + ep.liftExtra * pulse);
                     dx = p.charOffset * ep.scaleDelta * pulse * p.avgAdvance;
                 }
             }

@@ -5,6 +5,7 @@
 #include <QDebug>
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
 #include <QStandardPaths>
@@ -198,6 +199,24 @@ void WindowsMediaSession::command(const QString &action)
     enqueue({{QStringLiteral("action"), action}});
 }
 
+void WindowsMediaSession::follow(const QString &id)
+{
+    if (m_followed == id)
+        return;
+    m_followed = id;
+    // Commands still waiting were meant for the app shown so far.
+    m_commands.clear();
+    refresh();
+}
+
+void WindowsMediaSession::setWatching(bool watching)
+{
+    m_watching = watching;
+    m_sourcesAge.invalidate();
+    if (watching)
+        refresh();
+}
+
 void WindowsMediaSession::seek(double seconds)
 {
     const auto actionKey = QStringLiteral("action");
@@ -226,6 +245,13 @@ void WindowsMediaSession::sendNext()
     } else if (m_infoRequested) {
         m_infoRequested = false;
         request.insert(QStringLiteral("action"), QStringLiteral("info"));
+        if (!m_followed.isEmpty())
+            request.insert(QStringLiteral("follow"), m_followed);
+        // Listing every app asks each of them for its song, so once a second is plenty.
+        if (m_watching && (!m_sourcesAge.isValid() || m_sourcesAge.elapsed() >= 1000)) {
+            m_sourcesAge.start();
+            request.insert(QStringLiteral("sources"), true);
+        }
     } else {
         return;
     }
@@ -299,6 +325,12 @@ void WindowsMediaSession::receive(const QJsonObject &frame)
 
     m_infoError.clear();
     m_staleTimer.stop();
+    if (m_watching && frame.contains(QStringLiteral("sources"))) {
+        // PowerShell writes a list of one as the entry itself.
+        const QJsonValue listed = frame.value(QStringLiteral("sources"));
+        const QJsonArray sources = listed.isObject() ? QJsonArray{listed} : listed.toArray();
+        emit sourcesChanged(sources.toVariantList());
+    }
     QJsonObject payload;
     const QString title = frame.value(QStringLiteral("title")).toString().trimmed();
     if (frame.value(QStringLiteral("active")).toBool() && !title.isEmpty()) {

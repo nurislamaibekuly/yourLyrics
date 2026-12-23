@@ -44,6 +44,8 @@ class LyricLineItem : public QQuickItem
     Q_PROPERTY(bool swapPronunciation READ swapPronunciation WRITE setSwapPronunciation NOTIFY layoutChanged)
     Q_PROPERTY(bool compactPronunciation READ compactPronunciation WRITE setCompactPronunciation NOTIFY layoutChanged)
     Q_PROPERTY(bool pronounceLatinWords READ pronounceLatinWords WRITE setPronounceLatinWords NOTIFY layoutChanged)
+    // "iOS 27" word motion: a 2 pt lift, a fixed 5 pt glow and a fixed 30 pt feather.
+    Q_PROPERTY(bool iosMotion READ iosMotion WRITE setIosMotion NOTIFY layoutChanged)
     Q_PROPERTY(bool animateMotion READ animateMotion WRITE setAnimateMotion NOTIFY animateMotionChanged)
     Q_PROPERTY(bool animatePronunciation READ animatePronunciation WRITE setAnimatePronunciation NOTIFY animatePronunciationChanged)
     Q_PROPERTY(bool wordPronunciationActive READ wordPronunciationActive NOTIFY wordPronunciationActiveChanged)
@@ -117,6 +119,9 @@ public:
     bool pronounceLatinWords() const { return m_pronounceLatinWords; }
     void setPronounceLatinWords(bool p);
 
+    bool iosMotion() const { return m_iosMotion; }
+    void setIosMotion(bool ios);
+
     bool animateMotion() const { return m_animateMotion; }
     void setAnimateMotion(bool a);
 
@@ -136,6 +141,8 @@ public:
                           double accelStart,
                           double accelEnd);
     bool hasSettlingMotion() const { return m_hasSettlingMotion; }
+    // While paused, the word being sung keeps filling to its end at the song's pace.
+    void setPaused(bool paused) { m_paused = paused; }
 
     // Drives the fill from QML for standalone previews (no LyricsSpringEngine).
     Q_INVOKABLE void previewPlayback(double position, double dt, double brightAlpha, double darkAlpha, bool active)
@@ -242,6 +249,7 @@ private:
     void ensureLayout();
     void ensureAtlas();
     void buildSegmentsForRun(VisualRun &run, const QVector<WordData> &activeWords, const QVector<int> &wordLengths);
+    const FillSegment *segmentAt(const VisualRun &run, double progress) const;
     double wordFillFrontierFor(const VisualRun &run, double position) const;
     double lineFillFrontierFor(const VisualRun &run,
                                double position,
@@ -260,6 +268,7 @@ private:
     bool m_compactPronunciation = true;
     bool m_pronounceLatinWords = true;
     bool m_animateMotion = true;
+    bool m_iosMotion = false;
     bool m_animatePronunciation = false;
     bool m_hasWordPronunciation = false;
     double m_pronBaselineInRow = 0.0;
@@ -290,6 +299,11 @@ private:
     bool m_atlasTextureDirty = true;
     bool m_geomDirty = true;
     bool m_hasSettlingMotion = false;
+    bool m_paused = false;
+    // Paused mid-word: the fill keeps going at the song's pace until the word ends.
+    double m_pauseElapsed = 0.0;
+    QVector<double> m_heldFrontier; // per row: where that fill got to
+    QVector<double> m_heldSegTime;  // per row: the word it belongs to
     double m_baselineInRow = 0.0;
     double m_bakedFontSize = 0.0;
     QTimer m_atlasDebounce;

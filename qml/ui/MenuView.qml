@@ -2,9 +2,12 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Effects
+import QtQuick.Shapes
+import "../player"
 import "../solarium"
 import "../solarium/SolariumSprings.js" as Springs
 import "../solarium/MenuMorph.js" as MenuMorph
+import "../solarium/Popover.js" as Popover
 
 // Dual-mode pull-down menu porting both:
 // 1. Solarium Liquid Glass MenuView (2-blob droplet morph via MenuMorph.js)
@@ -16,7 +19,23 @@ Item {
     property Item backdropSource: null
     property bool liquidGlass: true
     property string menuTheme: "dark" // "dark" | "light"
-    property real menuWidth: liquidGlass ? 228 : 200
+    // Set for one opening through openAt's options: something above the rows, and roomier rows.
+    property Component header: null
+    property real headerHeight: 0
+    property real rowHeight: 44
+    property real wideWidth: 0
+    // Grows out of its button in one piece and dissolves in place, instead of the droplet.
+    property bool popover: false
+    property real livePopGlass: 1
+    property real livePopBody: 1
+    property real liveHaze: 0 // how far the page around it is out of focus
+    property real minFrost: 0 // how clear the glass may be at most, 0 to 1
+    property real menuWidth: wideWidth > 0 ? wideWidth : liquidGlass ? 228 : 200
+    readonly property real rowsTop: (liquidGlass ? 12 : 0) + headerHeight
+    // New rows fade in where the old ones were.
+    property real swapAlpha: 1
+    NumberAnimation { id: swapFade; target: root; property: "swapAlpha"; from: 0; to: 1; duration: 220; easing.type: Easing.OutCubic }
+    property rect anchorRect
     property real gap: liquidGlass ? 0 : 8
     property real edge: liquidGlass ? 12 : 8
     property real menuRadius: liquidGlass ? 32 : 14
@@ -116,7 +135,10 @@ Item {
 
     function applySolariumVisual() {
         if (!morphState || !morphGeo) return
-        const v = MenuMorph.sampleVisual(morphState, morphGeo, alignMode, isAbove)
+        const v = popover ? Popover.sample(morphState) : MenuMorph.sampleVisual(morphState, morphGeo, alignMode, isAbove)
+        livePopGlass = popover ? v.glass : 1
+        livePopBody = popover ? v.body : 1
+        liveHaze = popover ? v.haze : 0
         livePlatterX = v.platterX
         livePlatterY = v.platterY
         livePlatterW = v.platterW
@@ -149,17 +171,30 @@ Item {
     }
 
     function computeMenuHeight() {
-        let h = liquidGlass ? 24 : 0
+        let h = (liquidGlass ? 24 : 0) + headerHeight
         const list = items || []
         for (let i = 0; i < list.length; ++i) {
-            h += list[i].separator ? (liquidGlass ? 12 : 7) : 44
+            h += list[i].separator ? (liquidGlass ? 12 : 7) : rowHeight
             if (liquidGlass && i > 0) h += 2
         }
         return Math.max(44, h)
     }
 
-    function openAt(triggerItem, menuItems, preferredPlacement, morphSourceItem) {
+    function applyOptions(options) {
+        header = options && options.header || null
+        headerHeight = options && options.headerHeight || 0
+        rowHeight = options && options.rowHeight || 44
+        wideWidth = options && options.width || 0
+        minFrost = options && options.frost || 0
+        popover = Boolean(options && options.popover)
+    }
+
+    // options: { header, headerHeight, rowHeight, width, frost, popover }
+    function openAt(triggerItem, menuItems, preferredPlacement, morphSourceItem, options) {
         if (!triggerItem) return
+        applyOptions(options)
+        swapFade.stop()
+        swapAlpha = 1
         restoreMorphSource()
         selectDelayTimer.stop()
         pendingCallback = null
@@ -176,10 +211,74 @@ Item {
 
         const tl = triggerItem.mapToItem(root, 0, 0)
         const tr = triggerItem.mapToItem(root, triggerItem.width, triggerItem.height)
-        const tL = tl.x
-        const tT = tl.y
-        const tR = tr.x
-        const tB = tr.y
+        anchorRect = Qt.rect(tl.x, tl.y, tr.x - tl.x, tr.y - tl.y)
+        placeAtAnchor()
+
+        animElapsed = 0.0
+        animSettled = false
+        menuGlass.resetPress()
+        if (liquidGlass) {
+            morphState = popover ? Popover.open(morphGeo) : MenuMorph.init(morphGeo, null, true)
+            solariumTransitioning = true
+            applySolariumVisual()
+        } else {
+            animScale = startScale
+            animMenuOpacity = 0.0
+            animItemsOpacity = 0.0
+            animShadeOpacity = 0.0
+        }
+        menuState = "open"
+        menuGlass.syncSourceRect()
+        console.log("[menu] open placement=" + placement + " liquidGlass=" + liquidGlass + " trigger=" + Math.round(anchorRect.x) + "," + Math.round(anchorRect.y) + " " + Math.round(anchorRect.width) + "x" + Math.round(anchorRect.height) + " -> menu=" + Math.round(menuX) + "," + Math.round(menuY) + " " + Math.round(menuWidth) + "x" + Math.round(targetMenuHeight))
+    }
+
+    // Other rows in the open menu, which grows or shrinks to fit them. With options it turns
+    // into another menu; without, it keeps its header and width.
+    function replaceItems(menuItems, options) {
+        if (menuState !== "open") return
+        const from = Qt.rect(menuX, menuY, menuWidth, targetMenuHeight)
+        if (options !== undefined) {
+            applyOptions(options)
+            activeIndex = -1
+            swapFade.restart()
+        }
+        items = menuItems
+        placeAtAnchor(options === undefined)
+        if (from.x === menuX && from.y === menuY && from.width === menuWidth && from.height === targetMenuHeight)
+            return
+        if (!liquidGlass || !morphState) return
+        if (popover) {
+            const live = Qt.rect(livePlatterX, livePlatterY, livePlatterW, livePlatterH)
+            morphState = Popover.resize(options === undefined ? morphState : Popover.shown(live, livePlatterR), morphGeo)
+            restoreMorphSource()
+            startTransition()
+            return
+        }
+        const s = morphState
+        const move = function (spring, target) { Springs.retargetAnalyticalSpring(spring, target, 0.35, 0.86) }
+        s.menuR = Math.min(menuRadius, Math.min(menuWidth, targetMenuHeight) * 0.5)
+        move(s.platterCX, menuX + menuWidth * 0.5)
+        move(s.platterCY, menuY + targetMenuHeight * 0.5)
+        move(s.platterW, menuWidth)
+        move(s.platterH, targetMenuHeight)
+        if (s.released) move(s.platterR, s.menuR)
+        startTransition()
+    }
+
+    function startTransition() {
+        animElapsed = 0.0
+        animSettled = false
+        solariumTransitioning = true
+        applySolariumVisual()
+        menuGlass.syncSourceRect()
+    }
+
+    // Works out where the menu goes for its current rows.
+    function placeAtAnchor(keepSide) {
+        const tL = anchorRect.x
+        const tT = anchorRect.y
+        const tR = tL + anchorRect.width
+        const tB = tT + anchorRect.height
         const tW = Math.max(16, tR - tL)
         const tH = Math.max(16, tB - tT)
 
@@ -195,14 +294,16 @@ Item {
         alignMode = align
 
         let above = vert === "top"
+        const gap = popover ? 10 : root.gap
         const fitsBelow = tB + gap + h <= bh - edge
         const fitsAbove = tT - gap - h >= edge
         if (!above && !fitsBelow && fitsAbove) above = true
         else if (above && !fitsAbove && fitsBelow) above = false
+        if (keepSide) above = isAbove
         isAbove = above
 
-        const left = Springs.clamp(align === "start" ? tL : (tR - w), edge, Math.max(edge, bw - w - edge))
-        const top = liquidGlass
+        const left = Springs.clamp(align === "start" ? tL : align === "center" ? (tL + tR - w) * 0.5 : (tR - w), edge, Math.max(edge, bw - w - edge))
+        const top = liquidGlass && !popover
             ? Springs.clamp(above ? (tB - h) : tT, edge, Math.max(edge, bh - h - edge))
             : Springs.clamp(above ? (tT - gap - h) : (tB + gap), edge, Math.max(edge, bh - h - edge))
 
@@ -213,30 +314,14 @@ Item {
 
         const fromObj = { left: tL, top: tT, width: tW, height: tH, radius: Math.min(tW, tH) * 0.5 }
         const toObj = { left: left, top: top, width: w, height: h, radius: menuRadius }
-        const padX = Math.max(24, (toObj.left - fromObj.left) + 12, (fromObj.left + fromObj.width) - (toObj.left + toObj.width) + 12)
-        const padY = Math.max(40, (toObj.top - fromObj.top) + 12, (fromObj.top + fromObj.height) - (toObj.top + toObj.height) + 12)
+        const spare = popover ? 40 : 0
+        const padX = spare + Math.max(24, (toObj.left - fromObj.left) + 12, (fromObj.left + fromObj.width) - (toObj.left + toObj.width) + 12)
+        const padY = spare + Math.max(40, (toObj.top - fromObj.top) + 12, (fromObj.top + fromObj.height) - (toObj.top + toObj.height) + 12)
         surfX = toObj.left - padX
         surfY = toObj.top - padY
         surfW = Math.ceil(toObj.width + padX * 2)
         surfH = Math.ceil(toObj.height + padY * 2)
         morphGeo = { from: fromObj, to: toObj }
-
-        animElapsed = 0.0
-        animSettled = false
-        menuGlass.resetPress()
-        if (liquidGlass) {
-            morphState = MenuMorph.init(morphGeo, null, true)
-            solariumTransitioning = true
-            applySolariumVisual()
-        } else {
-            animScale = startScale
-            animMenuOpacity = 0.0
-            animItemsOpacity = 0.0
-            animShadeOpacity = 0.0
-        }
-        menuState = "open"
-        menuGlass.syncSourceRect()
-        console.log("[menu] open placement=" + placement + " liquidGlass=" + liquidGlass + " trigger=" + Math.round(tL) + "," + Math.round(tT) + " " + Math.round(tW) + "x" + Math.round(tH) + " -> menu=" + Math.round(left) + "," + Math.round(top) + " " + Math.round(w) + "x" + Math.round(h))
     }
 
     function close() {
@@ -248,7 +333,8 @@ Item {
         animSettled = false
         activeIndex = -1
         if (liquidGlass) {
-            morphState = MenuMorph.init(morphGeo, morphState, false)
+            if (popover) Popover.close(morphState)
+            else morphState = MenuMorph.init(morphGeo, morphState, false)
             solariumTransitioning = true
             applySolariumVisual()
         } else {
@@ -265,10 +351,10 @@ Item {
         const ly = ry - menuY
         if (lx < 0 || lx > menuWidth || ly < 0 || ly > targetMenuHeight)
             return -1
-        let cy = liquidGlass ? 12 : 0
+        let cy = rowsTop
         const list = items || []
         for (let i = 0; i < list.length; ++i) {
-            const ih = list[i].separator ? (liquidGlass ? 12 : 7) : 44
+            const ih = list[i].separator ? (liquidGlass ? 12 : 7) : rowHeight
             if (ly >= cy && ly < cy + ih)
                 return (!list[i].separator && !list[i].disabled) ? i : -1
             cy += ih + (liquidGlass ? 2 : 0)
@@ -325,6 +411,11 @@ Item {
         if (!entry || entry.separator || entry.disabled)
             return
         console.log("[menu] select idx=" + idx + " label=" + (entry.label || ""))
+        if (entry.stay) {
+            // Turns this menu into the next one instead of closing it.
+            entry.onSelect()
+            return
+        }
         activeIndex = idx
         pendingCallback = entry.onSelect || null
         selectDelayTimer.restart()
@@ -362,7 +453,7 @@ Item {
             root.animElapsed += dt
 
             if (root.liquidGlass) {
-                const done = MenuMorph.step(root.morphState, root.morphGeo, dt)
+                const done = root.popover ? Popover.step(root.morphState, dt) : MenuMorph.step(root.morphState, root.morphGeo, dt)
                 root.applySolariumVisual()
                 menuGlass.syncSourceRect()
                 if (done || root.animElapsed > 1.5) {
@@ -376,6 +467,9 @@ Item {
                         root.livePlatterW = root.menuWidth
                         root.livePlatterH = root.targetMenuHeight
                         root.livePlatterR = Math.min(root.menuRadius, Math.min(root.menuWidth, root.targetMenuHeight) * 0.5)
+                        root.liveHaze = root.popover ? 1 : 0
+                        root.livePopGlass = 1
+                        root.livePopBody = 1
                         root.liveUnionWeight = 0
                         root.liveSmoothPx = 0
                         root.liveContentAlpha = 1.0
@@ -430,6 +524,40 @@ Item {
     }
 
     // Fixed-geometry menu host (zero layout reflow during Solarium 2-blob morph)
+    // The page right around a popover goes out of focus.
+    Item {
+        id: haze
+        readonly property real margin: 52
+        x: root.menuX - margin
+        y: root.menuY - margin
+        width: root.menuWidth + margin * 2
+        height: root.targetMenuHeight + margin * 2
+        visible: root.liquidGlass && root.popover && root.liveHaze > 0.01 && root.backdropSource !== null
+        layer.enabled: visible
+        layer.effect: ShaderEffect {
+            property vector2d size: Qt.vector2d(haze.width, haze.height)
+            property real margin: haze.margin
+            property real radius: root.menuRadius
+            property real full: 20
+            opacity: Math.min(1, root.liveHaze * 5)
+            fragmentShader: "qrc:/shaders/soft_region.frag.qsb"
+        }
+        ShaderEffectSource {
+            anchors.fill: parent
+            sourceItem: haze.visible ? root.backdropSource : null
+            sourceRect: Qt.rect(haze.x, haze.y, haze.width, haze.height)
+            live: haze.visible
+            smooth: true
+            layer.enabled: haze.visible
+            layer.effect: MultiEffect {
+                blurEnabled: true
+                blurMax: 16
+                blur: root.liveHaze
+                autoPaddingEnabled: false
+            }
+        }
+    }
+
     Item {
         id: menuCard
         x: root.menuX
@@ -479,6 +607,7 @@ Item {
             visible: root.liquidGlass && root.backdropSource !== null
             backdropSource: root.backdropSource
             material: "regular"
+            glassAppearance: Math.max(appSettings.glassAppearance, root.minFrost)
             dark: root.isDark
             useCustomShapes: true
             primaryOffset: Qt.vector2d(root.livePlatterX - root.surfX, root.livePlatterY - root.surfY)
@@ -489,7 +618,8 @@ Item {
             auxRadius: root.liveAuxR
             auxOpacity: root.liveUnionWeight
             smoothK: root.liveSmoothPx
-            glassOpacity: Math.max(root.liveContentAlpha, root.liveUnionWeight)
+            body: root.livePopBody
+            glassOpacity: root.popover ? root.livePopGlass : Math.max(root.liveContentAlpha, root.liveUnionWeight)
             capturePad: 24
             menuTouchPhysics: true
             menuAnchorY: Springs.clamp(root.originY / Math.max(1, root.targetMenuHeight), 0.0, 1.0)
@@ -598,7 +728,7 @@ Item {
                     topPadding: root.liquidGlass ? 12 : 0
                     bottomPadding: root.liquidGlass ? 12 : 0
                     spacing: root.liquidGlass ? 2 : 0
-                    opacity: root.liquidGlass ? root.liveContentAlpha : root.animItemsOpacity
+                    opacity: (root.liquidGlass ? root.liveContentAlpha : root.animItemsOpacity) * root.swapAlpha
 
                     transform: Scale {
                         origin.x: itemColumn.width * 0.5
@@ -606,6 +736,15 @@ Item {
                         xScale: root.liquidGlass ? root.liveContentScale : 1.0
                         yScale: root.liquidGlass ? root.liveContentScale : 1.0
                     }
+
+                Loader {
+                    width: itemColumn.width
+                    // The column also puts its spacing after this one.
+                    height: root.headerHeight - itemColumn.spacing
+                    active: root.header !== null
+                    visible: active
+                    sourceComponent: root.header
+                }
 
                 Repeater {
                     model: root.items
@@ -618,12 +757,15 @@ Item {
                         readonly property bool isSep: Boolean(modelData.separator)
                         readonly property bool isDestructive: Boolean(modelData.destructive)
                         readonly property bool isDisabled: Boolean(modelData.disabled)
+                        readonly property bool isChecked: Boolean(modelData.checked)
+                        readonly property color ink: isDestructive ? root.dangerColor
+                            : isChecked ? (root.isDark ? "#121214" : "#ffffff") : root.inkColor
                         readonly property bool prevIsSep: index > 0 && Boolean(root.items[index - 1].separator)
                         readonly property bool highlighted: !isSep && !isDisabled
                             && (root.activeIndex === index || rowMouse.containsMouse)
 
                         width: itemColumn.width
-                        height: isSep ? (root.liquidGlass ? 12 : 7) : 44
+                        height: isSep ? (root.liquidGlass ? 12 : 7) : root.rowHeight
                         opacity: isDisabled ? 0.35 : 1.0
 
                         Rectangle {
@@ -657,7 +799,9 @@ Item {
                             anchors.leftMargin: root.liquidGlass ? 12 : 0
                             anchors.rightMargin: root.liquidGlass ? 12 : 0
                             radius: root.liquidGlass ? height * 0.5 : 0
-                            color: rowItem.highlighted ? root.hoverColor : "transparent"
+                            // A checked row stands out, like the chosen one in the system's own pickers.
+                            color: rowItem.isChecked ? (root.isDark ? "#e8ffffff" : "#d9000000")
+                                : rowItem.highlighted ? root.hoverColor : "transparent"
                             border.width: (root.liquidGlass && rowItem.highlighted) ? 0.5 : 0
                             border.pixelAligned: false
                             border.color: "#33ffffff"
@@ -671,16 +815,99 @@ Item {
                             anchors.rightMargin: root.liquidGlass ? 26 : 16
                             spacing: 12
 
-                            Text {
-                                width: parent.width - (rowIcon.visible ? (rowIcon.width + 12) : 0)
+                            // A picture before the text: an app's own icon, or a symbol.
+                            Item {
+                                id: rowPicture
+                                visible: Boolean(rowItem.modelData.image || rowItem.modelData.symbol)
+                                width: 30
+                                height: 30
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: rowItem.modelData.label || ""
-                                color: rowItem.isDestructive ? root.dangerColor : root.inkColor
-                                font.family: root.theme.fontFamily
-                                font.pixelSize: root.liquidGlass ? 15 : 16
-                                font.weight: root.liquidGlass ? Font.Medium : Font.Normal
-                                font.letterSpacing: root.liquidGlass ? -0.18 : -0.41
-                                elide: Text.ElideRight
+                                Image {
+                                    id: appIcon
+                                    anchors.fill: parent
+                                    source: rowItem.modelData.image || ""
+                                    sourceSize: Qt.size(90, 90)
+                                    smooth: true
+                                    mipmap: true
+                                    visible: status === Image.Ready
+                                }
+                                Image {
+                                    anchors.centerIn: parent
+                                    width: 20
+                                    height: 20
+                                    source: rowItem.modelData.symbol || ""
+                                    sourceSize: Qt.size(60, 60)
+                                    fillMode: Image.PreserveAspectFit
+                                    smooth: true
+                                    visible: !appIcon.visible
+                                    layer.enabled: visible
+                                    layer.smooth: true
+                                    layer.effect: MultiEffect {
+                                        brightness: 1.0
+                                        colorization: 1.0
+                                        colorizationColor: rowItem.ink
+                                    }
+                                }
+                            }
+
+                            Column {
+                                width: parent.width - (rowIcon.visible ? (rowIcon.width + 12) : 0)
+                                    - (rowPicture.visible ? (rowPicture.width + 12) : 0)
+                                    - (checkMark.visible ? (checkMark.width + 12) : 0)
+                                    - (rowBars.visible ? (rowBars.width + 12) : 0)
+                                anchors.verticalCenter: parent.verticalCenter
+                                spacing: 1
+                                Text {
+                                    width: parent.width
+                                    text: rowItem.modelData.label || ""
+                                    color: rowItem.ink
+                                    font.family: root.theme.fontFamily
+                                    font.pixelSize: root.liquidGlass ? 15 : 16
+                                    font.weight: root.liquidGlass ? Font.Medium : Font.Normal
+                                    font.letterSpacing: root.liquidGlass ? -0.18 : -0.41
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    width: parent.width
+                                    visible: text.length > 0
+                                    text: rowItem.modelData.detail || ""
+                                    color: rowItem.ink
+                                    opacity: 0.6
+                                    font.family: root.theme.fontFamily
+                                    font.pixelSize: 12
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            PlayingBars {
+                                id: rowBars
+                                visible: Boolean(rowItem.modelData.playing)
+                                playing: visible
+                                anchors.verticalCenter: parent.verticalCenter
+                                height: 12
+                                barWidth: 1.6
+                                spacing: 1.6
+                                color: rowItem.ink
+                                opacity: 0.6
+                            }
+
+                            Shape {
+                                id: checkMark
+                                visible: rowItem.isChecked
+                                width: 14
+                                height: 12
+                                anchors.verticalCenter: parent.verticalCenter
+                                preferredRendererType: Shape.CurveRenderer
+                                ShapePath {
+                                    strokeColor: rowItem.ink
+                                    strokeWidth: 2
+                                    fillColor: "transparent"
+                                    capStyle: ShapePath.RoundCap
+                                    joinStyle: ShapePath.RoundJoin
+                                    startX: 1.5; startY: 6.5
+                                    PathLine { x: 5.2; y: 10.3 }
+                                    PathLine { x: 12.5; y: 1.6 }
+                                }
                             }
 
                             Image {

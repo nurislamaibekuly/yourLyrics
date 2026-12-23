@@ -23,7 +23,12 @@
 
 namespace {
 
+#ifdef YOURLYRICS_INSIDER_FEED
+// Insider builds update from their own list, in the same format (scripts/insider/).
+constexpr const char *kReleasesApi = YOURLYRICS_INSIDER_FEED;
+#else
 constexpr const char *kReleasesApi = "https://api.github.com/repos/nurislamaibekuly/yourLyrics/releases/latest";
+#endif
 constexpr const char *kUserAgent = "yourLyrics (https://github.com/nurislamaibekuly/yourLyrics)";
 constexpr int kTimeoutMs = 8000;
 

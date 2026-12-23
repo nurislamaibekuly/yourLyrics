@@ -3,7 +3,7 @@
 #include <QImage>
 #include <QList>
 #include <QMutex>
-#include <QPair>
+#include <QByteArray>
 #include <QQuickImageProvider>
 
 // Thread-safe in-memory image provider ("image://artwork/<rev>") that decodes
@@ -20,13 +20,28 @@ public:
     // or empty string if decoding fails.
     QString setArtworkBytes(const QByteArray &bytes);
     void clear();
+    // Shows the person's own cover instead of the player's until called with an empty path.
+    // Returns its image:// URL, or an empty string.
+    QString setCustomArtwork(const QString &path);
     QImage currentImage() const;
+    static QImage decode(const QByteArray &bytes);
+    // Which side of a wide window this cover should touch: -1 left, 1 right, 0 neither.
+    double lean(const QString &url) const;
+    static double leanOf(const QImage &image);
 
 private:
-    static QImage decodeNativeImage(const QByteArray &bytes);
-
     mutable QMutex m_mutex;
     QImage m_current;
-    QList<QPair<quint64, QImage>> m_history;
+    QImage m_custom;
+    struct Stored {
+        quint64 revision;
+        QByteArray hash;
+        QImage image;
+        double lean = 0;
+    };
+    // The same cover keeps its URL, so songs of one album don't reload it.
+    const Stored *find(const QByteArray &hash) const;
+    QString store(const QByteArray &hash, const QImage &image, double lean);
+    QList<Stored> m_history;
     quint64 m_revision = 0;
 };

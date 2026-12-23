@@ -38,7 +38,9 @@ def component_for(platform: str, rel: str) -> str:
         if rel.lower() == "yourlyrics.exe":
             return "app"
         return "runtime"
-    # Linux ships only the app and its asset library.
+    # Linux ships the app, its asset library and what Sing mode needs.
+    if rel.startswith(("libonnxruntime.so", "onnxruntime-")):
+        return "runtime"
     if os.path.basename(rel).startswith("libyourLyricsSharedAssets.so"):
         return "assets"
     return "app"

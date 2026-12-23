@@ -32,12 +32,62 @@ Item {
     readonly property bool active: animate && overflows && visible && width > 0
     readonly property real fade: overflows ? Math.max(0, Math.min(width / 2, inset)) : 0
 
+    // Names what the text belongs to (the song). When it changes, the old text lifts away
+    // and the new one rises in; other changes to the text show at once.
+    property string changeKey: ""
+    property int changeDelay: 0
+    property string shownText: ""
+    property string shownKey: ""
+    property real changeFade: 1
+    property real changeShift: 0
+
+    function applyText() {
+        if (changeAnim.running && !changeAnim.swapped)
+            return // still leaving; the latest text comes in after
+        if (changeKey === shownKey || shownText === text || !visible) {
+            shownKey = changeKey
+            shownText = text
+            return
+        }
+        changeAnim.swapped = false
+        changeAnim.restart()
+    }
+    onChangeKeyChanged: Qt.callLater(applyText)
+    Component.onCompleted: {
+        shownKey = changeKey
+        shownText = text
+    }
+
+    SequentialAnimation {
+        id: changeAnim
+        property bool swapped: false
+        ParallelAnimation {
+            NumberAnimation { target: root; property: "changeFade"; to: 0; duration: 190; easing.type: Easing.InSine }
+            NumberAnimation { target: root; property: "changeShift"; to: -root.height * 0.32; duration: 190; easing.type: Easing.InSine }
+        }
+        ScriptAction {
+            script: {
+                changeAnim.swapped = true
+                root.shownKey = root.changeKey
+                root.shownText = root.text
+                root.changeShift = root.height * 0.42
+            }
+        }
+        PauseAnimation { duration: root.changeDelay }
+        ParallelAnimation {
+            NumberAnimation { target: root; property: "changeFade"; to: 1; duration: 420; easing.type: Easing.OutCubic }
+            NumberAnimation { target: root; property: "changeShift"; to: 0; duration: 520; easing.type: Easing.OutCubic }
+        }
+    }
+
     property bool waiting: false
     property real offset: 0
 
     Item {
         id: strip
         anchors.fill: parent
+        opacity: root.changeFade
+        transform: Translate { y: root.changeShift }
 
         layer.enabled: root.fade > 0.5
         layer.smooth: true
@@ -55,7 +105,7 @@ Item {
             id: label
             x: root.inset + root.offset
             anchors.verticalCenter: parent.verticalCenter
-            text: root.text
+            text: root.shownText
             color: root.color
             font.family: root.fontFamily
             font.pixelSize: root.pixelSize
@@ -90,7 +140,7 @@ Item {
             visible: root.overflows
             x: label.x + root.textWidth + root.gap
             anchors.verticalCenter: parent.verticalCenter
-            text: root.text
+            text: root.shownText
             color: root.color
             font: label.font
             wrapMode: Text.NoWrap
@@ -154,7 +204,8 @@ Item {
         for (const m of (syncGroup || [])) if (m && m !== root && m.waiting) m.tryStart()
     }
 
-    onTextChanged: Qt.callLater(resetMarquee)
+    onTextChanged: Qt.callLater(applyText)
+    onShownTextChanged: Qt.callLater(resetMarquee)
     onActiveChanged: Qt.callLater(resetMarquee)
     onGapChanged: Qt.callLater(resetMarquee)
     onBadgeSizeChanged: Qt.callLater(resetMarquee)

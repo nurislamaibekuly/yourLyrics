@@ -13,6 +13,7 @@
 #include <QNetworkRequest>
 
 #include <algorithm>
+#include <utility>
 #include <cmath>
 
 namespace {
@@ -45,6 +46,12 @@ int playerPriority(const QVariantMap &properties)
     if (status == QLatin1String("Playing"))
         return 2;
     return status == QLatin1String("Paused") ? 1 : 0;
+}
+
+// "org.mpris.MediaPlayer2.firefox.instance_1_42" is the app "firefox", whatever its instance.
+QString appId(const QString &service)
+{
+    return service.mid(kPlayerPrefix.size()).section(QStringLiteral(".instance"), 0, 0);
 }
 }
 
@@ -143,6 +150,19 @@ void LinuxMediaSession::finishPoll()
             priority = candidatePriority;
         }
     }
+    // The player picked by the person wins as long as it has a song, even while paused.
+    if (!m_followed.isEmpty()) {
+        int best = 0;
+        for (auto it = m_players.cbegin(); it != m_players.cend(); ++it) {
+            const int candidatePriority = appId(it.key()) == m_followed ? playerPriority(it.value()) : 0;
+            if (candidatePriority > best) {
+                selected = it.key();
+                priority = best = candidatePriority;
+            }
+        }
+    }
+    if (m_watching)
+        reportSources();
 
     // A player can miss a poll (slow D-Bus reply, track change). Keep the
     // last state through a couple of empty polls (~2 s) before clearing.
@@ -169,6 +189,64 @@ void LinuxMediaSession::finishPoll()
                   {QStringLiteral("canControl"), flag(m_properties, QStringLiteral("CanControl"))}};
     updateArtwork(QUrl(track.value(QStringLiteral("mpris:artUrl")).toString()));
     publish();
+}
+
+void LinuxMediaSession::follow(const QString &id)
+{
+    m_followed = id;
+    refresh();
+}
+
+void LinuxMediaSession::setWatching(bool watching)
+{
+    m_watching = watching;
+    if (watching && !m_players.isEmpty())
+        reportSources();
+}
+
+void LinuxMediaSession::reportSources()
+{
+    QMap<QString, QVariantMap> found;
+    for (auto it = m_players.cbegin(); it != m_players.cend(); ++it) {
+        const int priority = playerPriority(it.value());
+        const QString id = appId(it.key());
+        const bool playing = priority == 2;
+        if (priority == 0 || (found.contains(id) && !playing))
+            continue;
+        if (!m_names.contains(id))
+            lookUpName(it.key());
+        const auto track = metadata(it.value());
+        QString name = m_names.value(id);
+        if (name.isEmpty())
+            name = id.left(1).toUpper() + id.mid(1);
+        found.insert(id, {{QStringLiteral("id"), id},
+                          {QStringLiteral("name"), name},
+                          {QStringLiteral("title"), track.value(QStringLiteral("xesam:title")).toString().trimmed()},
+                          {QStringLiteral("artist"), qdbus_cast<QStringList>(track.value(QStringLiteral("xesam:artist"))).join(QStringLiteral(", "))},
+                          {QStringLiteral("playing"), playing}});
+    }
+    QVariantList sources;
+    for (const QVariantMap &source : std::as_const(found))
+        sources.append(source);
+    emit sourcesChanged(sources);
+}
+
+// The name the player shows people. Asked once per app.
+void LinuxMediaSession::lookUpName(const QString &service)
+{
+    const QString id = appId(service);
+    m_names.insert(id, QString());
+    auto message = QDBusMessage::createMethodCall(service, kPlayerPath,
+        QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("Get"));
+    message << QStringLiteral("org.mpris.MediaPlayer2") << QStringLiteral("Identity");
+    auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(message, kBusTimeoutMs), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, id](QDBusPendingCallWatcher *pending) {
+        const QDBusPendingReply<QDBusVariant> reply = *pending;
+        pending->deleteLater();
+        const QString name = reply.isValid() ? reply.value().variant().toString().trimmed() : QString();
+        if (!name.isEmpty())
+            m_names.insert(id, name);
+    });
 }
 
 void LinuxMediaSession::command(const QString &action)

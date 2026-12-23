@@ -1,5 +1,6 @@
 #pragma once
 
+#include "artworkhold.h"
 #include "lyrics/lyricsprovider.h"
 
 #include <QElapsedTimer>
@@ -27,6 +28,10 @@ class AndroidMediaBackend final : public QObject
     Q_PROPERTY(QString album READ album NOTIFY trackChanged)
     Q_PROPERTY(QString source READ source NOTIFY trackChanged)
     Q_PROPERTY(QString artwork READ artwork NOTIFY trackChanged)
+    // True while artwork is still the last song's cover.
+    Q_PROPERTY(bool artworkPending READ artworkPending NOTIFY trackChanged)
+    // The side of a wide window the cover should touch: -1 left, 1 right, 0 neither.
+    Q_PROPERTY(double artworkLean READ artworkLean NOTIFY trackChanged)
     Q_PROPERTY(QVariantList lyrics READ lyrics NOTIFY lyricsChanged)
     Q_PROPERTY(QString lyricsSource READ lyricsSource NOTIFY lyricsChanged)
     Q_PROPERTY(bool lyricsLocal READ lyricsLocal NOTIFY lyricsChanged)
@@ -57,7 +62,14 @@ public:
     QString artist() const { return m_artist; }
     QString album() const { return m_album; }
     QString source() const { return m_source; }
-    QString artwork() const { return m_artworkUrl; }
+    // The person's own cover, else the player's, else the last song's while the new one loads.
+    QString artwork() const
+    {
+        const QString own = songArtwork();
+        return own.isEmpty() ? m_artworkHold.url() : own;
+    }
+    double artworkLean() const;
+    bool artworkPending() const { return !m_artworkHold.url().isEmpty(); }
     QVariantList lyrics() const { return m_lyrics; }
     QString lyricsSource() const { return m_lyricsSource; }
     bool lyricsLocal() const { return m_lyricsLocal; }
@@ -83,7 +95,8 @@ public:
     Q_INVOKABLE void previous();
     Q_INVOKABLE void seek(double seconds);
     Q_INVOKABLE void refresh();
-    Q_INVOKABLE bool loadLocalLyricsFile(const QUrl &fileUrl);
+    // Picks up the person's own lyrics or cover for the current song after they changed.
+    void songFilesChanged(const QString &kind, const QString &title, const QString &artist);
     Q_INVOKABLE QVariantList lyricsSources() const;
     Q_INVOKABLE QVariantMap lyricsChoice() const;
     // Remembers a source and/or search terms for this song, then reloads.
@@ -116,6 +129,9 @@ private:
                           const QString &communityAuthorUrl,
                           const QVariantMap &credits);
     void clearLyricsMetadata();
+    bool loadSavedLyrics(const QString &title, const QString &artist);
+    void loadSavedArtwork();
+    QString songArtwork() const { return m_customArtworkUrl.isEmpty() ? m_artworkUrl : m_customArtworkUrl; }
     void syncSystemVolume();
     void tick();
 
@@ -149,6 +165,8 @@ private:
     QString m_album;
     QString m_source;
     QString m_artworkUrl;
+    QString m_customArtworkUrl; // the person's own cover, shown instead
+    ArtworkHold m_artworkHold{[this]() { emit trackChanged(); }};
     QVariantList m_lyrics;
     double m_position = 0.0;
     double m_anchorPosition = 0.0;

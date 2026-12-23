@@ -1,0 +1,127 @@
+# Copied to .github/workflows/ of the private build repository by insider.sh.
+name: Insider
+
+on:
+  push:
+    branches: [insider]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: insider
+  cancel-in-progress: true
+
+env:
+  QT_VERSION: 6.8.3
+
+jobs:
+  windows:
+    name: Insider Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install Qt ${{ env.QT_VERSION }}
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          modules: qtshadertools qtmultimedia
+          cache: true
+
+      - name: Fetch the Sing mode runtime
+        run: python scripts/fetch-sing-runtime.py sing-deps
+
+      - name: Build
+        shell: pwsh
+        run: |
+          $info = Get-Content insider.json | ConvertFrom-Json
+          cmake -S . -B build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
+            -DYOURLYRICS_SING_DIR="$PWD/sing-deps" `
+            -DYOURLYRICS_INSIDER_VERSION="$($info.version)" `
+            -DYOURLYRICS_INSIDER_FEED="$($info.feed)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build --parallel
+          exit $LASTEXITCODE
+
+      # Qt only translates shaders; Direct3D compiles them on the tester's computer.
+      - name: Compile the shaders for Direct3D
+        shell: pwsh
+        run: |
+          Get-Command fxc.exe | Out-Host
+          $bad = @()
+          foreach ($shader in Get-ChildItem assets/shaders/*.frag) {
+            $log = & "$env:QT_ROOT_DIR/bin/qsb.exe" --hlsl 50 -c -o "$env:RUNNER_TEMP/check.qsb" $shader.FullName 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0 -or $log -match 'error X') { $bad += $shader.Name; Write-Host "== $($shader.Name)"; Write-Host $log }
+          }
+          if ($bad) { throw "Direct3D refuses: $($bad -join ', ')" }
+          Write-Host "All shaders compile."
+          exit 0
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $version = (Get-Content insider.json | ConvertFrom-Json).version
+          $stage = "dist/yourLyrics"
+          New-Item -ItemType Directory -Force -Path $stage, out | Out-Null
+          Copy-Item "build/yourLyrics.exe", "build/yourLyricsLoudness.exe", "build/yourLyricsSing.exe", "build/onnxruntime.dll", "build/yourLyricsSharedAssets.dll", "sing-deps/onnxruntime-LICENSE.txt" "$stage/" -ErrorAction Stop
+          & "$env:QT_ROOT_DIR/bin/windeployqt.exe" --release --qmldir qml "$stage/yourLyrics.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path "$stage/*" -DestinationPath "out/yourLyrics-$version-windows-x64.zip" -Force
+          python scripts/update-manifest.py $stage windows-x64 $version out
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem $stage | Format-Table Name, Length
+          Get-ChildItem out | Format-Table Name, Length
+
+      # Opens the packaged app without Qt around it, as on a tester's computer:
+      # first its installer window, then the player itself.
+      - name: Check that it opens
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          Get-ChildItem env: | Where-Object { $_.Name -match '^(QT|QML)' } | ForEach-Object { Remove-Item "env:$($_.Name)" }
+          $env:QT_FORCE_STDERR_LOGGING = "1"
+          $env:YOURLYRICS_USE_QRC = "1"
+          function Test-App($name, $seconds) {
+            $app = Start-Process "$PWD/dist/yourLyrics/yourLyrics.exe" -PassThru -RedirectStandardError "$PWD/$name.log" -RedirectStandardOutput "$PWD/$name.out"
+            Start-Sleep $seconds
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $area = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $shot = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+            [System.Drawing.Graphics]::FromImage($shot).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
+            $shot.Save("$PWD/$name.png")
+            $alive = -not $app.HasExited
+            if ($alive) { Stop-Process -Id $app.Id -Force; Start-Sleep 1 }
+            Write-Host "== $name"
+            Get-Content "$name.log", "$name.out" | Select-Object -First 80 | Out-Host
+            if (-not $alive) { throw "The $name closed by itself (code $($app.ExitCode))." }
+            if (Select-String -Path "$name.log", "$name.out" -Pattern 'Cannot open: qrc', 'is not a type', 'failed to load component', 'is not installed') { throw "The $name has missing files." }
+          }
+          Test-App installer 8
+          $env:YOURLYRICS_NO_INSTALL = "1"
+          Test-App player 25
+          if (-not (Select-String -Path player.log -Pattern '\[backdrop\]|\[animated-art\] request')) { throw "The player interface never loaded." }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screens
+          path: "*.png"
+          retention-days: 2
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: insider
+          path: out/*
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error

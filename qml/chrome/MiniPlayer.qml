@@ -14,11 +14,16 @@ Window {
     id: mini
 
     required property var nowPlaying
+    // The person's own title and artist for this song, or the player's.
+    readonly property string shownTitle: (songFiles.namesRevision, songFiles.shownTitle(nowPlaying.title, nowPlaying.artist))
+    readonly property string shownArtist: (songFiles.namesRevision, songFiles.shownArtist(nowPlaying.title, nowPlaying.artist))
     required property var theme
     property bool explicit: false
     property bool showPronunciation: false
     property bool showTranslation: false
-    property bool lyricsOn: false
+    property bool lyricsWanted: false
+    property bool lyricsAvailable: true
+    readonly property bool lyricsOn: lyricsWanted && lyricsAvailable
     signal expandRequested()
 
     // Without this a nested Window stays hidden while the main window is.
@@ -105,6 +110,7 @@ Window {
     LyricsSpringEngine {
         id: miniEngine
         lineBlur: appSettings.lineBlur
+        iosMotion: appSettings.iosLyrics
         lineScale: appSettings.lineScale
         enhancedLineContrast: appSettings.enhancedLineContrast
         lineFadeTransition: appSettings.lineFadeTransition
@@ -169,19 +175,19 @@ Window {
                 Item {
                     id: artwork
                     anchors.fill: parent
-                    Image {
+                    CoverImage {
                         anchors.fill: parent
-                        source: mini.nowPlaying.artwork.length
-                            ? mini.nowPlaying.artwork : "qrc:/shared/fallback.png"
-                        fillMode: Image.PreserveAspectCrop
-                        asynchronous: true
+                        source: mini.nowPlaying.artwork
+                        onLeaving: miniVideo.release()
                     }
+                    HeldVideo { id: miniVideo; nowPlaying: mini.nowPlaying }
                     Loader {
                         anchors.fill: parent
-                        active: hasMultimedia && appSettings.animatedCovers
-                            && animatedArtProvider.videoUrl.length > 0
+                        active: hasMultimedia && (appSettings.animatedCovers || animatedArtProvider.custom)
+                            && miniVideo.url.length > 0
+                        opacity: miniVideo.fade
                         sourceComponent: AnimatedArtworkLayer {
-                            videoUrl: animatedArtProvider.videoUrl
+                            videoUrl: miniVideo.url
                             playing: mini.nowPlaying.playing
                         }
                     }
@@ -309,6 +315,7 @@ Window {
             inset: 8
             height: Math.ceil(pixelSize * 1.35)
             fontFamily: mini.theme.fontFamily
+            changeKey: mini.nowPlaying.title + "\n" + mini.nowPlaying.artist
             weight: Font.Medium
             layer.enabled: true
             layer.smooth: true
@@ -347,14 +354,15 @@ Window {
                 windowHeight: 900
                 translationButtonVisible: false
                 lyricsVisible: mini.lyricsOn
-                onToggleLyrics: mini.lyricsOn = !mini.lyricsOn
+                lyricsAvailable: mini.lyricsAvailable
+                onToggleLyrics: mini.lyricsWanted = !mini.lyricsWanted
             }
 
             TrackLabel {
                 id: titleLabel
                 badgeSize: mini.explicit ? 13 : 0
                 y: 208 + mini.bottomShift
-                text: mini.nowPlaying.title
+                text: mini.shownTitle
                 pixelSize: 16
                 color: "#ffffff"
                 syncGroup: [artistLabel]
@@ -363,7 +371,7 @@ Window {
             TrackLabel {
                 id: artistLabel
                 y: titleLabel.y + titleLabel.height
-                text: mini.nowPlaying.artist
+                text: mini.shownArtist
                 pixelSize: 14
                 color: "#66ffffff"
                 syncGroup: [titleLabel]

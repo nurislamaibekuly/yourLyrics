@@ -30,6 +30,7 @@ constexpr int kFftSize = 2048;
 constexpr int kFftLog2 = 11;  // log2(kFftSize)
 constexpr int kHopFrames = kFftSize / 4;
 constexpr int kBandCount = 48;
+constexpr int kBarCount = 6; // for the little waveform, bass first
 constexpr int kMaxFftLog2 = 12;
 constexpr int kMaxFftSize = 1 << kMaxFftLog2;
 
@@ -57,6 +58,7 @@ constexpr float kOverallHigh = 0.15F;
 
 struct LoudnessSample {
     float bands[kBandCount] = {};
+    float bars[kBarCount] = {};
     float low = 0.0F;
     float mid = 0.0F;
     float high = 0.0F;
@@ -319,6 +321,9 @@ private:
         sample.valid = true;
         for (int b = 0; b < kBandCount; ++b) {
             sample.bands[b] = smoothed_[b];
+        }
+        for (int i = 0; i < kBarCount; ++i) {
+            sample.bars[i] = averageBands(i * kBandCount / kBarCount, (i + 1) * kBandCount / kBarCount);
         }
         sample.low = averageBands(0, lowEnd);
         sample.mid = averageBands(lowEnd, midEnd);

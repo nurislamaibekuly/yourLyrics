@@ -24,10 +24,13 @@ private:
         bool portrait = false;
         bool restoring = false;
         bool initialized = false;
+        bool shadowQueued = false;
+        quint64 shadowRequest = 0;
         QRect desktop;
         Qt::WindowStates desktopState;
         quint64 generation = 0;
     };
+    void refreshShadowSoon(QWindow *window);
     void finishStyle(QWindow *window, const QString &style, quint64 generation);
     QHash<QWindow *, State> m_states;
     QPointer<QWindow> m_dragWindow;

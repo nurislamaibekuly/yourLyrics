@@ -1,17 +1,20 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Effects
+import "../player"
+import "../solarium"
 
-// Port of src/renderer/ui/lyrics-sheet.js + styles.css (.lyrics-sheet):
-// Source card, Credits group (Written by, Synced by, Uploaded by with profile
-// links), and Actions group (Open lyrics file… + provider Discord community).
+// The song playing: its cover and names, the person's own files for it, where its
+// lyrics come from, and who made them.
 SheetView {
     id: root
 
     required property var nowPlaying
     required property var appWindow
+    required property var menuView
 
-    title: "Lyrics"
+    title: "Lyrics & Artwork"
     maxWidth: 420
     grabber: true
     property bool tvPresentation: false
@@ -71,16 +74,22 @@ SheetView {
             }
             sections.push({ title: "Credits", rows: creditRows })
         }
-        const actionRows = [
-            {
-                label: "Open lyrics file…",
-                tvValue: "",
-                remoteAction: function () {
-                    root.dismiss(0)
-                    appSettings.pickLyricsFile()
-                }
+        const actionRows = []
+        for (const file of ownFiles) {
+            actionRows.push({
+                label: file.label,
+                tvValue: file.name,
+                remoteAction: function () { root.pickFile(file.kind) }
+            })
+            if (file.name.length > 0) {
+                actionRows.push({
+                    label: file.removeLabel,
+                    tvValue: "",
+                    destructive: true,
+                    remoteAction: function () { root.removeFile(file.kind) }
+                })
             }
-        ]
+        }
         if (discordName.length > 0) {
             actionRows.push({
                 label: discordName + " community",
@@ -100,7 +109,7 @@ SheetView {
         id: televisionLyrics
         TvSettingsView {
             theme: root.theme
-            headingTitle: "Lyrics"
+            headingTitle: "Lyrics & Artwork"
             sections: root.tvSections
             onCloseRequested: root.dismiss(0)
         }
@@ -113,19 +122,30 @@ SheetView {
             return
         }
         const rows = []
-        for (let i = 0; i < creditsCol.children.length; ++i) {
-            const row = creditsCol.children[i]
+        for (let i = 0; i < ownFilesRepeater.count; ++i) {
+            const tile = ownFilesRepeater.itemAt(i)
+            rows.push(tile)
+            if (tile.chosen)
+                rows.push(tile.removeButton)
+        }
+        rows.push(sourceRow)
+        for (let i = 0; i < creditsGroup.rowItems.length; ++i) {
+            const row = creditsGroup.rowItems[i]
             if (row.clickable)
                 rows.push(row)
         }
-        rows.push(openFileRow)
-        if (discordRow.visible)
-            rows.push(discordRow)
+        if (communityRow.visible)
+            rows.push(communityRow)
 
         if (key === Qt.Key_Up || key === Qt.Key_Down || !remoteRow) {
             const index = rows.indexOf(remoteRow)
             const next = index < 0 ? 0 : clamp(index + (key === Qt.Key_Up ? -1 : 1), 0, rows.length - 1)
             remoteRow = rows[next]
+            revealRow(remoteRow)
+        } else if ((key === Qt.Key_Left || key === Qt.Key_Right) && !accept) {
+            // The file tiles sit side by side.
+            const index = rows.indexOf(remoteRow)
+            remoteRow = rows[clamp(index + (key === Qt.Key_Left ? -1 : 1), 0, rows.length - 1)]
             revealRow(remoteRow)
         } else if (accept && !repeat && rows.indexOf(remoteRow) >= 0) {
             remoteRow.activate()
@@ -151,7 +171,7 @@ SheetView {
         color: "transparent"
         border.color: root.accentColor
         border.width: 2
-        radius: 12
+        radius: Math.min(22, height / 2)
     }
 
     readonly property bool isLocal: Boolean(nowPlaying && nowPlaying.lyricsLocal)
@@ -177,290 +197,490 @@ SheetView {
         return list
     }
 
-    Connections {
-        target: appSettings
-        function onLyricsFilePicked(url) {
-            if (root.nowPlaying && url)
-                root.nowPlaying.loadLocalLyricsFile(url)
-        }
+    // The person's own files for this song.
+    readonly property bool hasSong: nowPlaying && nowPlaying.title.length > 0
+        && nowPlaying.title !== "No song playing" && nowPlaying.title !== "Enable Notification Access"
+    readonly property var ownFiles: {
+        songFiles.revision
+        if (!hasSong)
+            return []
+        const list = [
+            { kind: "lyrics", label: "Open lyrics file…", removeLabel: "Remove lyrics file",
+              short: "Lyrics", symbol: "sym-file", tint: "#ff375f" },
+            { kind: "artwork", label: "Choose artwork…", removeLabel: "Remove artwork",
+              short: "Cover", symbol: "sym-artwork", tint: "#ff9500" }
+        ]
+        if (hasMultimedia)
+            list.push({ kind: "animated", label: "Choose animated artwork…", removeLabel: "Remove animated artwork",
+                        short: "Animated", symbol: "sym-motion", tint: "#5e5ce6" })
+        for (const file of list)
+            file.name = songFiles.nameOf(file.kind, nowPlaying.title, nowPlaying.artist)
+        return list
+    }
+    readonly property bool hasOwnLyrics: ownFiles.length > 0 && ownFiles[0].name.length > 0
+    function pickFile(kind) {
+        const title = nowPlaying.title
+        const artist = nowPlaying.artist
+        dismiss(0)
+        songFiles.pick(kind, title, artist)
+    }
+    function removeFile(kind) {
+        songFiles.remove(kind, nowPlaying.title, nowPlaying.artist)
     }
 
+    readonly property bool renamed: hasSong && songFiles.namesRevision >= 0
+        && (songFiles.shownTitle(nowPlaying.title, nowPlaying.artist) !== nowPlaying.title
+            || songFiles.shownArtist(nowPlaying.title, nowPlaying.artist) !== nowPlaying.artist)
+    readonly property color fieldColor: isDark ? "#3d787880" : "#1f787880"
+
     component ChevronIcon: Canvas {
-        width: 13
-        height: 16
+        width: 10
+        height: 12
         property color strokeColor: root.inkColor
-        opacity: 0.3
+        opacity: 0.34
         onStrokeColorChanged: requestPaint()
         onPaint: {
             const ctx = getContext("2d")
             ctx.clearRect(0, 0, width, height)
             ctx.strokeStyle = strokeColor
-            ctx.lineWidth = 2.0
+            ctx.lineWidth = 1.7
             ctx.lineCap = "round"
             ctx.lineJoin = "round"
             ctx.beginPath()
-            ctx.moveTo(4.2, 3.0)
-            ctx.lineTo(9.4, 8.0)
-            ctx.lineTo(4.2, 13.0)
+            ctx.moveTo(3, 2)
+            ctx.lineTo(7.2, 6)
+            ctx.lineTo(3, 10)
             ctx.stroke()
         }
     }
 
-    // Source card (.sheet-group.lyrics-sheet__source)
-    Item {
-        width: parent.width
-        height: sourceCard.height + 18
-        implicitHeight: height
+    component Label: Text {
+        color: root.inkColor
+        font.family: root.theme.fontFamily
+        font.pixelSize: 16
+        elide: Text.ElideRight
+    }
+
+    component Caption: Label {
+        opacity: 0.55
+        font.pixelSize: 13
+    }
+
+    // A row of a card: draws its own divider and press highlight.
+    component SheetRow: Item {
+        id: sheetRow
+        property bool clickable: true
+        property real leadIn: 20
+        signal clicked()
+        function activate() { clicked() }
+        readonly property bool firstRow: y < 1
+        readonly property bool lastRow: parent !== null && y + height > parent.height - 1
+        width: parent ? parent.width : 0
+        height: 60
 
         Rectangle {
-            id: sourceCard
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.leftMargin: 18
-            anchors.rightMargin: 18
-            height: Math.max(80, sourceRow.implicitHeight + 36)
-            implicitHeight: height
-            radius: 26
-            color: root.groupBgColor
+            anchors.fill: parent
+            topLeftRadius: sheetRow.firstRow ? 26 : 0
+            topRightRadius: topLeftRadius
+            bottomLeftRadius: sheetRow.lastRow ? 26 : 0
+            bottomRightRadius: bottomLeftRadius
             antialiasing: true
+            color: root.isDark ? "#1fffffff" : "#14000000"
+            visible: rowMouse.pressed
+        }
+        Rectangle {
+            visible: !sheetRow.firstRow
+            x: sheetRow.leadIn
+            width: parent.width - x - 20
+            height: 0.5
+            color: root.separatorColor
+        }
+        MouseArea {
+            id: rowMouse
+            anchors.fill: parent
+            enabled: sheetRow.clickable
+            cursorShape: Qt.PointingHandCursor
+            onClicked: sheetRow.clicked()
+        }
+        RemoteOutline {}
+    }
 
-            Row {
-                id: sourceRow
+    // The cover's colours glow behind the top of the sheet and fade as it scrolls.
+    backgroundData: Item {
+        width: parent ? parent.width : 0
+        height: 330
+        visible: root.sheetState !== "closed" && !root.fullScreen
+
+        Rectangle {
+            id: glowMask
+            anchors.fill: parent
+            topLeftRadius: root.sheetRadius
+            topRightRadius: root.sheetRadius
+            antialiasing: true
+            visible: false
+            layer.enabled: true
+            layer.smooth: true
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: "#ffffffff" }
+                GradientStop { position: 0.35; color: "#c8ffffff" }
+                GradientStop { position: 0.75; color: "#38ffffff" }
+                GradientStop { position: 1.0; color: "#00ffffff" }
+            }
+        }
+
+        CoverImage {
+            anchors.fill: parent
+            source: root.nowPlaying ? root.nowPlaying.artwork : ""
+            opacity: (root.isDark ? 0.62 : 0.5) * Math.max(0, Math.min(1, 1 - root.scrollOffset / 220))
+            visible: opacity > 0
+            layer.enabled: true
+            layer.smooth: true
+            // Small, so the blur reaches further.
+            layer.textureSize: Qt.size(210, 165)
+            layer.effect: MultiEffect {
+                autoPaddingEnabled: false
+                blurEnabled: true
+                blur: 1
+                blurMax: 64
+                blurMultiplier: 1.4
+                saturation: 0.25
+                maskEnabled: true
+                maskSource: glowMask
+                maskThresholdMin: 0.5
+                maskSpreadAtMin: 1.0
+            }
+        }
+    }
+
+    // Cover, title and artist. The names can be typed over; they are saved as typed.
+    Item {
+        id: names
+        width: parent.width
+        implicitHeight: heroColumn.implicitHeight + 22
+
+        function reload() {
+            shownTitleInput.text = root.hasSong
+                ? songFiles.shownTitle(root.nowPlaying.title, root.nowPlaying.artist) : "Nothing playing"
+            shownArtistInput.text = root.hasSong
+                ? songFiles.shownArtist(root.nowPlaying.title, root.nowPlaying.artist) : ""
+            shownTitleInput.cursorPosition = 0
+            shownArtistInput.cursorPosition = 0
+        }
+        function save() {
+            songFiles.setShownNames(shownTitleInput.text, shownArtistInput.text,
+                                    root.nowPlaying.title, root.nowPlaying.artist)
+        }
+        Component.onCompleted: reload()
+        Connections {
+            target: root
+            function onSheetStateChanged() {
+                if (root.sheetState === "open")
+                    names.reload()
+                else {
+                    shownTitleInput.focus = false
+                    shownArtistInput.focus = false
+                }
+            }
+        }
+        // trackChanged also comes for things like pausing, which must not undo typing.
+        readonly property string song: root.nowPlaying.title + "\n" + root.nowPlaying.artist
+        onSongChanged: reload()
+
+        component NameField: Item {
+            id: nameField
+            property alias text: nameInput.text
+            property alias cursorPosition: nameInput.cursorPosition
+            property alias pixelSize: nameInput.font.pixelSize
+            property alias weight: nameInput.font.weight
+            property string placeholder
+            property real inkOpacity: 1
+            signal edited()
+            onFocusChanged: if (!focus) nameInput.focus = false
+
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: root.clamp(measure.implicitWidth + 60, 150, parent.width - 48)
+            height: nameInput.implicitHeight + 10
+
+            Text {
+                id: measure
+                visible: false
+                text: nameInput.text.length > 0 ? nameInput.text : nameField.placeholder
+                font: nameInput.font
+            }
+            Rectangle {
+                anchors.fill: parent
+                radius: 12
+                color: root.fieldColor
+                opacity: nameInput.activeFocus ? 1 : nameHover.hovered && root.hasSong ? 0.7 : 0
+                Behavior on opacity { NumberAnimation { duration: 140 } }
+            }
+            TextInput {
+                id: nameInput
+                anchors.fill: parent
+                anchors.leftMargin: 26
+                anchors.rightMargin: 26
+                enabled: root.hasSong
+                horizontalAlignment: TextInput.AlignHCenter
+                verticalAlignment: TextInput.AlignVCenter
+                clip: true
+                color: root.inkColor
+                opacity: nameField.inkOpacity
+                selectionColor: root.accentColor
+                font.family: root.theme.fontFamily
+                onTextEdited: nameField.edited()
+                onAccepted: focus = false
+                // An emptied field goes back to what the player says.
+                onActiveFocusChanged: if (!activeFocus) {
+                    if (text.trim().length === 0)
+                        names.reload()
+                    cursorPosition = 0
+                }
+
+                Text {
+                    anchors.fill: parent
+                    visible: nameInput.text.length === 0
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    text: nameField.placeholder
+                    color: root.inkColor
+                    opacity: 0.4
+                    font: nameInput.font
+                    elide: Text.ElideRight
+                }
+            }
+            Image {
                 anchors.verticalCenter: parent.verticalCenter
-                anchors.left: parent.left
                 anchors.right: parent.right
-                anchors.leftMargin: 20
-                anchors.rightMargin: 20
-                spacing: 14
+                anchors.rightMargin: 5
+                width: 19
+                height: 19
+                visible: root.hasSong && !nameInput.activeFocus
+                opacity: nameHover.hovered ? 0.9 : 0.45
+                Behavior on opacity { NumberAnimation { duration: 140 } }
+                source: "qrc:/icons/sym-pencil.png"
+                mipmap: true
+                layer.enabled: !root.isDark
+                layer.effect: MultiEffect { brightness: -1 }
+            }
+            HoverHandler { id: nameHover }
+        }
 
+        Column {
+            id: heroColumn
+            width: parent.width
+
+            Item {
+                width: parent.width
+                height: 164
+
+                SoftShadow {
+                    anchors.fill: cover
+                    offsetY: 10
+                    radius: 18
+                    blur: 34
+                    spread: 0
+                    color: root.isDark ? "#80000000" : "#40000000"
+                }
                 Rectangle {
-                    width: 44
-                    height: 44
-                    radius: 12
-                    color: root.isDark ? "#24787880" : "#1a787880"
-                    anchors.verticalCenter: parent.verticalCenter
-
-                    // Speech-bubble lyrics glyph
-                    Canvas {
-                        anchors.centerIn: parent
-                        width: 27
-                        height: 27
-                        property color strokeColor: root.inkColor
-                        onStrokeColorChanged: requestPaint()
-                        onPaint: {
-                            const ctx = getContext("2d")
-                            ctx.clearRect(0, 0, width, height)
-                            const s = width / 24.0
-                            ctx.save()
-                            ctx.scale(s, s)
-                            ctx.strokeStyle = strokeColor
-                            ctx.lineWidth = 1.7
-                            ctx.lineCap = "round"
-                            ctx.lineJoin = "round"
-                            ctx.beginPath()
-                            ctx.moveTo(7, 5)
-                            ctx.lineTo(17, 5)
-                            ctx.arcTo(20, 5, 20, 8, 3)
-                            ctx.lineTo(20, 15)
-                            ctx.arcTo(20, 18, 17, 18, 3)
-                            ctx.lineTo(12, 18)
-                            ctx.lineTo(7, 22)
-                            ctx.lineTo(7, 18)
-                            ctx.arcTo(4, 18, 4, 15, 3)
-                            ctx.lineTo(4, 8)
-                            ctx.arcTo(4, 5, 7, 5, 3)
-                            ctx.closePath()
-                            ctx.stroke()
-                            ctx.beginPath()
-                            ctx.moveTo(8, 10)
-                            ctx.lineTo(16, 10)
-                            ctx.moveTo(8, 14)
-                            ctx.lineTo(13, 14)
-                            ctx.stroke()
-                            ctx.restore()
-                        }
+                    id: coverMask
+                    anchors.fill: cover
+                    radius: 18
+                    antialiasing: true
+                    visible: false
+                    layer.enabled: true
+                    layer.smooth: true
+                }
+                CoverImage {
+                    id: cover
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: 152
+                    height: 152
+                    source: root.nowPlaying ? root.nowPlaying.artwork : ""
+                    layer.enabled: true
+                    layer.smooth: true
+                    layer.effect: MultiEffect {
+                        maskEnabled: true
+                        maskSource: coverMask
+                        maskThresholdMin: 0.5
+                        maskSpreadAtMin: 1.0
                     }
+                }
+            }
+
+            NameField {
+                id: shownTitleInput
+                pixelSize: 21
+                weight: Font.Bold
+                placeholder: root.nowPlaying.title
+                onEdited: names.save()
+            }
+            NameField {
+                id: shownArtistInput
+                visible: root.hasSong
+                pixelSize: 16
+                inkOpacity: 0.65
+                placeholder: root.nowPlaying.artist
+                onEdited: names.save()
+            }
+            Text {
+                visible: root.renamed
+                anchors.horizontalCenter: parent.horizontalCenter
+                topPadding: 6
+                text: "Use original names"
+                color: Qt.alpha(root.inkColor, 0.85)
+                font.underline: true
+                font.family: root.theme.fontFamily
+                font.pixelSize: 13
+                MouseArea {
+                    anchors.fill: parent
+                    anchors.margins: -8
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        songFiles.setShownNames("", "", root.nowPlaying.title, root.nowPlaying.artist)
+                        names.reload()
+                    }
+                }
+            }
+        }
+    }
+
+    // The person's own lyrics, cover and animated cover for this song.
+    Row {
+        id: tiles
+        visible: root.hasSong
+        x: 18
+        width: parent.width - 36
+        spacing: 10
+        bottomPadding: 22
+
+        Repeater {
+            id: ownFilesRepeater
+            model: root.ownFiles
+
+            delegate: Rectangle {
+                id: tile
+                required property var modelData
+                required property int index
+                readonly property bool chosen: modelData.name.length > 0
+                readonly property alias removeButton: removeArea
+                function activate() { root.pickFile(modelData.kind) }
+
+                width: (tiles.width - tiles.spacing * (root.ownFiles.length - 1)) / root.ownFiles.length
+                height: 112
+                radius: 24
+                antialiasing: true
+                color: tileMouse.pressed ? Qt.tint(root.groupBgColor, root.isDark ? "#1fffffff" : "#14000000") : root.groupBgColor
+                scale: tileMouse.pressed ? 0.97 : 1
+                Behavior on scale { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                Accessible.role: Accessible.Button
+                Accessible.name: modelData.label
+
+                SymbolTile {
+                    x: 14
+                    y: 14
+                    width: 32
+                    height: 32
+                    symbol: tile.modelData.symbol
+                    tint: tile.modelData.tint
                 }
 
                 Column {
-                    width: parent.width - 58
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 3
-
-                    Text {
+                    x: 14
+                    width: parent.width - 26
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: 13
+                    spacing: 1
+                    Label { width: parent.width; text: tile.modelData.short; font.pixelSize: 15; font.weight: Font.DemiBold }
+                    Caption {
                         width: parent.width
-                        text: root.isLocal ? "Lyrics file" : "Lyrics from"
-                        color: root.inkColor
-                        opacity: 0.55
-                        font.family: root.theme.fontFamily
-                        font.pixelSize: 13
-                        font.weight: Font.Normal
-                        elide: Text.ElideRight
+                        text: tile.chosen ? tile.modelData.name : "Add your own"
+                        textFormat: Text.PlainText
+                        font.pixelSize: 12
+                        elide: tile.chosen ? Text.ElideMiddle : Text.ElideRight
                     }
+                }
 
-                    Text {
-                        width: parent.width
-                        text: root.sourceLabel
-                        color: root.inkColor
-                        font.family: root.theme.fontFamily
-                        font.pixelSize: 18
-                        font.weight: Font.DemiBold
-                        font.letterSpacing: -0.45
-                        lineHeight: 1.25
-                        wrapMode: Text.Wrap
+                MouseArea {
+                    id: tileMouse
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: tile.activate()
+                }
+                RemoteOutline {}
+
+                Image {
+                    visible: !tile.chosen
+                    anchors.right: parent.right
+                    anchors.rightMargin: 14
+                    y: 21
+                    width: 18
+                    height: 18
+                    opacity: 0.4
+                    source: "qrc:/icons/sym-plus.png"
+                    mipmap: true
+                    layer.enabled: !root.isDark
+                    layer.effect: MultiEffect { brightness: -1 }
+                }
+
+                Item {
+                    id: removeArea
+                    visible: tile.chosen
+                    anchors.right: parent.right
+                    width: 48
+                    height: 48
+                    function activate() { root.removeFile(tile.modelData.kind) }
+                    Accessible.role: Accessible.Button
+                    Accessible.name: tile.modelData.removeLabel
+
+                    Rectangle {
+                        anchors.centerIn: parent
+                        anchors.verticalCenterOffset: 4
+                        anchors.horizontalCenterOffset: -2
+                        width: 24
+                        height: 24
+                        radius: 12
+                        color: removeMouse.containsMouse ? (root.isDark ? "#ff453a" : "#ff3b30") : root.fieldColor
+                        Behavior on color { ColorAnimation { duration: 120 } }
+                        Image {
+                            anchors.centerIn: parent
+                            width: 9
+                            height: 9
+                            source: "qrc:/shared/icons/sf-xmark.svg"
+                            sourceSize: Qt.size(27, 27)
+                            layer.enabled: !root.isDark && !removeMouse.containsMouse
+                            layer.effect: MultiEffect { colorization: 1; colorizationColor: root.inkColor }
+                        }
+                    }
+                    RemoteOutline {}
+                    MouseArea {
+                        id: removeMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: removeArea.activate()
                     }
                 }
             }
         }
     }
 
-    // Credits section (.lyrics-sheet__section-title + .sheet-group.lyrics-sheet__credits)
-    Text {
-        visible: root.creditItems.length > 0
-        width: parent.width
-        height: visible ? implicitHeight : 0
-        leftPadding: 36
-        rightPadding: 36
-        bottomPadding: 8
-        text: "Credits"
-        color: root.inkColor
-        opacity: 0.55
-        font.family: root.theme.fontFamily
-        font.pixelSize: 13
-        font.weight: Font.Normal
-    }
-
-    Item {
-        visible: root.creditItems.length > 0
-        width: parent.width
-        height: visible ? (creditsCard.height + 18) : 0
-        implicitHeight: height
-
-        Rectangle {
-            id: creditsCard
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.leftMargin: 18
-            anchors.rightMargin: 18
-            height: creditsCol.implicitHeight
-            implicitHeight: height
-            radius: 26
-            color: root.groupBgColor
-            clip: true
-            antialiasing: true
-
-            Column {
-                id: creditsCol
-                width: parent.width
-
-                Repeater {
-                    model: root.creditItems
-
-                    delegate: Item {
-                        id: creditRow
-                        required property var modelData
-                        required property int index
-                        readonly property bool clickable: Boolean(modelData.url && modelData.url.length > 0)
-
-                        width: creditsCol.width
-                        height: Math.max(66, creditCopy.implicitHeight + 24)
-                        implicitHeight: height
-
-                        Rectangle {
-                            anchors.fill: parent
-                            topLeftRadius: creditRow.index === 0 ? 26 : 0
-                            topRightRadius: creditRow.index === 0 ? 26 : 0
-                            bottomLeftRadius: creditRow.index === root.creditItems.length - 1 ? 26 : 0
-                            bottomRightRadius: creditRow.index === root.creditItems.length - 1 ? 26 : 0
-                            color: root.isDark ? "#33787880" : "#26787880"
-                            antialiasing: true
-                            visible: creditRow.clickable && creditMouse.pressed
-                        }
-
-                        Rectangle {
-                            visible: creditRow.index > 0
-                            anchors.top: parent.top
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.leftMargin: 20
-                            anchors.rightMargin: 20
-                            height: 0.5
-                            color: root.separatorColor
-                        }
-
-                        Column {
-                            id: creditCopy
-                            anchors.verticalCenter: parent.verticalCenter
-                            anchors.left: parent.left
-                            anchors.right: creditRow.clickable ? creditChevron.left : parent.right
-                            anchors.leftMargin: 20
-                            anchors.rightMargin: creditRow.clickable ? 18 : 20
-                            spacing: 3
-
-                            Text {
-                                width: parent.width
-                                text: creditRow.modelData.role
-                                color: root.inkColor
-                                opacity: 0.55
-                                font.family: root.theme.fontFamily
-                                font.pixelSize: 13
-                                font.weight: Font.Normal
-                            }
-
-                            Text {
-                                width: parent.width
-                                text: creditRow.modelData.name
-                                color: root.inkColor
-                                font.family: root.theme.fontFamily
-                                font.pixelSize: 17
-                                font.weight: Font.Normal
-                                font.letterSpacing: -0.34
-                                lineHeight: 1.35
-                                wrapMode: Text.Wrap
-                            }
-                        }
-
-                        ChevronIcon {
-                            id: creditChevron
-                            visible: creditRow.clickable
-                            anchors.verticalCenter: parent.verticalCenter
-                            anchors.right: parent.right
-                            anchors.rightMargin: 20
-                        }
-
-                        function activate() {
-                            root.dismiss(0)
-                            Qt.openUrlExternally(modelData.url)
-                        }
-
-                        RemoteOutline {}
-
-                        MouseArea {
-                            id: creditMouse
-                            anchors.fill: parent
-                            enabled: creditRow.clickable
-                            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                            onClicked: creditRow.activate()
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Wrong or missing lyrics: pick a source, or search under another name.
-    // The choice is remembered for this song.
-    Item {
+    // Where the lyrics come from. Wrong or missing ones: pick another source, or search
+    // under another name. The choice is remembered for this song.
+    SheetGroup {
         id: finder
-        width: parent.width
-        height: finderCard.height + 18
-        implicitHeight: height
+        sheet: root
+        title: "Lyrics"
 
         property var choice: ({})
+        property bool searchOpen: false
+        readonly property var sources: [{ id: "", label: "Automatic" }]
+            .concat(root.hasOwnLyrics ? [{ id: "file", label: "My file" }] : [])
+            .concat(root.nowPlaying.lyricsSources())
         function reload() {
             choice = root.nowPlaying.lyricsChoice()
             titleInput.text = choice.title || root.nowPlaying.title
             artistInput.text = choice.artist || root.nowPlaying.artist
+            searchOpen = Boolean(choice.title || choice.artist)
         }
         function apply(sourceId) {
             const title = titleInput.text.trim()
@@ -470,6 +690,10 @@ SheetView {
                 artist === root.nowPlaying.artist ? "" : artist)
             choice = root.nowPlaying.lyricsChoice()
         }
+        // Searching is for finding lyrics online, so it leaves the person's own file.
+        function search() {
+            apply(choice.source === "file" ? "" : choice.source || "")
+        }
         Component.onCompleted: reload()
         Connections {
             target: root
@@ -478,18 +702,22 @@ SheetView {
                     finder.reload()
             }
         }
+        // trackChanged also comes for things like pausing, which must not undo typing.
+        readonly property string song: names.song
+        onSongChanged: reload()
         Connections {
-            target: root.nowPlaying
-            function onTrackChanged() { finder.reload() }
+            target: songFiles
+            function onChanged(kind) { if (kind === "lyrics") finder.reload() }
         }
 
         component SearchField: Rectangle {
             property alias text: input.text
+            signal accepted()
             property string placeholder
             width: parent.width
             height: 40
-            radius: 12
-            color: root.isDark ? "#24787880" : "#1a787880"
+            radius: 14
+            color: root.fieldColor
             TextInput {
                 id: input
                 anchors.fill: parent
@@ -498,9 +726,10 @@ SheetView {
                 verticalAlignment: TextInput.AlignVCenter
                 clip: true
                 color: root.inkColor
+                selectionColor: root.accentColor
                 font.family: root.theme.fontFamily
                 font.pixelSize: 15
-                onAccepted: finder.apply(finder.choice.source || "")
+                onAccepted: parent.accepted()
             }
             Text {
                 anchors.fill: input
@@ -513,314 +742,203 @@ SheetView {
             }
         }
 
-        component Chip: Rectangle {
-            property string label
-            property bool selected: false
-            signal picked()
-            width: chipText.implicitWidth + 24
-            height: 32
-            radius: 16
-            color: selected ? root.accentColor : (root.isDark ? "#3d787880" : "#1f787880")
-            Text {
-                id: chipText
-                anchors.centerIn: parent
-                text: parent.label
-                color: parent.selected ? "#ffffff" : root.inkColor
-                font.family: root.theme.fontFamily
-                font.pixelSize: 13
+        SheetRow {
+            id: sourceRow
+            height: sourceCopy.implicitHeight + 30
+            onClicked: {
+                const items = finder.sources.map(source => ({
+                    label: source.label,
+                    onSelect: function () { finder.apply(source.id) }
+                }))
+                root.menuView.openAt(menuAnchor, items, "bottom-end", sourceChoice)
             }
-            MouseArea {
-                anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onClicked: parent.picked()
+
+            SymbolTile {
+                x: 18
+                anchors.verticalCenter: parent.verticalCenter
+                width: 36
+                height: 36
+                symbol: root.isLocal ? "sym-file" : "sym-lyrics"
+                tint: "#ff375f"
             }
-        }
-
-        Rectangle {
-            id: finderCard
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.leftMargin: 18
-            anchors.rightMargin: 18
-            height: finderCol.implicitHeight + 28
-            radius: 26
-            color: root.groupBgColor
-
             Column {
-                id: finderCol
-                x: 14
-                y: 14
-                width: parent.width - 28
-                spacing: 8
-
-                SearchField { id: titleInput; placeholder: "Song title" }
-                SearchField { id: artistInput; placeholder: "Artist" }
-
-                Flow {
+                id: sourceCopy
+                anchors.verticalCenter: parent.verticalCenter
+                x: 68
+                width: sourceChoice.x - x - 12
+                spacing: 1
+                Caption {
                     width: parent.width
-                    spacing: 6
-                    Chip {
-                        label: "Automatic"
-                        selected: !finder.choice.source
-                        onPicked: finder.apply("")
-                    }
-                    Repeater {
-                        model: root.nowPlaying.lyricsSources()
-                        Chip {
-                            required property var modelData
-                            label: modelData.label
-                            selected: finder.choice.source === modelData.id
-                            onPicked: finder.apply(modelData.id)
-                        }
-                    }
+                    text: root.nowPlaying.lyricsLoading ? "Looking for lyrics" : root.isLocal ? "Your file" : "Lyrics from"
+                }
+                Label {
+                    width: parent.width
+                    text: root.nowPlaying.lyricsLoading ? "One moment…" : root.sourceLabel
+                    font.pixelSize: 18
+                    font.weight: Font.DemiBold
+                    font.letterSpacing: -0.3
+                    wrapMode: Text.Wrap
                 }
             }
+            Label {
+                id: sourceChoice
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.right: sourceArrow.left
+                anchors.rightMargin: 7
+                width: Math.min(implicitWidth, 130)
+                opacity: 0.55
+                font.pixelSize: 15
+                text: {
+                    const chosen = finder.sources.find(source => source.id === (finder.choice.source || ""))
+                    // A source that already shows as the origin is not repeated.
+                    return !chosen ? "" : chosen.label === root.sourceLabel ? "Chosen" : chosen.label
+                }
+            }
+            ChevronIcon {
+                id: sourceArrow
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.right: parent.right
+                anchors.rightMargin: 20
+                rotation: 90
+            }
+            Item {
+                id: menuAnchor
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.right: parent.right
+                anchors.rightMargin: 16
+                width: 1
+                height: 1
+            }
         }
-    }
 
-    // Actions group (.sheet-group.lyrics-sheet__actions)
-    Item {
-        width: parent.width
-        height: actionsCard.height + 18
-        implicitHeight: height
+        SheetRow {
+            height: 52
+            onClicked: finder.searchOpen = !finder.searchOpen
+            Label {
+                anchors.verticalCenter: parent.verticalCenter
+                x: 20
+                text: "Search under another name"
+            }
+            ChevronIcon {
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.right: parent.right
+                anchors.rightMargin: 20
+                rotation: finder.searchOpen ? 90 : 0
+                Behavior on rotation { NumberAnimation { duration: 240; easing.type: Easing.OutCubic } }
+            }
+        }
 
-        Rectangle {
-            id: actionsCard
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.leftMargin: 18
-            anchors.rightMargin: 18
-            height: actionsCol.implicitHeight
-            implicitHeight: height
-            radius: 26
-            color: root.groupBgColor
+        Item {
+            width: parent.width
+            height: finder.searchOpen ? searchColumn.implicitHeight + 18 : 0
+            opacity: finder.searchOpen ? 1 : 0
+            visible: height > 0
             clip: true
-            antialiasing: true
+            Behavior on height { NumberAnimation { duration: 280; easing.type: Easing.OutCubic } }
+            Behavior on opacity { NumberAnimation { duration: 200 } }
 
             Column {
-                id: actionsCol
-                width: parent.width
-
-                // Row 1: Open lyrics file…
-                Item {
-                    id: openFileRow
-                    width: actionsCol.width
-                    height: 54
-                    implicitHeight: height
-
-                    Rectangle {
-                        anchors.fill: parent
-                        topLeftRadius: 26
-                        topRightRadius: 26
-                        bottomLeftRadius: discordRow.visible ? 0 : 26
-                        bottomRightRadius: discordRow.visible ? 0 : 26
-                        color: root.isDark ? "#33787880" : "#26787880"
-                        antialiasing: true
-                        visible: openFileMouse.pressed
-                    }
-
-                    // Folder icon
-                    Canvas {
-                        id: folderIcon
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.left: parent.left
-                        anchors.leftMargin: 20
-                        width: 23
-                        height: 23
-                        property color strokeColor: root.inkColor
-                        onStrokeColorChanged: requestPaint()
-                        onPaint: {
-                            const ctx = getContext("2d")
-                            ctx.clearRect(0, 0, width, height)
-                            const s = width / 24.0
-                            ctx.save()
-                            ctx.scale(s, s)
-                            ctx.strokeStyle = strokeColor
-                            ctx.lineWidth = 1.7
-                            ctx.lineCap = "round"
-                            ctx.lineJoin = "round"
-                            ctx.beginPath()
-                            ctx.moveTo(3, 8)
-                            ctx.lineTo(3, 6)
-                            ctx.arcTo(3, 4, 5, 4, 2)
-                            ctx.lineTo(10, 4)
-                            ctx.lineTo(12, 7)
-                            ctx.lineTo(19, 7)
-                            ctx.arcTo(21, 7, 21, 9, 2)
-                            ctx.lineTo(21, 10)
-                            ctx.stroke()
-                            ctx.beginPath()
-                            ctx.moveTo(3, 8)
-                            ctx.lineTo(19, 8)
-                            ctx.arcTo(21, 8, 21, 10, 2)
-                            ctx.lineTo(19, 18)
-                            ctx.arcTo(19, 20, 17, 20, 2)
-                            ctx.lineTo(5, 20)
-                            ctx.arcTo(3, 20, 3, 18, 2)
-                            ctx.closePath()
-                            ctx.stroke()
-                            ctx.restore()
-                        }
-                    }
-
+                id: searchColumn
+                x: 18
+                width: parent.width - 36
+                spacing: 8
+                SearchField { id: titleInput; placeholder: "Song title"; onAccepted: finder.search() }
+                SearchField { id: artistInput; placeholder: "Artist"; onAccepted: finder.search() }
+                Rectangle {
+                    width: parent.width
+                    height: 42
+                    radius: 21
+                    color: root.accentColor
+                    opacity: searchMouse.pressed ? 0.7 : 1
                     Text {
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.left: folderIcon.right
-                        anchors.right: openFileChevron.left
-                        anchors.leftMargin: 14
-                        anchors.rightMargin: 12
-                        text: "Open lyrics file…"
-                        color: root.inkColor
+                        anchors.centerIn: parent
+                        text: "Search"
+                        color: "#ffffff"
                         font.family: root.theme.fontFamily
                         font.pixelSize: 16
-                        font.weight: Font.Normal
-                        font.letterSpacing: -0.24
-                        elide: Text.ElideRight
+                        font.weight: Font.DemiBold
                     }
-
-                    ChevronIcon {
-                        id: openFileChevron
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.right: parent.right
-                        anchors.rightMargin: 20
-                    }
-
-                    function activate() {
-                        root.dismiss(0)
-                        appSettings.pickLyricsFile()
-                    }
-
-                    RemoteOutline {}
-
                     MouseArea {
-                        id: openFileMouse
+                        id: searchMouse
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: openFileRow.activate()
-                    }
-                }
-
-                // Row 2: Provider Discord community (when available)
-                Item {
-                    id: discordRow
-                    visible: root.discordName.length > 0 && root.discordUrl.length > 0
-                    width: actionsCol.width
-                    height: visible ? Math.max(54, discordCopy.implicitHeight + 26) : 0
-                    implicitHeight: height
-
-                    Rectangle {
-                        anchors.fill: parent
-                        topLeftRadius: 0
-                        topRightRadius: 0
-                        bottomLeftRadius: 26
-                        bottomRightRadius: 26
-                        color: root.isDark ? "#33787880" : "#26787880"
-                        antialiasing: true
-                        visible: discordMouse.pressed
-                    }
-
-                    Rectangle {
-                        anchors.top: parent.top
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.leftMargin: 57
-                        anchors.rightMargin: 20
-                        height: 0.5
-                        color: root.separatorColor
-                    }
-
-                    // Community icon
-                    Canvas {
-                        id: communityIcon
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.left: parent.left
-                        anchors.leftMargin: 20
-                        width: 23
-                        height: 23
-                        property color strokeColor: root.inkColor
-                        onStrokeColorChanged: requestPaint()
-                        onPaint: {
-                            const ctx = getContext("2d")
-                            ctx.clearRect(0, 0, width, height)
-                            const s = width / 24.0
-                            ctx.save()
-                            ctx.scale(s, s)
-                            ctx.strokeStyle = strokeColor
-                            ctx.lineWidth = 1.7
-                            ctx.lineCap = "round"
-                            ctx.lineJoin = "round"
-                            ctx.beginPath()
-                            ctx.moveTo(4, 4)
-                            ctx.lineTo(20, 4)
-                            ctx.lineTo(20, 16)
-                            ctx.lineTo(9, 16)
-                            ctx.lineTo(4, 20)
-                            ctx.closePath()
-                            ctx.stroke()
-                            ctx.beginPath()
-                            ctx.moveTo(8, 8)
-                            ctx.lineTo(16, 8)
-                            ctx.moveTo(8, 12)
-                            ctx.lineTo(13, 12)
-                            ctx.stroke()
-                            ctx.restore()
-                        }
-                    }
-
-                    Column {
-                        id: discordCopy
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.left: communityIcon.right
-                        anchors.right: discordChevron.left
-                        anchors.leftMargin: 14
-                        anchors.rightMargin: 12
-                        spacing: 3
-
-                        Text {
-                            width: parent.width
-                            text: root.discordName + " community"
-                            color: root.inkColor
-                            font.family: root.theme.fontFamily
-                            font.pixelSize: 16
-                            font.weight: Font.Normal
-                            font.letterSpacing: -0.24
-                            elide: Text.ElideRight
-                        }
-
-                        Text {
-                            width: parent.width
-                            text: "Join on Discord"
-                            color: root.inkColor
-                            opacity: 0.55
-                            font.family: root.theme.fontFamily
-                            font.pixelSize: 13
-                            font.weight: Font.Normal
-                            elide: Text.ElideRight
-                        }
-                    }
-
-                    ChevronIcon {
-                        id: discordChevron
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.right: parent.right
-                        anchors.rightMargin: 20
-                    }
-
-                    function activate() {
-                        root.dismiss(0)
-                        Qt.openUrlExternally(root.discordUrl)
-                    }
-
-                    RemoteOutline {}
-
-                    MouseArea {
-                        id: discordMouse
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: discordRow.activate()
+                        onClicked: finder.search()
                     }
                 }
             }
         }
     }
+
+    Item { width: 1; height: 22; visible: creditsGroup.visible }
+
+    SheetGroup {
+        id: creditsGroup
+        sheet: root
+        title: "Credits"
+        visible: root.creditItems.length > 0 || communityRow.shown
+
+        Repeater {
+            model: root.creditItems
+
+            delegate: SheetRow {
+                id: creditRow
+                required property var modelData
+                clickable: Boolean(modelData.url && modelData.url.length > 0)
+                height: Math.max(60, creditCopy.implicitHeight + 22)
+                onClicked: {
+                    root.dismiss(0)
+                    Qt.openUrlExternally(modelData.url)
+                }
+
+                Column {
+                    id: creditCopy
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: 20
+                    width: parent.width - 40 - (creditRow.clickable ? 24 : 0)
+                    spacing: 1
+                    Caption { width: parent.width; text: creditRow.modelData.role }
+                    Label { width: parent.width; text: creditRow.modelData.name; wrapMode: Text.Wrap }
+                }
+                ChevronIcon {
+                    visible: creditRow.clickable
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.right: parent.right
+                    anchors.rightMargin: 20
+                }
+            }
+        }
+
+        // The lyrics provider's Discord community.
+        SheetRow {
+            id: communityRow
+            readonly property bool shown: root.discordName.length > 0 && root.discordUrl.length > 0
+            visible: shown
+            leadIn: 62
+            onClicked: {
+                root.dismiss(0)
+                Qt.openUrlExternally(root.discordUrl)
+            }
+            SymbolTile {
+                x: 18
+                anchors.verticalCenter: parent.verticalCenter
+                symbol: "sym-people"
+                tint: "#5865f2"
+            }
+            Column {
+                anchors.verticalCenter: parent.verticalCenter
+                x: 62
+                width: parent.width - x - 44
+                spacing: 1
+                Label { width: parent.width; text: root.discordName + " community" }
+                Caption { width: parent.width; text: "Join on Discord" }
+            }
+            ChevronIcon {
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.right: parent.right
+                anchors.rightMargin: 20
+            }
+        }
+    }
+
+    Item { width: 1; height: 24 }
 }

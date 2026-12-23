@@ -94,20 +94,6 @@ jobs:
           modules: qtshadertools qtmultimedia
           cache: true
 
-      - name: Build loudness-tap helper
-        run: |
-          set -euo pipefail
-          mkdir -p vendor/loudness-tap/build
-          clang++ -std=c++17 -O2 -fobjc-arc -mmacosx-version-min=14.2 \
-            -arch "${{ matrix.cmake_arch }}" \
-            -Ivendor/loudness-common \
-            vendor/loudness-tap/main.mm \
-            -framework Foundation \
-            -framework AppKit \
-            -framework CoreAudio \
-            -framework Accelerate \
-            -o vendor/loudness-tap/build/loudness-tap
-
       - name: Configure and build
         run: |
           set -euo pipefail
@@ -342,12 +328,16 @@ jobs:
           modules: qtshadertools qtmultimedia
           cache: true
 
+      - name: Fetch the Sing mode runtime
+        run: python scripts/fetch-sing-runtime.py sing-deps
+
       - name: Configure and build
         shell: pwsh
         run: |
           cmake -S . -B build -G Ninja `
             -DCMAKE_BUILD_TYPE=Release `
-            -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR"
+            -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
+            -DYOURLYRICS_SING_DIR="$PWD/sing-deps"
           cmake --build build --parallel
 
       - name: Deploy Qt runtime and package
@@ -358,6 +348,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "build/yourLyrics.exe" "$stage/yourLyrics.exe"
           Copy-Item "build/yourLyricsLoudness.exe" "$stage/"
+          Copy-Item "build/yourLyricsSing.exe", "build/onnxruntime.dll", "sing-deps/onnxruntime-LICENSE.txt" "$stage/"
           Copy-Item "build/yourLyricsSharedAssets.dll" "$stage/" -ErrorAction SilentlyContinue
           & "$env:QT_ROOT_DIR/bin/windeployqt.exe" --release --qmldir qml "$stage/yourLyrics.exe"
           Compress-Archive -Path "$stage/*" -DestinationPath "dist/yourLyrics-$version-windows-x64.zip" -Force
@@ -409,12 +400,16 @@ jobs:
           modules: qtshadertools qtmultimedia
           cache: true
 
+      - name: Fetch the Sing mode runtime
+        run: python3 scripts/fetch-sing-runtime.py sing-deps
+
       - name: Configure and build
         run: |
           set -euo pipefail
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR"
+            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" \
+            -DYOURLYRICS_SING_DIR="$PWD/sing-deps"
           cmake --build build --parallel
 
       - name: Package archive
@@ -424,6 +419,7 @@ jobs:
           mkdir -p dist/yourLyrics
           cp build/yourLyrics dist/yourLyrics/yourLyrics
           cp build/libyourLyricsSharedAssets.so* dist/yourLyrics/ 2>/dev/null || true
+          cp build/yourLyricsSing build/libonnxruntime.so.1 sing-deps/onnxruntime-LICENSE.txt dist/yourLyrics/
           tar -C dist -czf "dist/yourLyrics-${VERSION}-linux-x64.tar.gz" yourLyrics
           python3 scripts/update-manifest.py dist/yourLyrics linux-x64 "$VERSION" dist
           ls -lh dist/*.tar.gz dist/*.tgz dist/*.update.json

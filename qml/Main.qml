@@ -27,8 +27,27 @@ Window {
         Qt.quit()
     }
 
-    property bool lyricsVisible: session.lyricsVisible
-    onLyricsVisibleChanged: session.lyricsVisible = lyricsVisible
+    // Whether you want lyrics. They only show for songs that have some.
+    property bool lyricsWanted: session.lyricsVisible
+    onLyricsWantedChanged: session.lyricsVisible = lyricsWanted
+    // Stays as it was while the next song's lyrics are still being looked up.
+    property bool lyricsAvailable: false
+    readonly property bool lyricsVisible: lyricsWanted && lyricsAvailable
+
+    function updateLyricsAvailable() {
+        if (playerBackend.lyrics.length > 0)
+            lyricsAvailable = true
+        else if (!playerBackend.lyricsLoading)
+            lyricsAvailable = false
+    }
+    function toggleLyrics() {
+        if (lyricsAvailable)
+            lyricsWanted = !lyricsWanted
+    }
+    Connections {
+        target: playerBackend
+        function onLyricsChanged() { mainWindow.updateLyricsAvailable() }
+    }
 
     // Where you left off: window frame, lyrics view and mini player.
     Settings {
@@ -39,7 +58,7 @@ Window {
         property int width: 0
         property int height: 0
         property bool maximized: false
-        property bool lyricsVisible: true
+        property bool lyricsVisible: false
         property bool miniPlayer: false
     }
     property bool sessionRestored: false
@@ -114,6 +133,124 @@ Window {
         return false
     }
     readonly property bool hasTtmlAnnotations: hasTtmlPronunciation || hasTtmlTranslation
+
+    // The music app picker shares the app's menu. While it is open the list follows what plays.
+    property bool pickingSource: false
+    readonly property var sourcePickerOptions: ({ header: sourceHeader, headerHeight: 80, rowHeight: 50, width: 300, frost: 0.85, popover: true })
+    Component {
+        id: sourceHeader
+        SourceHeader {
+            theme: appTheme
+            nowPlaying: playerBackend
+            ink: appMenuView.inkColor
+        }
+    }
+
+    function sourceItems() {
+        const chosen = playerBackend.chosenSource
+        const pick = function (id) { return function () { playerBackend.chooseSource(id) } }
+        const items = playerBackend.sources.map(function (source) {
+            return {
+                label: source.name,
+                detail: source.artist ? source.title + " · " + source.artist : source.title,
+                image: "image://appicon/" + encodeURIComponent(source.id),
+                symbol: "qrc:/icons/sf-music-note.png",
+                playing: source.playing,
+                checked: source.id === chosen,
+                onSelect: pick(source.id)
+            }
+        })
+        if (chosen.length > 0 && !playerBackend.sources.some(function (source) { return source.id === chosen }))
+            items.unshift({
+                label: playerBackend.chosenSourceName || chosen,
+                detail: "Not playing anything right now",
+                image: "image://appicon/" + encodeURIComponent(chosen),
+                symbol: "qrc:/icons/sf-music-note.png",
+                checked: true,
+                onSelect: function () {}
+            })
+        if (items.length === 0)
+            items.push({ label: "No music app open", symbol: "qrc:/icons/sf-music-note.png", disabled: true })
+        items.push({
+            label: "Automatic",
+            detail: "Whichever app is playing",
+            symbol: "qrc:/icons/sf-sparkle.png",
+            checked: chosen.length === 0,
+            onSelect: pick("")
+        })
+        return items
+    }
+
+    // Opens the picker once the list is in, which takes a few hundredths of a second.
+    property var sourcePickerOpener: null
+    Timer { id: sourceWaitTimer; interval: 250; onTriggered: mainWindow.finishOpeningSources() }
+    function whenSourcesReady(open) {
+        sourcePickerOpener = open
+        playerBackend.watchSources(true)
+        if (playerBackend.sources.length > 0)
+            finishOpeningSources()
+        else
+            sourceWaitTimer.restart()
+    }
+    function finishOpeningSources() {
+        const open = sourcePickerOpener
+        sourcePickerOpener = null
+        sourceWaitTimer.stop()
+        if (!open)
+            return
+        open()
+        pickingSource = appMenuView.isOpen
+        if (!pickingSource)
+            playerBackend.watchSources(false)
+    }
+
+    function openSourcePicker(anchor, placement) {
+        if (playerBackend.sourcesSupported)
+            whenSourcesReady(function () { appMenuView.openAt(anchor, sourceItems(), placement, null, sourcePickerOptions) })
+    }
+
+    // From the player's menu, which turns into the picker.
+    function showSourcesInMenu() {
+        whenSourcesReady(function () { appMenuView.replaceItems(sourceItems(), sourcePickerOptions) })
+    }
+
+    // Pointing at the button already asks for the list.
+    function prepareSources() {
+        if (!playerBackend.sourcesSupported)
+            return
+        playerBackend.watchSources(true)
+        sourceHoverTimer.restart()
+    }
+    Timer {
+        id: sourceHoverTimer
+        interval: 4000
+        onTriggered: if (!mainWindow.pickingSource && !mainWindow.sourcePickerOpener) playerBackend.watchSources(false)
+    }
+
+    Connections {
+        target: playerBackend
+        ignoreUnknownSignals: true
+        function onSourcesChanged() {
+            if (mainWindow.sourcePickerOpener && playerBackend.sources.length > 0) {
+                mainWindow.finishOpeningSources()
+                return
+            }
+            // Not under a choice that is about to close the menu.
+            if (mainWindow.pickingSource && appMenuView.isOpen && !appMenuView.pendingCallback)
+                appMenuView.replaceItems(mainWindow.sourceItems())
+        }
+    }
+
+    Connections {
+        target: appMenuView
+        function onMenuStateChanged() {
+            if (appMenuView.menuState !== "open" && mainWindow.pickingSource) {
+                mainWindow.pickingSource = false
+                sourceHoverTimer.stop()
+                playerBackend.watchSources(false)
+            }
+        }
+    }
 
     function openTranslateMenu(anchor, placement) {
         if (!hasTtmlAnnotations)
@@ -273,7 +410,7 @@ Window {
                     playerBackend.togglePlay()
                 break
             case "lyrics":
-                lyricsVisible = !lyricsVisible
+                toggleLyrics()
                 break
             case "translation":
                 openTranslateMenu(lyricsPill.translationControl, "top-end")
@@ -310,8 +447,14 @@ Window {
     property bool controlsIdle: false
     readonly property bool iosControlsIdle: controlsIdle && effectiveUiStyle === "ios"
     readonly property bool tvosControlsIdle: controlsIdle && effectiveUiStyle === "tvos"
+    readonly property bool immersiveIdle: controlsIdle && playerColumn.bleedArtwork
+    // Without lyrics the AirPlay icon (in the volume pill on macOS) goes away with any artwork.
+    readonly property bool airplayIdle: controlsIdle && (effectiveUiStyle === "ipados" || effectiveUiStyle === "macos")
+    // Immersive artwork on its own hides everything else too, except while paused.
     readonly property bool controlsIdleEligible: ((effectiveUiStyle === "ios" && lyricsVisible)
-        || effectiveUiStyle === "tvos")
+        || effectiveUiStyle === "tvos"
+        || ((effectiveUiStyle === "ipados" || effectiveUiStyle === "macos") && !lyricsVisible && playerBackend.playing && !miniPlayer && !helloMounted))
+        && !appMenuView.isOpen
         && !anySheetOpen
         && !playerColumn.menuOpen
         && !appAlertView.isOpen
@@ -339,7 +482,10 @@ Window {
         interval: 2500
         running: mainWindow.controlsIdleEligible && !mainWindow.controlsIdle && !mainWindow.helloActive
         onTriggered: {
-            if (mainWindow.controlsIdleEligible)
+            // Still holding a slider.
+            if (pressWatcher.active)
+                restart()
+            else if (mainWindow.controlsIdleEligible)
                 mainWindow.controlsIdle = true
         }
     }
@@ -381,6 +527,7 @@ Window {
     }
 
     Component.onCompleted: {
+        updateLyricsAvailable()
         if (!appSettings.helloSeen) {
             helloActive = true
             helloMounted = true
@@ -434,6 +581,18 @@ Window {
         if (helloDeferredUpdateCheck) {
             helloDeferredUpdateCheck = false
             helloUpdateCheckTimer.start()
+        }
+    }
+
+    // TEMP debug shot hook
+    Timer {
+        id: tempShotTimer
+        interval: 4500
+        running: Qt.application.arguments.indexOf("--shot") >= 0 && !mainWindow.helloActive
+        onTriggered: {
+            const idx = Qt.application.arguments.indexOf("--shot")
+            const path = Qt.application.arguments[idx + 1] || "/tmp/shot.png"
+            shell.grabToImage(function(result) { result.saveToFile(path); Qt.quit() })
         }
     }
 
@@ -586,6 +745,7 @@ Window {
             showPronunciation: mainWindow.showPronunciation
             showTranslation: mainWindow.showTranslation
             explicit: mainWindow.explicitSong
+            lyricsAvailable: mainWindow.lyricsAvailable
             onExpandRequested: Qt.callLater(mainWindow.setMiniPlayer, false)
         }
     }
@@ -828,17 +988,24 @@ Window {
                         }
                     ]
 
-                    Backdrop {
-                        id: backdrop
-                        objectName: "backdrop"
+                    // What the glass controls refract: the backdrop, and the immersive picture on it.
+                    Item {
+                        id: scenery
+                        objectName: "scenery"
                         anchors.fill: parent
-                        uiStyle: mainWindow.effectiveUiStyle
-                        forcePortrait: mainWindow.effectiveUiStyle === "ios"
-                        nowPlaying: playerBackend
-                        lyricsVisible: mainWindow.lyricsVisible
-                        theme: appTheme
-                        animatedFrame: animatedArtProvider ? animatedArtProvider.frameUrl : ""
-                        idleArtwork: mainWindow.helloMounted ? "qrc:/shared/icon.png" : ""
+
+                        Backdrop {
+                            id: backdrop
+                            objectName: "backdrop"
+                            anchors.fill: parent
+                            uiStyle: mainWindow.effectiveUiStyle
+                            forcePortrait: mainWindow.effectiveUiStyle === "ios"
+                            nowPlaying: playerBackend
+                            lyricsVisible: mainWindow.lyricsVisible
+                            theme: appTheme
+                            animatedFrame: animatedArtProvider ? animatedArtProvider.frameUrl : ""
+                            idleArtwork: mainWindow.helloMounted ? "qrc:/shared/icon.png" : ""
+                        }
                     }
 
                     // Passive activity watchers to wake iOS/tvOS auto-hidden controls on real pointer/touch/wheel activity
@@ -865,6 +1032,7 @@ Window {
                         }
                     }
                     PointHandler {
+                        id: pressWatcher
                         target: null
                         grabPermissions: PointerHandler.TakeOverForbidden
                         onActiveChanged: if (active) mainWindow.wakeIosControls()
@@ -913,18 +1081,21 @@ Window {
                         anchors.fill: parent
                         nowPlaying: playerBackend
                         theme: appTheme
-                        backdropSource: backdrop
+                        backdropSource: scenery
                         appWindow: mainWindow
+                        immersiveHost: mainWindow.helloRevealProgress < 1 ? null : scenery
                         uiStyle: mainWindow.effectiveUiStyle
                         lyricsVisible: mainWindow.lyricsVisible
                         iosControlsIdle: mainWindow.iosControlsIdle
                         tvosControlsIdle: mainWindow.tvosControlsIdle
+                        immersiveIdle: mainWindow.immersiveIdle
                         menuFocused: mainWindow.showPlayerRemoteFocus && mainWindow.remotePlayerTarget === "menu"
                         menuView: appMenuView
                         onOpenSettings: settingsSheet.present()
                         onOpenLyrics: lyricsSheet.present()
+                        onOpenSources: mainWindow.showSourcesInMenu()
                         onToggleLyrics: {
-                            mainWindow.lyricsVisible = !mainWindow.lyricsVisible
+                            mainWindow.toggleLyrics()
                             mainWindow.wakeIosControls()
                         }
                         z: 4
@@ -984,9 +1155,14 @@ Window {
                         transformOrigin: Item.Center
                         opacity: 1
                         scale: 1
+                        Component.onCompleted: if (!mainWindow.lyricsVisible) {
+                            opacity = 0
+                            scale = 0.95
+                        }
                         visible: opacity > 0.001
                         enabled: mainWindow.lyricsVisible
-                        z: 3
+                        // Immersive artwork glows far past the cover, so the lyrics go above it.
+                        z: playerColumn.bleedProgress > 0.001 ? 5 : 3
 
                         Connections {
                             target: mainWindow
@@ -1052,13 +1228,10 @@ Window {
                         id: lyricsPill
                         layer.enabled: mainWindow.helloRevealProgress < 1
                         layer.effect: HelloRevealEffect { progress: mainWindow.helloRevealProgress }
-                        opacity: mainWindow.tvosControlsIdle ? 0.0 : 1.0
-                        Behavior on opacity {
-                            enabled: mainWindow.effectiveUiStyle === "tvos"
-                            NumberAnimation { duration: 300; easing.type: Easing.InOutQuad }
-                        }
+                        opacity: mainWindow.tvosControlsIdle || mainWindow.immersiveIdle ? 0.0 : 1.0
+                        Behavior on opacity { NumberAnimation { duration: mainWindow.immersiveIdle ? 700 : 300; easing.type: Easing.InOutQuad } }
                         visible: mainWindow.effectiveUiStyle !== "ios" && mainWindow.effectiveUiStyle !== "phone_landscape" && opacity > 0.001
-                        enabled: !mainWindow.tvosControlsIdle
+                        enabled: !mainWindow.tvosControlsIdle && !mainWindow.immersiveIdle
                         uiStyle: mainWindow.effectiveUiStyle
                         x: {
                             if (uiStyle === "tvos") return Math.round(parent.width * 0.958 - width)
@@ -1068,19 +1241,155 @@ Window {
                             if (uiStyle === "tvos") return Math.round(parent.height * 0.962 - height)
                             return parent.height - height - 8
                         }
-                        backdropSource: backdrop
+                        backdropSource: scenery
                         liquidGlass: mainWindow.liquidGlass
                         windowHeight: mainWindow.uiHeight
                         tvButtonSize: playerColumn.remoteMenuButton.height
                         lyricsVisible: mainWindow.lyricsVisible
+                        lyricsAvailable: mainWindow.lyricsAvailable
                         translationAvailable: mainWindow.hasTtmlAnnotations
                         translationEnabled: mainWindow.showPronunciation || mainWindow.showTranslation
                         lyricsFocused: mainWindow.showPlayerRemoteFocus && mainWindow.remotePlayerTarget === "lyrics"
                         translationFocused: mainWindow.showPlayerRemoteFocus && mainWindow.remotePlayerTarget === "translation"
                         theme: appTheme
-                        onToggleLyrics: mainWindow.lyricsVisible = !mainWindow.lyricsVisible
+                        onToggleLyrics: mainWindow.toggleLyrics()
                         onOpenTranslateMenu: function (anchor) { mainWindow.openTranslateMenu(anchor, "top-end") }
                         z: 16
+                    }
+
+                    // iPad: under the volume bar. It stays there when the player moves to the middle.
+                    AirplayButton {
+                        id: ipadAirplay
+                        layer.enabled: mainWindow.helloRevealProgress < 1
+                        layer.effect: HelloRevealEffect { progress: mainWindow.helloRevealProgress }
+                        opacity: mainWindow.airplayIdle ? 0.0 : 1.0
+                        Behavior on opacity { NumberAnimation { duration: mainWindow.airplayIdle ? 700 : 300; easing.type: Easing.InOutQuad } }
+                        visible: mainWindow.effectiveUiStyle === "ipados" && sourcesSupported && !mainWindow.helloActive && opacity > 0.001
+                        enabled: !mainWindow.airplayIdle
+                        x: Math.round(playerColumn.ipadAirplayX - width / 2)
+                        y: Math.round(playerColumn.ipadAirplayY - height / 2)
+                        iconSize: playerColumn.ipadAirplaySize
+                        sourcesSupported: Boolean(playerBackend.sourcesSupported)
+                        onSourcesHovered: mainWindow.prepareSources()
+                        onOpenSources: mainWindow.openSourcePicker(ipadAirplay, "top-start")
+                        z: 16
+                    }
+
+                    SingControl {
+                        id: singControl
+                        readonly property string uiStyle: mainWindow.effectiveUiStyle
+                        readonly property bool shown: singMode.available && appSettings.singButton && uiStyle !== "tvos"
+                            && !mainWindow.helloActive && !(uiStyle === "ios" && mainWindow.iosControlsIdle)
+                            && !mainWindow.immersiveIdle
+                            && (mainWindow.lyricsVisible || singMode.enabled)
+                        opacity: shown ? 1.0 : 0.0
+                        Behavior on opacity { NumberAnimation { duration: 300; easing.type: Easing.InOutQuad } }
+                        visible: opacity > 0.001
+                        enabled: shown
+                        backdropSource: scenery
+                        liquidGlass: mainWindow.liquidGlass
+                        active: singMode.enabled
+                        level: singMode.level
+                        vocalsOnly: singMode.vocalsOnly
+                        ready: singModel.ready
+                        download: singModel.downloading ? singModel.progress : -1
+                        buttonSize: uiStyle === "ios" || uiStyle === "phone_landscape" ? 38 : lyricsPill.pillSize
+                        anchorRight: uiStyle === "ios" ? playerColumn.iosInset + playerColumn.iosContentW
+                            : uiStyle === "phone_landscape"
+                                // Beside the column, clear of the volume and the lyrics.
+                                ? Math.min(mainWindow.uiWidth - 10, playerColumn.phoneRightX + playerColumn.phoneRightW + 54)
+                            : lyricsPill.x + lyricsPill.width
+                        anchorBottom: uiStyle === "ios" ? playerColumn.remoteProgressBar.y - 24
+                            : uiStyle === "phone_landscape" ? playerColumn.phoneActionsY - 28
+                            : lyricsPill.y - 8
+                        onToggled: function (on) {
+                            if (on && !singModel.ready) askForModel()
+                            else singMode.enabled = on
+                        }
+                        // Sing mode turns on by itself after a download that started here.
+                        property bool waiting: false
+                        function askForModel() {
+                            if (singModel.downloading) {
+                                appAlertView.confirm("Stop the download?", "Sing mode needs the voice model to work.",
+                                                     { confirmText: "Stop", cancelText: "Keep Going", destructive: true,
+                                                       onConfirm: function () { singModel.cancel() } })
+                                return
+                            }
+                            appAlertView.confirm("Download Sing mode?",
+                                                 "Sing mode turns the singer or the music down with a voice model that runs on this computer. It's a "
+                                                 + singModel.sizeText + " download, and you can remove it in Settings.",
+                                                 { confirmText: "Download", cancelText: "Not Now",
+                                                   onConfirm: function () { startDownload(true) } })
+                        }
+                        function startDownload(thenSing) {
+                            singModel.download()
+                            waiting = thenSing
+                        }
+                        onLevelEdited: function (level) { singMode.level = level }
+                        onLevelReset: singMode.resetLevel()
+                        z: 17
+                    }
+
+                    Connections {
+                        target: appSettings
+                        function onSingButtonChanged() {
+                            if (appSettings.singButton) return
+                            singMode.enabled = false
+                            singControl.waiting = false
+                        }
+                    }
+
+                    Connections {
+                        target: singModel
+                        function onFinished() {
+                            if (singControl.waiting) singMode.enabled = true
+                            singControl.waiting = false
+                        }
+                        function onFailed(message) {
+                            const thenSing = singControl.waiting
+                            appAlertView.confirm("Couldn't download Sing mode", message,
+                                                 { confirmText: "Try Again", cancelText: "Close",
+                                                   onConfirm: function () { singControl.startDownload(thenSing) } })
+                        }
+                    }
+
+                    Connections {
+                        target: songFiles
+                        function onFailed(message) {
+                            appAlertView.open({ title: "Couldn't use that file", message: message,
+                                                actions: [{ text: "OK", style: "cancel" }] })
+                        }
+                    }
+
+                    Connections {
+                        target: singMode
+                        function onEnabledChanged() {
+                            if (!singMode.enabled || !singControl.visible) {
+                                waveGlow.stop()
+                                return
+                            }
+                            const half = singControl.buttonSize / 2
+                            const start = singControl.parent.mapToItem(waveGlow, singControl.anchorRight - half,
+                                                                       singControl.anchorBottom - half)
+                            waveGlow.play(start.x, start.y)
+                        }
+                        function onFailed() {
+                            appAlertView.confirm("Sing mode stopped", "It couldn't keep up with the song or couldn't process this player's sound. The song plays normally again.",
+                                                 { confirmText: "OK", cancelText: "Close" })
+                        }
+                        function onUnheard() {
+                            appAlertView.confirm(
+                                "Sing mode can't hear your music",
+                                "Allow yourLyrics in System Settings → Privacy & Security → Screen & System Audio Recording. If it isn't listed, open yourLyrics from Finder instead of a terminal.",
+                                {
+                                    confirmText: "Open Settings",
+                                    cancelText: "Turn Off",
+                                    onConfirm: function () {
+                                        Qt.openUrlExternally("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+                                    },
+                                    onCancel: function () { singMode.enabled = false }
+                                })
+                        }
                     }
 
                     IosBottomBar {
@@ -1091,6 +1400,7 @@ Window {
                         anchors.fill: parent
                         theme: appTheme
                         lyricsVisible: mainWindow.lyricsVisible
+                        lyricsAvailable: mainWindow.lyricsAvailable
                         translationAvailable: mainWindow.hasTtmlAnnotations
                         translationEnabled: mainWindow.showPronunciation || mainWindow.showTranslation
                         controlsIdle: mainWindow.iosControlsIdle
@@ -1099,28 +1409,37 @@ Window {
                         barX: playerColumn.phoneRightX
                         barWidth: playerColumn.phoneRightW
                         barCenterY: playerColumn.phoneActionsY
+                        artworkSize: playerColumn.phoneArtSize
                         progressTop: playerColumn.remoteProgressBar.y
                         windowWidth: mainWindow.uiWidth
                         windowHeight: mainWindow.uiHeight
-                        onToggleLyrics: mainWindow.lyricsVisible = !mainWindow.lyricsVisible
+                        onToggleLyrics: mainWindow.toggleLyrics()
                         onOpenTranslateMenu: function (anchor) { mainWindow.openTranslateMenu(anchor, "top-start") }
+                        sourcesSupported: Boolean(playerBackend.sourcesSupported)
+                        onSourcesHovered: mainWindow.prepareSources()
+                        onOpenSources: function (anchor) { mainWindow.openSourcePicker(anchor, "top-center") }
                         z: 16
                     }
 
                     VolumePill {
                         id: volumePill
-                        visible: mainWindow.effectiveUiStyle === "macos" && !mainWindow.helloActive
+                        opacity: mainWindow.airplayIdle ? 0.0 : 1.0
+                        Behavior on opacity { NumberAnimation { duration: mainWindow.airplayIdle ? 700 : 300; easing.type: Easing.InOutQuad } }
+                        visible: mainWindow.effectiveUiStyle === "macos" && !mainWindow.helloActive && opacity > 0.001
+                        enabled: !mainWindow.airplayIdle
                         layer.enabled: mainWindow.helloRevealProgress < 1
                         layer.effect: HelloRevealEffect { progress: mainWindow.helloRevealProgress }
                         anchors.top: parent.top
                         anchors.right: parent.right
                         anchors.topMargin: 8
                         anchors.rightMargin: 8
-                        backdropSource: backdrop
+                        backdropSource: scenery
                         liquidGlass: mainWindow.liquidGlass
                         value: playerBackend.volume
                         theme: appTheme
                         onVolumeChanged: function (fraction) { playerBackend.setVolume(fraction) }
+                        onAirPlayHovered: mainWindow.prepareSources()
+                        onAirPlayRequested: function (anchor) { mainWindow.openSourcePicker(anchor, "bottom-center") }
                         z: 60
                     }
 
@@ -1147,6 +1466,8 @@ Window {
 
                     WindowChrome {
                         visible: !mainWindow.isAndroid
+                        opacity: mainWindow.immersiveIdle ? 0.0 : 1.0
+                        Behavior on opacity { NumberAnimation { duration: mainWindow.immersiveIdle ? 700 : 300; easing.type: Easing.InOutQuad } }
                         anchors.fill: parent
                         window: mainWindow
                         appWindow: mainWindow
@@ -1159,7 +1480,8 @@ Window {
                     MouseArea {
                         id: idleShield
                         anchors.fill: parent
-                        visible: mainWindow.controlsIdle
+                        // With the player still on screen, the cursor and its clicks stay.
+                        visible: mainWindow.controlsIdle && (!mainWindow.airplayIdle || mainWindow.immersiveIdle)
                         enabled: visible
                         hoverEnabled: true
                         acceptedButtons: Qt.AllButtons
@@ -1200,6 +1522,8 @@ Window {
                     appWindow: mainWindow
                     menuView: appMenuView
                     alertView: appAlertView
+                    // The song's own backdrop, without the immersive photo.
+                    backdropSource: backdrop
                     sheetTheme: mainWindow.uiTheme
                     liquidGlass: mainWindow.liquidGlass
                     onOpenUpdateSheetRequested: {
@@ -1214,6 +1538,7 @@ Window {
                     objectName: "lyricsSheet"
                     theme: appTheme
                     appWindow: mainWindow
+                    menuView: appMenuView
                     nowPlaying: playerBackend
                     sheetTheme: mainWindow.uiTheme
                     liquidGlass: mainWindow.liquidGlass
@@ -1235,11 +1560,23 @@ Window {
                     objectName: "shareLyricsSheet"
                     theme: appTheme
                     nowPlaying: playerBackend
+                    // The song's own backdrop, without the immersive photo.
                     backdropSource: backdrop
                     sheetTheme: mainWindow.uiTheme
                     liquidGlass: mainWindow.liquidGlass
                     z: 82
                 }
+            }
+
+            // Bursts out of the Sing button when Sing mode comes on.
+            WaveGlow {
+                id: waveGlow
+                anchors.fill: parent
+                scene: menuBackdropRoot
+                cornerRadius: mainWindow.displayCornerRadius / mainWindow.uiScale
+                pixelScale: mainWindow.uiScale
+                loudness: loudnessTap.active ? (loudnessTap.spectrumScale - 1) * 3 : 0
+                z: 90
             }
 
             MenuView {
@@ -1262,6 +1599,14 @@ Window {
                 liquidGlass: mainWindow.liquidGlass
                 z: 98
             }
+        }
+
+        DebugStats {
+            visible: appSettings.developerMode && appSettings.showStats
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.margins: 12
+            z: 99
         }
 
         ResizeHandles {

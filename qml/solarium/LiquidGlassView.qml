@@ -43,6 +43,8 @@ Item {
     // Glass materialization progress (0..1) using a 3-curve reveal:
     // at 1.0 all weights are 1.0; mid-morph dips turn the droplet clearer & more liquid.
     property real glassOpacity: 1.0
+    // 0 leaves only the bent light and the rim: no frost and no tint.
+    property real body: 1.0
     readonly property real _glassInv: 1.0 - Springs.clamp(glassOpacity, 0.0, 1.0)
     readonly property real _optU: Springs.clamp(_glassInv / 0.55, 0.0, 1.0)
     readonly property real _opticalWeight: 1.0 - 0.75 * (_optU * _optU * (3.0 - 2.0 * _optU))
@@ -542,14 +544,14 @@ Item {
         property real hasOuterRefraction: root.optics.hasOuterRefraction
 
         // Blur & broad blur-fill
-        property real blurRadius: root.optics.blurRadius
+        property real blurRadius: root.optics.blurRadius * root.body
         property vector4d blurAlpha: root.optics.blurAlpha
         property vector4d blurDistance: root.optics.blurDistance
         property real blurFillEnabled: root.optics.blurFillEnabled
         property real blurFillBlurRadius: root.optics.blurFillBlurRadius
-        property real blurFillLightenOpacity: root.optics.blurFillLightenOpacity
-        property real blurFillDarkenOpacity: root.optics.blurFillDarkenOpacity
-        property real blurFillNormalOpacity: root.optics.blurFillNormalOpacity
+        property real blurFillLightenOpacity: root.optics.blurFillLightenOpacity * root.body
+        property real blurFillDarkenOpacity: root.optics.blurFillDarkenOpacity * root.body
+        property real blurFillNormalOpacity: root.optics.blurFillNormalOpacity * root.body
 
         // Chromatic aberration
         property real hasAberration: root.optics.hasAberration
@@ -561,7 +563,7 @@ Item {
         property vector4d faceCM0: root.optics.faceCM0
         property vector4d faceCM1: root.optics.faceCM1
         property vector4d faceCM2: root.optics.faceCM2
-        property real faceOpacity: root.optics.faceOpacity * root._faceWeight
+        property real faceOpacity: root.optics.faceOpacity * root._faceWeight * root.body
         property real faceMaxLumaComplement: root.optics.faceMaxLumaComplement
         property real preserveHue: root.optics.preserveHue
 

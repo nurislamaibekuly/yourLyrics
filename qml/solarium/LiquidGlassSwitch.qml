@@ -60,24 +60,23 @@ Item {
         posTarget = targetCenterX
     }
 
-    onWidthChanged: {
-        if (!dragging && !posSpringing) {
-            thumbCenterX = targetCenterX
-            posTarget = targetCenterX
-        }
+    // The thumb's resting places move with the size, which Liquid Glass changes.
+    function settleThumb() {
+        if (dragging)
+            return
+        posSpringing = false
+        thumbCenterX = checked ? maxCenterX : minCenterX
+        posTarget = thumbCenterX
     }
+    onMinCenterXChanged: settleThumb()
+    onMaxCenterXChanged: settleThumb()
 
     onCheckedChanged: {
         if (!dragging) {
-            posTarget = targetCenterX
+            // targetCenterX may not have followed `checked` yet.
+            posTarget = checked ? maxCenterX : minCenterX
             posSpringing = true
         }
-    }
-
-    onLiquidGlassChanged: {
-        posSpringing = false
-        thumbCenterX = targetCenterX
-        posTarget = targetCenterX
     }
 
     function clampWithRubberBand(cx) {

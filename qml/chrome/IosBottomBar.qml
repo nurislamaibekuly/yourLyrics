@@ -9,6 +9,7 @@ Item {
 
     required property var theme
     property bool lyricsVisible: true
+    property bool lyricsAvailable: true
     property bool translationAvailable: false
     property bool translationEnabled: false
     property bool controlsIdle: false
@@ -16,6 +17,7 @@ Item {
     property bool phoneLandscape: false
     property real barX: 0
     property real barWidth: windowWidth
+    property real artworkSize: 0
     property real barCenterY: windowHeight * 0.922
     property real progressTop: windowHeight * 0.72
     property real windowWidth: 430
@@ -30,17 +32,22 @@ Item {
 
     signal toggleLyrics()
     signal openTranslateMenu(Item anchor)
+    // Without it the AirPlay icon is only there for looks.
+    property bool sourcesSupported: false
+    signal openSources(Item anchor)
+    signal sourcesHovered()
 
     readonly property real iosCluster: Math.min(windowWidth, 460)
+    readonly property real buttonSize: phoneLandscape ? Math.max(40, lyricsIconSize) : 40
     readonly property real buttonY: phoneLandscape
-        ? (barCenterY - 20)
+        ? (barCenterY - buttonSize / 2)
         : Math.min(windowHeight * 0.922 - 20, windowHeight - 58)
     readonly property real labelY: Math.min(windowHeight * 0.958 - 8, windowHeight - 22)
     readonly property real lyricsIconSize: phoneLandscape
-        ? theme.clamp(32, windowHeight * 0.056, 40)
+        ? Math.max(32, artworkSize * 0.085)
         : Math.min(36, iosCluster * 0.092)
     readonly property real auxIconSize: phoneLandscape
-        ? theme.clamp(20, windowHeight * 0.036, 26)
+        ? Math.max(20, artworkSize * 0.055)
         : (iosCluster * 0.056)
 
     // Standalone TTML translation / pronunciation toggle above the progress bar
@@ -83,11 +90,11 @@ Item {
     Item {
         id: lyricsButton
         x: root.phoneLandscape
-            ? Math.round(root.barX + root.barWidth / 6 - 20)
+            ? Math.round(root.barX + root.barWidth / 6 - root.buttonSize / 2)
             : Math.round(root.windowWidth * 0.5 - root.iosCluster * 0.286 - 20)
         y: Math.round(root.buttonY)
-        width: 40
-        height: 40
+        width: root.buttonSize
+        height: root.buttonSize
 
         Item {
             id: glyphLayer
@@ -122,7 +129,8 @@ Item {
             vertexShader: "qrc:/shaders/lyrics_cutout.vert.qsb"
             fragmentShader: "qrc:/shaders/lyrics_cutout.frag.qsb"
             property real discRadius: 1.0
-            property real tint: 0.82
+            // Same brightness as the AirPlay and queue icons (0.6).
+            property real tint: 0.6
             layer.enabled: true
             layer.smooth: true
             layer.effect: ShaderEffect {
@@ -138,8 +146,9 @@ Item {
             source: "qrc:/shared/icons/lyricsoff.svg"
             fillMode: Image.PreserveAspectFit
             smooth: true
-            opacity: root.lyricsVisible ? 0 : 0.72
-            Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+            visible: !root.lyricsVisible
+            opacity: root.lyricsAvailable ? 0.6 : 0.24
+            Behavior on opacity { NumberAnimation { duration: 180 } }
             layer.enabled: true
             layer.smooth: true
             layer.effect: ShaderEffect {
@@ -150,35 +159,24 @@ Item {
 
         MouseArea {
             anchors.fill: parent
+            enabled: root.lyricsAvailable
             onClicked: root.toggleLyrics()
         }
     }
 
     // Center: AirPlay / Audio Output
-    Item {
+    AirplayButton {
         id: airplayButton
         x: root.phoneLandscape
-            ? Math.round(root.barX + root.barWidth * 0.5 - 20)
+            ? Math.round(root.barX + root.barWidth * 0.5 - root.buttonSize / 2)
             : Math.round(root.windowWidth * 0.5 - 20)
         y: Math.round(root.buttonY)
-        width: 40
-        height: 40
-
-        Image {
-            anchors.centerIn: parent
-            width: root.auxIconSize
-            height: width
-            source: "qrc:/icons/airplay.svg"
-            fillMode: Image.PreserveAspectFit
-            smooth: true
-            opacity: 0.6
-            layer.enabled: true
-            layer.smooth: true
-            layer.effect: ShaderEffect {
-                vertexShader: "qrc:/shaders/default_300es.vert.qsb"
-                fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
-            }
-        }
+        width: root.buttonSize
+        height: root.buttonSize
+        iconSize: root.auxIconSize
+        sourcesSupported: root.sourcesSupported
+        onSourcesHovered: root.sourcesHovered()
+        onOpenSources: root.openSources(airplayButton)
     }
 
     // External output device label
@@ -206,11 +204,11 @@ Item {
     Item {
         id: queueButton
         x: root.phoneLandscape
-            ? Math.round(root.barX + root.barWidth * 5 / 6 - 20)
+            ? Math.round(root.barX + root.barWidth * 5 / 6 - root.buttonSize / 2)
             : Math.round(root.windowWidth * 0.5 + root.iosCluster * 0.289 - 20)
         y: Math.round(root.buttonY)
-        width: 40
-        height: 40
+        width: root.buttonSize
+        height: root.buttonSize
 
         Image {
             anchors.centerIn: parent

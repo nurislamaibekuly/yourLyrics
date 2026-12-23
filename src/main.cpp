@@ -8,8 +8,12 @@
 #include "lyrics/lyricsspringengine.h"
 #include "lyrics/sharelyricsexporter.h"
 #include "media/animatedartprovider.h"
+#include "media/wideartprovider.h"
 #include "media/artworkprovider.h"
 #include "media/loudnesstap.h"
+#include "media/singmode.h"
+#include "media/singmodel.h"
+#include "media/songfiles.h"
 #ifdef Q_OS_ANDROID
 #include "app/androidgraphics.h"
 #include "media/androidmediabackend.h"
@@ -17,6 +21,7 @@
 #else
 #include "media/mediaremotebackend.h"
 #endif
+#include "ui/appiconprovider.h"
 #include "ui/helloimageprovider.h"
 #include "ui/motioncurves.h"
 #include "ui/numerictextitem.h"
@@ -84,7 +89,10 @@ int main(int argc, char *argv[])
     // Tag the Metal swapchain as sRGB so wide-gamut macOS displays
     // color-manage the graded backdrop consistently.
     QSurfaceFormat surfaceFormat = QSurfaceFormat::defaultFormat();
+#ifndef Q_OS_LINUX
+    // On X11 this asks for an sRGB OpenGL window, which can stay black.
     surfaceFormat.setColorSpace(QColorSpace::SRgb);
+#endif
     surfaceFormat.setAlphaBufferSize(8);
     QSurfaceFormat::setDefaultFormat(surfaceFormat);
 
@@ -146,7 +154,11 @@ int main(int argc, char *argv[])
     }
     QGuiApplication::setApplicationName(QStringLiteral("yourLyrics"));
     QGuiApplication::setApplicationDisplayName(QStringLiteral("yourLyrics"));
-    QGuiApplication::setApplicationVersion(QStringLiteral("27.0.1"));
+#ifdef YOURLYRICS_INSIDER_VERSION
+    QGuiApplication::setApplicationVersion(QStringLiteral(YOURLYRICS_INSIDER_VERSION));
+#else
+    QGuiApplication::setApplicationVersion(QStringLiteral("27.1"));
+#endif
     QGuiApplication::setOrganizationName(QStringLiteral("yourLyrics"));
     QGuiApplication::setOrganizationDomain(QStringLiteral("yourlyrics.necois.fun"));
     QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/shared/icon.png")));
@@ -160,9 +172,11 @@ int main(int argc, char *argv[])
 #ifdef Q_OS_ANDROID
     // Decided before the first window exists.
     const bool useVulkan = !AndroidGraphics::vulkanCrashedLastTime()
+        && !AndroidGraphics::vulkanBrokeLastTime()
         && AndroidGraphics::vulkanUsable(QNativeInterface::QAndroidApplication::sdkVersion());
     if (useVulkan) {
         AndroidGraphics::markVulkanStarting();
+        AndroidGraphics::watchForVulkanFailure();
     } else {
         qInfo() << "[app] Vulkan unavailable or failed last time; using OpenGL";
         qputenv("QSG_RHI_BACKEND", "opengl");
@@ -177,6 +191,9 @@ int main(int argc, char *argv[])
     auto *artworkProvider = new ArtworkImageProvider();
 
     LoudnessTap loudnessTap;
+    SingModel singModel;
+    SingMode singMode;
+    singMode.setModelFolder(SingModel::folder());
 #ifdef Q_OS_ANDROID
     auto androidMedia = std::make_unique<AndroidMediaBackend>(artworkProvider);
     androidMedia->start();
@@ -190,7 +207,13 @@ int main(int argc, char *argv[])
     QObject::connect(mediaRemote.get(), &MediaRemoteBackend::playingChanged, &loudnessTap, [&mediaRemote, &loudnessTap]() {
         loudnessTap.setTargetBundleId(mediaRemote->source());
     });
+    QObject::connect(&singMode, &SingMode::boostChanged, &loudnessTap, [&singMode, &loudnessTap]() {
+        loudnessTap.setInputBoost(singMode.boost());
+    });
 #endif
+    QObject::connect(mediaRemote.get(), &MediaRemoteBackend::trackChanged, &singMode, [&mediaRemote, &singMode]() {
+        singMode.setTargetBundleId(mediaRemote->source());
+    });
     if (MediaRemoteBackend::isAdapterAvailable()) {
         mediaRemote->start();
 #ifdef Q_OS_MACOS
@@ -199,6 +222,9 @@ int main(int argc, char *argv[])
     }
     auto *backend = mediaRemote.get();
 #endif
+
+    SongFiles songFiles;
+    QObject::connect(&songFiles, &SongFiles::changed, backend, &std::remove_pointer_t<decltype(backend)>::songFilesChanged);
 
     AppSettings appSettings;
     QTimer providerReloadTimer;
@@ -214,6 +240,7 @@ int main(int argc, char *argv[])
     WallpaperHost wallpaperHost;
     LyricsSpringEngine lyricsEngine;
     lyricsEngine.setLineBlur(appSettings.lineBlur());
+    lyricsEngine.setIosMotion(appSettings.iosLyrics());
     lyricsEngine.setLineScale(appSettings.lineScale());
     lyricsEngine.setEnhancedLineContrast(appSettings.enhancedLineContrast());
     lyricsEngine.setLineFadeTransition(appSettings.lineFadeTransition());
@@ -221,11 +248,18 @@ int main(int argc, char *argv[])
     lyricsEngine.setAccelerateFill(appSettings.accelerateFill());
 
     loudnessTap.setEnabled(appSettings.backdropPulse());
+    singMode.setVocalsOnly(appSettings.singVocalsOnly());
+    QObject::connect(&appSettings, &AppSettings::singVocalsOnlyChanged, &singMode, [&]() {
+        singMode.setVocalsOnly(appSettings.singVocalsOnly());
+    });
     loudnessTap.setGain(appSettings.loudnessGain());
 #if defined(Q_OS_ANDROID) || defined(Q_OS_WIN)
     loudnessTap.start();
 #endif
 
+    QObject::connect(&appSettings, &AppSettings::lyricsStyleChanged, &lyricsEngine, [&appSettings, &lyricsEngine]() {
+        lyricsEngine.setIosMotion(appSettings.iosLyrics());
+    });
     QObject::connect(&appSettings, &AppSettings::lineBlurChanged, &lyricsEngine, [&appSettings, &lyricsEngine]() {
         lyricsEngine.setLineBlur(appSettings.lineBlur());
     });
@@ -252,6 +286,7 @@ int main(int argc, char *argv[])
     });
 
     AnimatedArtProvider animatedArtProvider;
+    WideArtProvider wideArtProvider;
     UpdateChecker updateChecker;
     ShareLyricsExporter shareLyricsExporter(artworkProvider);
 
@@ -259,6 +294,7 @@ int main(int argc, char *argv[])
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("artwork"), artworkProvider);
     engine.addImageProvider(QStringLiteral("hello"), new HelloImageProvider());
+    engine.addImageProvider(QStringLiteral("appicon"), new AppIconProvider());
 
     engine.rootContext()->setContextProperty(QStringLiteral("appSettings"), &appSettings);
     engine.rootContext()->setContextProperty(QStringLiteral("playerBackend"), backend);
@@ -267,7 +303,11 @@ int main(int argc, char *argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("wallpaperHost"), &wallpaperHost);
     engine.rootContext()->setContextProperty(QStringLiteral("lyricsEngine"), &lyricsEngine);
     engine.rootContext()->setContextProperty(QStringLiteral("loudnessTap"), &loudnessTap);
+    engine.rootContext()->setContextProperty(QStringLiteral("singMode"), &singMode);
+    engine.rootContext()->setContextProperty(QStringLiteral("singModel"), &singModel);
+    engine.rootContext()->setContextProperty(QStringLiteral("songFiles"), &songFiles);
     engine.rootContext()->setContextProperty(QStringLiteral("animatedArtProvider"), &animatedArtProvider);
+    engine.rootContext()->setContextProperty(QStringLiteral("wideArtProvider"), &wideArtProvider);
     engine.rootContext()->setContextProperty(QStringLiteral("updateChecker"), &updateChecker);
     engine.rootContext()->setContextProperty(QStringLiteral("shareLyricsExporter"), &shareLyricsExporter);
 #ifdef HAVE_QT_MULTIMEDIA

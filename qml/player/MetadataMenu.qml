@@ -23,6 +23,7 @@ Item {
 
     signal openSettings()
     signal openLyrics()
+    signal openSources()
 
     width: buttonSize
     height: buttonSize
@@ -33,7 +34,7 @@ Item {
     }
 
     function buildMenuItems() {
-        return [
+        const items = [
             {
                 label: "Resync lyrics",
                 onSelect: function () {
@@ -46,10 +47,17 @@ Item {
                 onSelect: function () { root.openSettings() }
             },
             {
-                label: "Lyrics",
+                label: "Lyrics & Artwork",
                 onSelect: function () { root.openLyrics() }
             }
         ]
+        if (root.nowPlaying && root.nowPlaying.sourcesSupported)
+            items.push({
+                label: "Music app",
+                stay: true,
+                onSelect: function () { root.openSources() }
+            })
+        return items
     }
 
     readonly property bool hideBackground: root.transparentBackground || Boolean(root.appWindow && root.appWindow.liquidGlass)

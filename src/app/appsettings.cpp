@@ -2,11 +2,13 @@
 #include "lyrics/lyricsprovider.h"
 #include "lyrics/profanity.h"
 
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QDebug>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
+#include <QGuiApplication>
 #if QT_CONFIG(process)
 #include <QProcess>
 #endif
@@ -134,7 +136,8 @@ AppSettings::AppSettings(QObject *parent)
     , m_desktopWallpaper(m_settings.value(QStringLiteral("backdrop/wallpaper"), false).toBool())
     , m_loudnessGain(std::clamp(m_settings.value(QStringLiteral("backdrop/loudnessGain"), 0.25).toDouble(), 0.0, 1.0))
     , m_animatedCovers(m_settings.value(QStringLiteral("artwork/animatedCovers"), true).toBool())
-    , m_bleedArtwork(m_settings.value(QStringLiteral("artwork/bleedArtwork"), false).toBool())
+    , m_bleedArtwork(m_settings.value(QStringLiteral("artwork/bleedArtwork"), true).toBool())
+    , m_wideArtwork(m_settings.value(QStringLiteral("artwork/wideArtwork"), true).toBool())
     , m_lineScale(m_settings.value(QStringLiteral("lyrics/lineScale"), false).toBool())
     , m_enhancedLineContrast(m_settings.value(QStringLiteral("lyrics/enhancedLineContrast"), true).toBool())
     , m_accelerateFill(m_settings.value(QStringLiteral("lyrics/accelerateFill"), true).toBool())
@@ -144,6 +147,14 @@ AppSettings::AppSettings(QObject *parent)
     , m_animatePronunciation(m_settings.value(QStringLiteral("lyrics/animatePronunciation"), false).toBool())
     , m_compactPronunciation(m_settings.value(QStringLiteral("lyrics/compactPronunciation"), true).toBool())
     , m_pronounceLatinWords(m_settings.value(QStringLiteral("lyrics/pronounceLatinWords"), true).toBool())
+    , m_lyricsStyle(m_settings.value(QStringLiteral("lyrics/style"), QStringLiteral("auto")).toString())
+    , m_singButton(m_settings.value(QStringLiteral("lyrics/singButton"), true).toBool())
+    , m_singVocalsOnly(m_settings.value(QStringLiteral("lyrics/singVocalsOnly"), false).toBool())
+    , m_developerMode(m_settings.value(QStringLiteral("developer/enabled"), false).toBool())
+    , m_backdropMesh(std::clamp(m_settings.value(QStringLiteral("developer/backdropMesh"), -1).toInt(), -1, 4))
+    , m_backdropAlwaysWarp(m_settings.value(QStringLiteral("developer/backdropAlwaysWarp"), false).toBool())
+    , m_backdropFlat(m_settings.value(QStringLiteral("developer/backdropFlat"), false).toBool())
+    , m_showStats(m_settings.value(QStringLiteral("developer/showStats"), false).toBool())
 {
     if (m_settings.contains(QStringLiteral("ui/scale"))
         && qFuzzyCompare(m_uiScale, 1.10)) {
@@ -152,6 +163,8 @@ AppSettings::AppSettings(QObject *parent)
     }
     if (m_uiTheme != QStringLiteral("dark") && m_uiTheme != QStringLiteral("light"))
         m_uiTheme = QStringLiteral("dark");
+    if (m_lyricsStyle != QStringLiteral("macos") && m_lyricsStyle != QStringLiteral("ios"))
+        m_lyricsStyle = QStringLiteral("auto");
     loadStyleLyricsSettings(false);
     qInfo() << "[settings] loaded style=" << m_uiStyle
             << "theme=" << m_uiTheme
@@ -181,9 +194,12 @@ void AppSettings::setEffectiveUiStyle(const QString &style)
     if (m_effectiveUiStyle == style)
         return;
     const bool wasMobile = isMobileStyle();
+    const bool wasIosLyrics = iosLyrics();
     m_effectiveUiStyle = style;
     if (wasMobile != isMobileStyle())
         loadStyleLyricsSettings(true);
+    if (wasIosLyrics != iosLyrics())
+        emit lyricsStyleChanged();
 }
 
 QString AppSettings::lineScaleKey() const
@@ -347,6 +363,95 @@ void AppSettings::setExplicitBadge(bool enabled)
     emit explicitBadgeChanged();
 }
 
+void AppSettings::setSingButton(bool enabled)
+{
+    if (m_singButton == enabled)
+        return;
+    m_singButton = enabled;
+    m_settings.setValue(QStringLiteral("lyrics/singButton"), m_singButton);
+    emit singButtonChanged();
+}
+
+void AppSettings::setSingVocalsOnly(bool enabled)
+{
+    if (m_singVocalsOnly == enabled)
+        return;
+    m_singVocalsOnly = enabled;
+    m_settings.setValue(QStringLiteral("lyrics/singVocalsOnly"), m_singVocalsOnly);
+    emit singVocalsOnlyChanged();
+}
+
+void AppSettings::setLyricsStyle(const QString &style)
+{
+    const QString value = (style == QLatin1String("ios") || style == QLatin1String("macos"))
+        ? style : QStringLiteral("auto");
+    if (m_lyricsStyle == value)
+        return;
+    m_lyricsStyle = value;
+    m_settings.setValue(QStringLiteral("lyrics/style"), m_lyricsStyle);
+    emit lyricsStyleChanged();
+}
+
+void AppSettings::copyToClipboard(const QString &text) const
+{
+    if (QClipboard *clipboard = QGuiApplication::clipboard())
+        clipboard->setText(text);
+}
+
+void AppSettings::setDeveloperMode(bool enabled)
+{
+    if (m_developerMode == enabled)
+        return;
+    m_developerMode = enabled;
+    m_settings.setValue(QStringLiteral("developer/enabled"), m_developerMode);
+    emit developerModeChanged();
+}
+
+void AppSettings::setBackdropMesh(int mesh)
+{
+    mesh = std::clamp(mesh, -1, 4);
+    if (m_backdropMesh == mesh)
+        return;
+    m_backdropMesh = mesh;
+    m_settings.setValue(QStringLiteral("developer/backdropMesh"), m_backdropMesh);
+    emit backdropMeshChanged();
+}
+
+void AppSettings::setBackdropAlwaysWarp(bool enabled)
+{
+    if (m_backdropAlwaysWarp == enabled)
+        return;
+    m_backdropAlwaysWarp = enabled;
+    m_settings.setValue(QStringLiteral("developer/backdropAlwaysWarp"), m_backdropAlwaysWarp);
+    emit backdropAlwaysWarpChanged();
+}
+
+void AppSettings::setBackdropFlat(bool enabled)
+{
+    if (m_backdropFlat == enabled)
+        return;
+    m_backdropFlat = enabled;
+    m_settings.setValue(QStringLiteral("developer/backdropFlat"), m_backdropFlat);
+    emit backdropFlatChanged();
+}
+
+void AppSettings::setShowStats(bool enabled)
+{
+    if (m_showStats == enabled)
+        return;
+    m_showStats = enabled;
+    m_settings.setValue(QStringLiteral("developer/showStats"), m_showStats);
+    emit showStatsChanged();
+}
+
+void AppSettings::resetDeveloperOptions()
+{
+    setBackdropMesh(-1);
+    setBackdropAlwaysWarp(false);
+    setBackdropFlat(false);
+    setShowStats(false);
+}
+
 bool AppSettings::hasProfanity(const QString &text) const
 {
     return profanityPattern().match(text).hasMatch();
@@ -406,6 +511,15 @@ void AppSettings::setAnimatedCovers(bool enabled)
     m_animatedCovers = enabled;
     m_settings.setValue(QStringLiteral("artwork/animatedCovers"), m_animatedCovers);
     emit animatedCoversChanged();
+}
+
+void AppSettings::setWideArtwork(bool enabled)
+{
+    if (m_wideArtwork == enabled)
+        return;
+    m_wideArtwork = enabled;
+    m_settings.setValue(QStringLiteral("artwork/wideArtwork"), m_wideArtwork);
+    emit wideArtworkChanged();
 }
 
 void AppSettings::setBleedArtwork(bool enabled)
@@ -597,6 +711,9 @@ void AppSettings::resetDefaults()
     setFontFamily(QStringLiteral("sf-pro"));
     setLyricsWeight(700);
     setLyricsTextCase(QStringLiteral("original"));
+    setLyricsStyle(QStringLiteral("auto"));
+    setSingButton(true);
+    setSingVocalsOnly(false);
     setLyricsFontVh(5.0);
     setLyricsSpacing(1.0);
     setPinned(false);
@@ -604,7 +721,8 @@ void AppSettings::resetDefaults()
     setDesktopWallpaper(false);
     setLoudnessGain(0.25);
     setAnimatedCovers(true);
-    setBleedArtwork(false);
+    setBleedArtwork(true);
+    setWideArtwork(true);
     m_settings.remove(QStringLiteral("lyrics/tvos/lineBlur"));
     m_settings.remove(QStringLiteral("lyrics/tvos/lineFadeTransition"));
     m_settings.remove(QStringLiteral("lyrics/tvos/fadeCompletedLines"));
@@ -647,56 +765,6 @@ int AppSettings::clearCache()
     }
     qInfo() << "[settings] cleared cache files:" << removed;
     return removed;
-}
-
-void AppSettings::pickLyricsFile()
-{
-#if defined(Q_OS_MACOS) && QT_CONFIG(process)
-    auto *proc = new QProcess(this);
-    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
-        [this, proc](int exitCode, QProcess::ExitStatus status) {
-            const QString path = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
-            proc->deleteLater();
-            if (status == QProcess::NormalExit && exitCode == 0 && !path.isEmpty())
-                emit lyricsFilePicked(QUrl::fromLocalFile(path));
-        });
-    proc->start(QStringLiteral("/usr/bin/osascript"), {
-        QStringLiteral("-e"),
-        QStringLiteral("POSIX path of (choose file with prompt \"Open Lyrics File\")"),
-    });
-#elif defined(Q_OS_WIN) && QT_CONFIG(process)
-    auto *proc = new QProcess(this);
-    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
-        [this, proc](int exitCode, QProcess::ExitStatus status) {
-            const QString path = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
-            proc->deleteLater();
-            if (status == QProcess::NormalExit && exitCode == 0 && !path.isEmpty())
-                emit lyricsFilePicked(QUrl::fromLocalFile(path));
-        });
-    proc->start(QStringLiteral("powershell"), {
-        QStringLiteral("-NoProfile"), QStringLiteral("-STA"), QStringLiteral("-Command"),
-        QStringLiteral("Add-Type -AssemblyName System.Windows.Forms;"
-                       "$d=New-Object System.Windows.Forms.OpenFileDialog;"
-                       "$d.Title='Open Lyrics File';"
-                       "$d.Filter='Lyrics files (*.ttml;*.xml;*.lrc;*.qrc)|*.ttml;*.xml;*.lrc;*.qrc|All files (*.*)|*.*';"
-                       "if($d.ShowDialog() -eq 'OK'){Write-Output $d.FileName}"),
-    });
-#elif defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID) && QT_CONFIG(process)
-    auto *proc = new QProcess(this);
-    connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
-        [this, proc](int exitCode, QProcess::ExitStatus status) {
-            const QString path = QString::fromUtf8(proc->readAllStandardOutput()).trimmed();
-            proc->deleteLater();
-            if (status == QProcess::NormalExit && exitCode == 0 && !path.isEmpty())
-                emit lyricsFilePicked(QUrl::fromLocalFile(path));
-        });
-    proc->start(QStringLiteral("zenity"), {
-        QStringLiteral("--file-selection"),
-        QStringLiteral("--title=Open Lyrics File"),
-        QStringLiteral("--file-filter=Lyrics files | *.ttml *.xml *.lrc *.qrc"),
-        QStringLiteral("--file-filter=All files | *"),
-    });
-#endif
 }
 
 void AppSettings::refreshDisplayCornerRadius()

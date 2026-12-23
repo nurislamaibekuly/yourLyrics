@@ -32,7 +32,69 @@ Item {
 
     signal shareLyricRequested(int lineIndex, var sourceGeom)
 
-    readonly property var lines: nowPlaying.lyrics
+    // The lines on screen. A song's old lines leave before the next ones come in.
+    property var lines: []
+    readonly property var incomingLines: nowPlaying.lyrics
+    property bool leaving: false
+    property real leave: 0
+    // Seconds since the lines came in, up to enterLength; each line rises in its turn.
+    readonly property real enterLength: 1.5
+    property real waveSeed: 0
+    property real enter: enterLength
+
+    function takeLines() {
+        leaving = false
+        leave = 0
+        const count = incomingLines ? incomingLines.length : 0
+        enterAnim.stop()
+        enter = count > 0 ? 0 : enterLength
+        waveSeed = Math.random() * 40
+        lines = incomingLines || []
+        if (count > 0)
+            enterAnim.start()
+    }
+    onIncomingLinesChanged: {
+        if (leaving)
+            return // the newest lines are taken when the old ones are gone
+        if (lines && lines.length > 0 && visible) {
+            leaving = true
+            enterAnim.stop()
+            enter = enterLength
+            waveSeed = Math.random() * 40
+            leaveAnim.restart()
+        } else {
+            takeLines()
+        }
+    }
+    NumberAnimation {
+        id: leaveAnim
+        target: root
+        property: "leave"
+        from: 0
+        to: 1
+        duration: 520
+        onFinished: root.takeLines()
+    }
+    SequentialAnimation {
+        id: enterAnim
+        // The first layout of the new lines happens in here.
+        PauseAnimation { duration: 60 }
+        NumberAnimation {
+            target: root
+            property: "enter"
+            from: 0
+            to: root.enterLength
+            duration: root.enterLength * 1000
+        }
+    }
+    // 0..1 for a line at this height in the view: lines further down follow a little later.
+    function arrival(y) {
+        if (enter >= enterLength)
+            return 1
+        const wait = Math.max(0, Math.min(1, y / Math.max(1, height))) * 0.5
+        const t = Math.max(0, Math.min(1, (enter - wait) / 0.95))
+        return 1 - Math.pow(1 - t, 4)
+    }
 
     // Style-adaptive typography and spacing metrics.
     // Set by hosts that size the text to their own window (the mini player).
@@ -46,7 +108,7 @@ Item {
         if (uiStyle === "phone_landscape")
             return Math.max(18, Math.min(windowHeight * vh * 1.15, Math.max(22, width * 0.074) * (appSettings.lyricsFontVh / 5.0)))
         if (uiStyle === "ipados")
-            return Math.max(18, Math.min(windowHeight * vh * 1.242, width * 0.095))
+            return Math.max(18, Math.min(windowHeight * vh, width * 0.095))
         if (uiStyle === "tvos")
             return Math.max(22, Math.min(windowHeight * vh * 1.25, width * 0.115))
         return Math.max(18,
@@ -83,8 +145,9 @@ Item {
             return Math.max(0, windowHeight * 0.50 - y)
         return Math.max(0, windowHeight * 0.3815 - y)
     }
+    // The iOS 27 lyrics style keeps lines to 0.85 of the width on phone layouts too.
     readonly property real lineWidth: (uiStyle === "ios" || uiStyle === "phone_landscape")
-        ? root.width
+        ? root.width * (appSettings.iosLyrics ? root.theme.lyricsWidthCoefficient : 1.0)
         : (uiStyle === "tvos" ? root.width * 0.94 : root.width * root.theme.lyricsWidthCoefficient)
 
     // Top & bottom edge fade stops in local LyricsColumn Y coordinates,
@@ -103,7 +166,9 @@ Item {
             return maskStopsOverride
         const h = Math.max(1, height)
         if (uiStyle === "ios") {
-            const topSolid = Math.max(24, windowHeight * 0.265 - y - 4)
+            // A fade right under the header, shorter than before so the line there stays
+            // fairly crisp like Apple Music, but long enough that no edge shows.
+            const topSolid = 48
             const midBottom = Math.max(topSolid + 20, windowHeight * 0.52 - y)
             const controlsFade = Math.max(midBottom + 20, windowHeight * 0.65 - y)
             const fullFadeStart = Math.max(controlsFade + 20, windowHeight * 0.88 - y)
@@ -143,7 +208,8 @@ Item {
     }
 
     function lyricsPosition() {
-        return root.nowPlaying.livePosition() + appSettings.lyricsOffsetMs / 1000.0
+        // Sing mode plays a moment behind the player.
+        return root.nowPlaying.livePosition() + appSettings.lyricsOffsetMs / 1000.0 - singMode.delay
     }
 
     function escapeHtml(str) {
@@ -226,6 +292,8 @@ Item {
 
     Component.onCompleted: {
         root.engine.lineDelay = (uiStyle === "tvos") ? 0.06 : 0.05
+        if (lines.length === 0)
+            takeLines()
         loadCurrentLines()
     }
 
@@ -242,11 +310,12 @@ Item {
         target: root.nowPlaying
         function onPositionChanged() {
             // Pick up seeks while paused immediately
-            if (!root.nowPlaying.playing)
+            if (!root.nowPlaying.playing && !root.leaving)
                 root.engine.updatePlayback(root.lyricsPosition(), false, false)
         }
         function onPlayingChanged() {
-            root.engine.updatePlayback(root.lyricsPosition(), root.nowPlaying.playing, false)
+            if (!root.leaving)
+                root.engine.updatePlayback(root.lyricsPosition(), root.nowPlaying.playing, false)
         }
     }
 
@@ -277,6 +346,7 @@ Item {
     FrameAnimation {
         running: root.visible
             && (Qt.platform.os !== "android" || Qt.application.state === Qt.ApplicationActive)
+            && !root.leaving
             && (root.nowPlaying.playing || root.engine.running)
         onTriggered: root.engine.step(root.lyricsPosition(), root.nowPlaying.playing)
     }
@@ -357,11 +427,20 @@ Item {
         height: root.height + 24
 
         layer.enabled: true
+        layer.smooth: true
+        // For the wave's blur, only while one passes.
+        layer.mipmap: root.leaving || root.enter < root.enterLength
         layer.effect: ShaderEffect {
             property vector4d maskStops: root.maskStops
             property real viewHeight: Math.max(1, root.height)
             property real padY: 12.0
             property real maskOpen: root.maskOpen
+            property real leave: root.leave
+            property real arrive: Math.min(1, root.enter / 1.3)
+            property real seed: root.waveSeed
+            property vector2d em: Qt.vector2d(root.fontSize / Math.max(1, maskBox.width),
+                                              root.fontSize / Math.max(1, maskBox.height))
+            property real emPixels: root.fontSize * Screen.devicePixelRatio * appSettings.uiScale
             vertexShader: "qrc:/shaders/default_300es.vert.qsb"
             fragmentShader: "qrc:/shaders/lyrics_blend.frag.qsb"
         }
@@ -395,8 +474,9 @@ Item {
                 Row {
                     id: dotsRow
                     // Dots sit half a font size apart, centre to centre.
-                    readonly property real dotSize: root.fontSize * 0.31
-                    spacing: root.fontSize * 0.5 - dotSize
+                    readonly property real pitch: root.fontSize * 0.5
+                    readonly property real dotSize: pitch * 0.62
+                    spacing: pitch - dotSize
                     Rectangle {
                         width: dotsRow.dotSize
                         height: width
@@ -509,6 +589,9 @@ Item {
                     readonly property real transTotalHeight: hasTranslation ? (transMarginTop + transNaturalHeight * transProgress) : 0
 
                     property real hoverOpacity: 0.0
+                    // Height of the unfolded background vocal, set by the engine.
+                    property real bgExtraHeight: 0.0
+                    readonly property bool bgIsBefore: Boolean(modelData.backgroundBefore)
                     property real lineOpacity: 0.55
                     property bool lineActive: false
                     property real blurPx: 0.0
@@ -519,13 +602,16 @@ Item {
                     height: Math.max(1, isCredit ? creditText.implicitHeight : (wordLine.contentHeight + pronTotalHeight + transTotalHeight))
                     transformOrigin: rightAligned ? Item.Right : Item.Left
 
+                    readonly property real arrived: root.enter >= root.enterLength ? 1 : root.arrival(y)
+                    transform: Translate { y: (1 - lineItem.arrived) * root.fontSize * 1.8 }
+
                     // Hover plate (outside text blur & opacity, matching .lyrics-line-hover)
                     Rectangle {
                         visible: !lineItem.isCredit
                         x: -root.fontSize * 0.266667
-                        y: -root.fontSize * 0.233333
+                        y: -root.fontSize * 0.233333 - (lineItem.bgIsBefore ? lineItem.bgExtraHeight : 0)
                         width: lineItem.width + root.fontSize * 0.533334
-                        height: lineItem.height + root.fontSize * 0.466666
+                        height: lineItem.height + lineItem.bgExtraHeight + root.fontSize * 0.466666
                         radius: root.fontSize * 0.266667
                         color: "#14ffffff"
                         opacity: lineItem.hoverOpacity
@@ -575,6 +661,7 @@ Item {
                         // Fixed 20px transparent padding prevents FBO reallocation and halo clipping.
                         LyricLineItem {
                             censor: appSettings.explicitFilter
+                            iosMotion: appSettings.iosLyrics
                             id: wordLine
                             x: 0
                             y: 0
@@ -620,6 +707,7 @@ Item {
                                 y: -16 - root.fontSize * 0.45 * (1.0 - lineItem.pronProgress)
                                 sourceComponent: LyricLineItem {
                                     censor: appSettings.explicitFilter
+                                    iosMotion: appSettings.iosLyrics
                                     readonly property bool subIsRtl: lineItem.swapped ? lineItem.rtlLine : lineItem.pronIsRtl
                                     width: lineItem.width + 32
                                     height: Math.max(1, contentHeight) + 32
@@ -763,6 +851,7 @@ Item {
 
                             LyricLineItem {
                                 censor: appSettings.explicitFilter
+                                iosMotion: appSettings.iosLyrics
                                 id: bgWordLine
                                 x: -16
                                 y: -16

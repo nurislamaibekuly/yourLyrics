@@ -13,7 +13,8 @@ Item {
     property bool airPlayAvailable: true
 
     signal volumeChanged(real fraction)
-    signal airPlayRequested()
+    signal airPlayRequested(Item anchor)
+    signal airPlayHovered()
 
     implicitWidth: 200
     implicitHeight: 36
@@ -104,7 +105,8 @@ Item {
                 }
                 onReleased: if (root.liquidGlass) platter.glass.endPress()
                 onCanceled: if (root.liquidGlass) platter.glass.endPress()
-                onClicked: root.airPlayRequested()
+                onClicked: root.airPlayRequested(airPlayButton)
+                onEntered: root.airPlayHovered()
             }
         }
 

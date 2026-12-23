@@ -1,6 +1,7 @@
 #include "appinstaller.h"
 
 #include "updateinstaller.h"
+#include "media/singmodel.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -449,6 +450,7 @@ void AppInstaller::uninstall()
     const QString root = sourceRoot();
     m_state = Working;
     emit changed();
+    SingModel::removeAll();
 #if defined(Q_OS_WIN)
     QFile::remove(startMenuShortcut());
     QFile::remove(desktopShortcutPath());

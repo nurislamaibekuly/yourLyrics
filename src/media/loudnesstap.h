@@ -7,6 +7,7 @@
 #endif
 #include <QString>
 #include <QTimer>
+#include <QVector3D>
 
 #include <array>
 
@@ -22,6 +23,11 @@ class LoudnessTap final : public QObject
     Q_PROPERTY(double spectrumScale READ spectrumScale NOTIFY reactiveChanged)
     Q_PROPERTY(double contrastBoost READ contrastBoost NOTIFY reactiveChanged)
     Q_PROPERTY(double saturationBoost READ saturationBoost NOTIFY reactiveChanged)
+    // Six levels for the little waveform, bass first. Only kept up to date while wanted.
+    Q_PROPERTY(bool barsWanted MEMBER m_barsWanted NOTIFY barsChanged)
+    Q_PROPERTY(bool barsHeard READ barsHeard NOTIFY barsChanged)
+    Q_PROPERTY(QVector3D barsLow MEMBER m_barsLow NOTIFY barsChanged)
+    Q_PROPERTY(QVector3D barsHigh MEMBER m_barsHigh NOTIFY barsChanged)
 
 public:
     explicit LoudnessTap(QObject *parent = nullptr);
@@ -38,11 +44,14 @@ public:
 
     double gain() const { return m_gain; }
     void setGain(double gain);
+    // Makes up for a player that Sing mode has turned down (macOS).
+    void setInputBoost(double boost);
 
     bool active() const { return m_active; }
     double spectrumScale() const { return m_spectrumScale; }
     double contrastBoost() const { return m_contrastBoost; }
     double saturationBoost() const { return m_saturationBoost; }
+    bool barsHeard() const { return m_barsHeard; }
 
     // Advance amlbg's SpectrumPower filter by dt seconds (called from Backdrop FrameAnimation).
     Q_INVOKABLE void step(double dt, bool exciting);
@@ -51,6 +60,7 @@ signals:
     void enabledChanged();
     void gainChanged();
     void reactiveChanged();
+    void barsChanged();
 
 private:
     static bool isValidBundleId(const QString &source);
@@ -58,6 +68,7 @@ private:
 
     void startChild();
     void stopChild();
+    void sendInputBoost();
     void handleStdout();
     void handleLine(const QByteArray &line);
     double laneLevel(double raw) const;
@@ -78,6 +89,7 @@ private:
 
     bool m_enabled = true;
     double m_gain = 0.25;
+    double m_inputBoost = 1.0;
 
     // Raw 0..1 bands from loudness-tap + freshness timer (200 ms window).
     std::array<double, 4> m_rawBands{0.0, 0.0, 0.0, 0.0}; // low, mid, high, overall
@@ -87,6 +99,12 @@ private:
     // amlbg SpectrumPower state.
     std::array<double, 4> m_levels{0.0, 0.0, 0.0, 0.0};
     std::array<double, 4> m_smoothed{0.0, 0.0, 0.0, 0.0};
+
+    bool m_barsWanted = false;
+    bool m_barsHeard = false;
+    QVector3D m_barsLow;
+    QVector3D m_barsHigh;
+    QTimer m_barsSilence;
 
     bool m_active = false;
     double m_spectrumScale = 1.0;

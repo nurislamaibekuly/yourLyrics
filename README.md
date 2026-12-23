@@ -10,7 +10,16 @@
 <p align="center">
   <a href="https://github.com/nurislamaibekuly/yourLyrics/releases/latest"><b>Download</b></a> ·
   <a href="https://yourlyrics.necois.fun">Website</a> ·
+  <a href="https://necois.gay/discord">Discord</a> ·
   <a href="#build-and-run">Build from source</a>
+</p>
+
+<p align="center">
+  <img src="images/player-immersive-light.webp" alt="Immersive artwork blending into the backdrop, with word-by-word lyrics" width="900">
+</p>
+
+<p align="center">
+  <img src="images/player-immersive-dark.webp" alt="The same view with a dark album cover" width="900">
 </p>
 
 <p align="center">
@@ -113,6 +122,10 @@ Set `YOURLYRICS_QT_PAUSED=1` or `YOURLYRICS_QT_SEEK=<seconds>` to inspect specif
 ```sh
 node scripts/generate-amlbg.mjs
 ```
+
+## Community
+
+Questions, ideas or bugs? [Join the Discord server](https://necois.gay/discord).
 
 ## Credits
 

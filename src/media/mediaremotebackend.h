@@ -1,5 +1,6 @@
 #pragma once
 
+#include "artworkhold.h"
 #include "lyrics/lyricsprovider.h"
 
 #include <QElapsedTimer>
@@ -23,6 +24,7 @@ using DesktopMediaSession = LinuxMediaSession;
 #endif
 
 class ArtworkImageProvider;
+class MediaSources;
 
 // Desktop player state and lyrics shared by the platform media adapters.
 class MediaRemoteBackend final : public QObject
@@ -34,6 +36,10 @@ class MediaRemoteBackend final : public QObject
     Q_PROPERTY(QString album READ album NOTIFY trackChanged)
     Q_PROPERTY(QString source READ source NOTIFY trackChanged)
     Q_PROPERTY(QString artwork READ artwork NOTIFY trackChanged)
+    // True while artwork is still the last song's cover.
+    Q_PROPERTY(bool artworkPending READ artworkPending NOTIFY trackChanged)
+    // The side of a wide window the cover should touch: -1 left, 1 right, 0 neither.
+    Q_PROPERTY(double artworkLean READ artworkLean NOTIFY trackChanged)
     Q_PROPERTY(QVariantList lyrics READ lyrics NOTIFY lyricsChanged)
     Q_PROPERTY(QString lyricsSource READ lyricsSource NOTIFY lyricsChanged)
     Q_PROPERTY(bool lyricsLocal READ lyricsLocal NOTIFY lyricsChanged)
@@ -50,6 +56,13 @@ class MediaRemoteBackend final : public QObject
     Q_PROPERTY(bool playing READ playing NOTIFY playingChanged)
     Q_PROPERTY(bool controlsAvailable READ controlsAvailable NOTIFY controlsChanged)
     Q_PROPERTY(double volume READ volume NOTIFY volumeChanged)
+    // The apps that have something to play: {id, name, title, artist, playing}. Kept up to
+    // date while watchSources is on.
+    Q_PROPERTY(QVariantList sources READ sources NOTIFY sourcesChanged)
+    // The app picked to follow; empty follows whichever one the system has in front.
+    Q_PROPERTY(QString chosenSource READ chosenSource NOTIFY sourcesChanged)
+    Q_PROPERTY(QString chosenSourceName READ chosenSourceName NOTIFY sourcesChanged)
+    Q_PROPERTY(bool sourcesSupported READ sourcesSupported NOTIFY sourcesChanged)
 
 public:
     explicit MediaRemoteBackend(ArtworkImageProvider *artworkProvider, QObject *parent = nullptr);
@@ -65,7 +78,14 @@ public:
     QString artist() const { return m_artist; }
     QString album() const { return m_album; }
     QString source() const { return m_source; }
-    QString artwork() const { return m_artworkUrl; }
+    // The person's own cover, else the player's, else the last song's while the new one loads.
+    QString artwork() const
+    {
+        const QString own = songArtwork();
+        return own.isEmpty() ? m_artworkHold.url() : own;
+    }
+    double artworkLean() const;
+    bool artworkPending() const { return !m_artworkHold.url().isEmpty(); }
     QVariantList lyrics() const { return m_lyrics; }
     QString lyricsSource() const { return m_lyricsSource; }
     bool lyricsLocal() const { return m_lyricsLocal; }
@@ -83,6 +103,13 @@ public:
     bool controlsAvailable() const { return m_controlsAvailable; }
     double volume() const { return m_volume; }
 
+    QVariantList sources() const { return m_sources; }
+    QString chosenSource() const { return m_chosenSource; }
+    QString chosenSourceName() const { return m_chosenSourceName; }
+    bool sourcesSupported() const;
+    Q_INVOKABLE void watchSources(bool watch);
+    Q_INVOKABLE void chooseSource(const QString &id);
+
     Q_INVOKABLE double livePosition() const;
     Q_INVOKABLE void togglePlay();
     Q_INVOKABLE void play();
@@ -91,7 +118,8 @@ public:
     Q_INVOKABLE void previous();
     Q_INVOKABLE void seek(double seconds);
     Q_INVOKABLE void refresh();
-    Q_INVOKABLE bool loadLocalLyricsFile(const QUrl &fileUrl);
+    // Picks up the person's own lyrics or cover for the current song after they changed.
+    void songFilesChanged(const QString &kind, const QString &title, const QString &artist);
     Q_INVOKABLE QVariantList lyricsSources() const;
     Q_INVOKABLE QVariantMap lyricsChoice() const;
     // Remembers a source and/or search terms for this song, then reloads.
@@ -107,6 +135,7 @@ signals:
     void playingChanged();
     void controlsChanged();
     void volumeChanged();
+    void sourcesChanged();
 
 private:
     struct PlaybackAnchor {
@@ -139,15 +168,28 @@ private:
                           const QString &communityAuthorUrl,
                           const QVariantMap &credits);
     void clearLyricsMetadata();
+    bool loadSavedLyrics(const QString &title, const QString &artist);
+    void loadSavedArtwork();
+    QString songArtwork() const { return m_customArtworkUrl.isEmpty() ? m_artworkUrl : m_customArtworkUrl; }
     void sendCommand(const QString &mrCommand);
     void pumpSeek();
     void tick();
+    void setSources(const QVariantList &sources);
+    void onChosenSong(const QString &id, const QJsonObject &song);
+    void followFrontApp();
 
     ArtworkImageProvider *m_artworkProvider = nullptr;
     LyricsProvider m_lyricsProvider;
 #if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     std::unique_ptr<DesktopMediaSession> m_desktopMedia;
 #endif
+    MediaSources *m_mediaSources = nullptr; // macOS
+    QVariantList m_sources;
+    QString m_chosenSource;
+    QString m_chosenSourceName; // kept for when the app is closed
+    // The chosen app is open and drives what is shown; until then the front app does.
+    bool m_onChosenSource = false;
+
     QString m_scriptPath;
     QString m_frameworkPath;
 
@@ -184,12 +226,16 @@ private:
     QString m_album;
     QString m_source;
     QString m_artworkUrl;
+    QString m_customArtworkUrl; // the person's own cover, shown instead
+    ArtworkHold m_artworkHold{[this]() { emit trackChanged(); }};
     QVariantList m_lyrics;
     double m_position = 0.0;
     double m_anchorPosition = 0.0;
     double m_duration = 0.0;
     double m_playbackRate = 0.0;
     bool m_playing = false;
+    // Set when this app paused playback: the first "paused" update that follows must not move the position.
+    bool m_awaitingPauseConfirm = false;
     bool m_controlsAvailable = false;
     double m_volume = 0.85;
 
