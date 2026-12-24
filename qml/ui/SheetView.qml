@@ -19,6 +19,7 @@ Item {
     property bool grabber: false
     property bool fitContent: false
     property bool scrollable: true
+    property bool subScrollLocked: false
     property real topInset: 90
     property real maxWidth: 420
     property real sheetRadius: title.length > 0 ? 38 : 12
@@ -774,6 +775,7 @@ Item {
                             anchors.fill: parent
                             anchors.topMargin: scrollView.anchors.topMargin
                             clip: true
+                            interactive: !root.subScrollLocked
                             contentWidth: width
                             contentHeight: subPageHost.implicitHeight + root.overshootPad + 24
                             boundsBehavior: Flickable.DragAndOvershootBounds

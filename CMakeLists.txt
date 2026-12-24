@@ -60,6 +60,7 @@ qt_add_executable(yourLyrics
     src/ui/motioncurves.h
     src/ui/numerictextitem.cpp
     src/ui/numerictextitem.h
+    src/ui/springanimation.h
     src/ui/windowcontroller.cpp
     src/ui/windowcontroller.h
 )
@@ -203,6 +204,7 @@ qt_add_shaders(yourLyrics "es3_shaders"
         assets/shaders/amlbg_pinch.vert
         assets/shaders/amlbg_pinch.frag
         assets/shaders/hello_glass.frag
+        assets/shaders/liquid_glass.frag
 )
 
 file(GLOB AMLBG_MESHES "${CMAKE_CURRENT_SOURCE_DIR}/assets/amlbg/*.png")

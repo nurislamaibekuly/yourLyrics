@@ -25,6 +25,7 @@
 #include "ui/helloimageprovider.h"
 #include "ui/motioncurves.h"
 #include "ui/numerictextitem.h"
+#include "ui/springanimation.h"
 #include "ui/wallpaperhost.h"
 #include "ui/windowcontroller.h"
 
@@ -187,6 +188,7 @@ int main(int argc, char *argv[])
     qmlRegisterType<LyricLineItem>("YourLyrics", 1, 0, "LyricLineItem");
     qmlRegisterType<LyricsSpringEngine>("YourLyrics", 1, 0, "LyricsSpringEngine");
     qmlRegisterType<NumericTextItem>("YourLyrics", 1, 0, "NumericTextItem");
+    qmlRegisterType<SpringAnimation>("YourLyrics", 1, 0, "Spring");
 
     auto *artworkProvider = new ArtworkImageProvider();
 

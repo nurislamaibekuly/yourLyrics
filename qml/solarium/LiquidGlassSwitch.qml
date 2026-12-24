@@ -1,13 +1,8 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Effects
-import "SolariumSprings.js" as Springs
+import YourLyrics 1.0
 
-// 63x28 iOS 26 Liquid Glass toggle switch with hold-and-drag, rubber-band
-// clamping past ends, live edge-toggle, bouncy ThumbMorph spring (expand
-// 0.4s/0.6, contract 0.6s/0.7) overflowing to 58x38.333 refractive glass
-// lens (magnification 0.75) sampling the switch's own track + card surface.
 Item {
     id: root
 
@@ -19,340 +14,203 @@ Item {
 
     signal toggled(bool value)
 
-    implicitWidth: liquidGlass ? 63 : 51
+    implicitWidth: liquidGlass ? 64 : 51
     implicitHeight: liquidGlass ? 28 : 31
     width: implicitWidth
     height: implicitHeight
 
-    readonly property real pad: 2
-    readonly property real contractedW: liquidGlass ? 37 : 27
-    readonly property real contractedH: liquidGlass ? 24 : 27
-    readonly property real expandedW: 58
-    readonly property real expandedH: 38.333
-    readonly property real minCenterX: pad + contractedW * 0.5
-    readonly property real maxCenterX: Math.max(minCenterX, width - minCenterX)
-    readonly property real targetCenterX: checked ? maxCenterX : minCenterX
-
-    // Thumb position & morph spring state (matching switch.js + thumb.js)
-    property real thumbCenterX: minCenterX
-    property real posVel: 0.0
-    property real posTarget: minCenterX
-    property bool posSpringing: false
-
-    property real morph: 0.0
-    property real morphVel: 0.0
-    property real morphTarget: 0.0
-    property real morphResponse: 0.4
-    property real morphDamping: 0.6
-    property bool morphSpringing: false
-
-    // Drag gesture state
-    property bool dragging: false
-    property bool didToggleDuringDrag: false
-    property bool wasCheckedAtStart: false
-    property real dragStartX: 0.0
-    property real dragStartCenterX: 0.0
-    property double touchBeganTime: 0.0
-
-    Component.onCompleted: {
-        thumbCenterX = targetCenterX
-        posTarget = targetCenterX
-    }
-
-    // The thumb's resting places move with the size, which Liquid Glass changes.
-    function settleThumb() {
-        if (dragging)
-            return
-        posSpringing = false
-        thumbCenterX = checked ? maxCenterX : minCenterX
-        posTarget = thumbCenterX
-    }
-    onMinCenterXChanged: settleThumb()
-    onMaxCenterXChanged: settleThumb()
-
+    property real fraction: checked ? 1.0 : 0.0
     onCheckedChanged: {
-        if (!dragging) {
-            // targetCenterX may not have followed `checked` yet.
-            posTarget = checked ? maxCenterX : minCenterX
-            posSpringing = true
-        }
+        if (!swMouse.dragging)
+            fraction = checked ? 1.0 : 0.0
     }
 
-    function clampWithRubberBand(cx) {
-        return Springs.clampWithRubberBand(cx, minCenterX, maxCenterX)
-    }
+    Spring { id: v; damping: 1.0; stiffness: 1000; Component.onCompleted: snap(root.fraction) }
+    onFractionChanged: v.target = fraction
 
-    function expandThumb() {
-        if (!liquidGlass) return
-        morphTarget = 1.0
-        morphResponse = 0.4
-        morphDamping = 0.6
-        morphSpringing = true
-    }
+    readonly property bool active: root.liquidGlass && (swMouse.held || Math.abs(v.value - v.target) > 0.025)
+    Spring { id: p; damping: 1.0; stiffness: 1000; target: root.active ? 1.0 : 0.0 }
+    Spring { id: sx; damping: 0.6; stiffness: 250; Component.onCompleted: snap(1.0); target: root.active ? 1.5 : 1.0 }
+    Spring { id: sy; damping: 0.7; stiffness: 250; Component.onCompleted: snap(1.0); target: root.active ? 1.5 : 1.0 }
+    Spring { id: vel; damping: 0.5; stiffness: 300; target: v.velocity }
 
-    function contractThumb() {
-        morphTarget = 0.0
-        morphResponse = 0.6
-        morphDamping = 0.7
-        morphSpringing = true
-    }
+    readonly property bool animating: swMouse.held || v.running || p.running || sx.running || sy.running || vel.running
+    readonly property real thumbW: liquidGlass ? 40 : 27
+    readonly property real thumbH: liquidGlass ? 24 : 27
+    readonly property real travel: Math.max(1, width - 4 - thumbW)
 
-    Timer {
-        id: tapContractTimer
-        interval: 200
-        onTriggered: {
-            if (!root.dragging)
-                root.contractThumb()
-        }
-    }
-
-    // Damped spring solver using shared UIKIT_FREQUENCIES (ThumbMorph & position)
-    FrameAnimation {
-        running: root.morphSpringing || root.posSpringing
-        onTriggered: {
-            if (root.morphSpringing) {
-                const r = Springs.stepUikitSpring(
-                    root.morph, root.morphVel, root.morphTarget,
-                    root.morphResponse, root.morphDamping, frameTime, 0.002, 0.01)
-                root.morph = r.value
-                root.morphVel = r.velocity
-                if (r.settled) root.morphSpringing = false
-            }
-            if (root.posSpringing) {
-                const r = Springs.stepUikitSpring(
-                    root.thumbCenterX, root.posVel, root.posTarget,
-                    0.5, 1.0, frameTime, 0.1, 1.0)
-                root.thumbCenterX = r.value
-                root.posVel = r.velocity
-                if (r.settled) root.posSpringing = false
-            }
-            glassThumb.syncSourceRect()
-        }
-    }
-
-    // Visible pill track on screen (no rectangular background box)
     Rectangle {
-        id: visibleTrack
+        id: track
         anchors.fill: parent
         radius: height * 0.5
-        color: root.checked ? "#34c759" : "#3d767680"
+        readonly property color offColor: root.dark ? "#5c787880" : "#33787878"
+        readonly property color onColor: root.dark ? "#30d158" : "#34c759"
+        readonly property real f: Math.max(0, Math.min(1, v.value))
+        color: Qt.rgba(
+            offColor.r + (onColor.r - offColor.r) * f,
+            offColor.g + (onColor.g - offColor.g) * f,
+            offColor.b + (onColor.b - offColor.b) * f,
+            offColor.a + (onColor.a - offColor.a) * f
+        )
         antialiasing: true
-        Behavior on color { ColorAnimation { duration: 250 } }
     }
 
-    // Offscreen capture scene (card bg + track pill) hidden from screen via hideSource: true
     Item {
-        id: switchTrackScene
-        x: -24
-        y: -16
+        id: fallbackBackdrop
+        x: -24; y: -24
         width: root.width + 48
-        height: root.height + 32
-
+        height: root.height + 48
+        visible: false
         Rectangle {
             anchors.fill: parent
             color: root.cardBgColor
         }
-
-        Rectangle {
-            x: 24
-            y: 16
-            width: root.width
-            height: root.height
-            radius: height * 0.5
-            color: visibleTrack.color
-            antialiasing: true
-        }
     }
 
-    ShaderEffectSource {
-        id: hiddenTrackHost
-        x: switchTrackScene.x
-        y: switchTrackScene.y
-        width: switchTrackScene.width
-        height: switchTrackScene.height
-        sourceItem: switchTrackScene
-        hideSource: true
-        visible: false
-        live: glassHost.visible
-    }
-
-    // Contracted solid white pill thumb (scales up and fades out as morph -> 1)
     Item {
-        id: contractedHost
-        x: root.thumbCenterX - width * 0.5
-        anchors.verticalCenter: parent.verticalCenter
-        width: root.contractedW
-        height: root.contractedH
-        visible: root.morph < 0.99
-        opacity: Math.max(0.0, Math.min(1.0, 1.0 - root.morph))
+        id: thumb
+        x: 2 + root.travel * Math.max(0, Math.min(1, v.value))
+        y: (root.height - height) * 0.5
+        width: root.thumbW
+        height: root.thumbH
 
-        readonly property real sx: 1.0 + (root.expandedW / root.contractedW - 1.0) * root.morph
-        readonly property real sy: 1.0 + (root.expandedH / root.contractedH - 1.0) * root.morph
+        readonly property real s: vel.value / 50.0
+        readonly property real curScaleX: root.liquidGlass
+            ? (sx.value / (1.0 - Math.max(-0.2, Math.min(0.2, s * 0.75))))
+            : 1.0
+        readonly property real curScaleY: root.liquidGlass
+            ? (sy.value * (1.0 - Math.max(-0.2, Math.min(0.2, s * 0.25))))
+            : 1.0
 
         transform: Scale {
-            origin.x: contractedHost.width * 0.5
-            origin.y: contractedHost.height * 0.5
-            xScale: root.liquidGlass ? contractedHost.sx : 1.0
-            yScale: root.liquidGlass ? contractedHost.sy : 1.0
+            origin.x: thumb.width * 0.5
+            origin.y: thumb.height * 0.5
+            xScale: thumb.curScaleX
+            yScale: thumb.curScaleY
         }
 
         SoftShadow {
             anchors.fill: parent
-            offsetY: 2
+            offsetY: 1.5
             radius: parent.height * 0.5
-            blur: 6
-            spread: 0
-            color: "#33000000"
+            blur: 4
+            color: "#14000000"
         }
 
         Rectangle {
             anchors.fill: parent
+            visible: !root.liquidGlass
             radius: height * 0.5
             color: "#ffffff"
             antialiasing: true
         }
-    }
-
-    // Expanded refractive Liquid Glass thumb (fixed 58x38.333 raster, scaled by morph)
-    Item {
-        id: glassHost
-        x: root.thumbCenterX - width * 0.5
-        anchors.verticalCenter: parent.verticalCenter
-        width: root.expandedW
-        height: root.expandedH
-        visible: root.liquidGlass && root.morph > 0.005
-        opacity: Math.max(0.0, Math.min(1.0, root.morph))
-
-        readonly property real sx: 1.0 + (root.contractedW / root.expandedW - 1.0) * (1.0 - root.morph)
-        readonly property real sy: 1.0 + (root.contractedH / root.expandedH - 1.0) * (1.0 - root.morph)
-
-        transform: Scale {
-            origin.x: glassHost.width * 0.5
-            origin.y: glassHost.height * 0.5
-            xScale: glassHost.sx
-            yScale: glassHost.sy
-        }
-
-        onXChanged: glassThumb.syncSourceRect()
-
-        SoftShadow {
-            anchors.fill: parent
-            offsetY: 5
-            radius: parent.height * 0.5
-            blur: 14
-            spread: 0
-            color: "#33000000"
-        }
 
         LiquidGlassView {
-            id: glassThumb
+            id: glass
             anchors.fill: parent
-            backdropSource: hiddenTrackHost
+            visible: root.liquidGlass
+            backdropSource: root.backdropSource ? root.backdropSource : fallbackBackdrop
+            backdropColor: root.backdropSource ? "transparent" : root.cardBgColor
             material: "thumb"
             dark: root.dark
             cornerRadius: height * 0.5
-            capturePad: 8
-            magnification: 0.75
-            fixedTextureWidth: root.expandedW + 16
-            fixedTextureHeight: root.expandedH + 16
-            liveCapture: glassHost.visible
+            capturePad: 12
+            magnification: 1.0
+            liveCapture: root.animating || p.value > 0.005
+
+            extraItem: track
+            extraLive: root.animating
+            readonly property real kx: (2.0 / 3.0 + (0.75 - 2.0 / 3.0) * p.value) / Math.max(0.01, thumb.curScaleX)
+            readonly property real ky: Math.max(0.001, 0.75 * p.value) / Math.max(0.01, thumb.curScaleY)
+            extraRect: Qt.rect(
+                thumb.width * 0.5 + (track.x - (thumb.x + thumb.width * 0.5)) * kx,
+                thumb.height * 0.5 + (track.y - (thumb.y + thumb.height * 0.5)) * ky,
+                track.width * kx,
+                track.height * ky
+            )
+
+            blurOverride: 8.0 * (1.0 - p.value)
+            refHOverride: 5.0 * p.value
+            refAOverride: 10.0 * p.value
+            chroma: true
+            saturationOverride: 1.0
+            surfaceColor: Qt.rgba(1, 1, 1, 1.0 - p.value)
+            ambientHighlight: true
+            highlightAlpha: p.value
+            highlightWidth: 0.5 / 1.5
+            innerShadowAlpha: p.value
+            innerShadowRadius: 4.0 * p.value
         }
     }
 
     MouseArea {
         id: swMouse
         anchors.fill: parent
-        anchors.margins: -6
-        cursorShape: Qt.ArrowCursor
-        preventStealing: root.dragging
+        anchors.margins: -8
+        preventStealing: dragging
+        cursorShape: Qt.PointingHandCursor
 
-        property real dragStartY: 0.0
+        property bool held: false
+        property bool dragging: false
         property bool verticalRejected: false
+        property real startX: 0
+        property real startY: 0
+        property real lastX: 0
 
         onPressed: function (ev) {
+            held = true
+            dragging = false
             verticalRejected = false
-            tapContractTimer.stop()
-            root.posSpringing = false
-            root.dragging = false
-            root.wasCheckedAtStart = root.checked
-            root.didToggleDuringDrag = false
-            root.touchBeganTime = Date.now()
-            root.dragStartX = ev.x - 6
-            dragStartY = ev.y - 6
-            root.dragStartCenterX = root.thumbCenterX
-            root.expandThumb()
-            glassThumb.syncSourceRect()
-            console.log("[switch] pressed checked=" + root.checked)
+            startX = ev.x
+            startY = ev.y
+            lastX = ev.x
+            glass.syncSourceRect()
         }
 
         onPositionChanged: function (ev) {
             if (!pressed || verticalRejected) return
-            const lx = ev.x - 6
-            const ly = ev.y - 6
-            const translation = lx - root.dragStartX
-            const dy = ly - dragStartY
-            if (!root.dragging) {
-                if (Math.abs(dy) > 8 && Math.abs(dy) > Math.abs(translation) * 1.2) {
+            const dxTotal = ev.x - startX
+            const dyTotal = ev.y - startY
+            if (!dragging) {
+                if (Math.abs(dyTotal) > 8 && Math.abs(dyTotal) > Math.abs(dxTotal) * 1.2) {
                     verticalRejected = true
-                    root.contractThumb()
+                    held = false
                     return
                 }
-                if (Math.abs(translation) > 4 && Math.abs(translation) >= Math.abs(dy))
-                    root.dragging = true
-                else
-                    return
+                if (Math.abs(dxTotal) > 3 && Math.abs(dxTotal) >= Math.abs(dyTotal)) {
+                    dragging = true
+                    lastX = ev.x
+                }
+                return
             }
-
-            const rawCenter = root.dragStartCenterX + translation
-            const clamped = root.clampWithRubberBand(rawCenter)
-            root.thumbCenterX = clamped
-            glassThumb.syncSourceRect()
-
-            // Live edge-toggle when reaching within 5px of opposite end (switch.js)
-            const hitLeft = clamped <= root.minCenterX + 5 && root.checked
-            const hitRight = clamped >= root.maxCenterX - 5 && !root.checked
-            if (hitLeft || hitRight) {
-                root.didToggleDuringDrag = true
-                root.toggled(hitRight)
+            const step = (ev.x - lastX) / root.travel
+            if (step !== 0) {
+                root.fraction = Math.max(0, Math.min(1, root.fraction + step))
+                lastX = ev.x
             }
         }
 
         onReleased: {
             if (verticalRejected) {
                 verticalRejected = false
-                root.dragging = false
-                root.contractThumb()
-                root.posTarget = root.targetCenterX
-                root.posSpringing = true
+                held = false
+                dragging = false
+                root.fraction = root.checked ? 1.0 : 0.0
                 return
             }
-            const elapsed = Date.now() - root.touchBeganTime
-            if (elapsed < 150 && !root.dragging) {
-                console.log("[switch] tap toggle -> " + !root.checked)
-                root.toggled(!root.checked)
-                root.posTarget = root.targetCenterX
-                root.posSpringing = true
-                tapContractTimer.restart()
-                return
-            }
-            if (!root.didToggleDuringDrag) {
-                console.log("[switch] drag release toggle -> " + !root.checked)
-                root.toggled(!root.checked)
-            } else {
-                console.log("[switch] drag release (already toggled) checked=" + root.checked)
-            }
-            root.dragging = false
-            root.contractThumb()
-            root.posTarget = root.targetCenterX
-            root.posSpringing = true
+            const next = dragging ? (root.fraction >= 0.5) : !root.checked
+            held = false
+            dragging = false
+            root.fraction = next ? 1.0 : 0.0
+            if (next !== root.checked)
+                root.toggled(next)
         }
 
         onCanceled: {
             verticalRejected = false
-            root.dragging = false
-            root.contractThumb()
-            root.posTarget = root.targetCenterX
-            root.posSpringing = true
+            held = false
+            dragging = false
+            root.fraction = root.checked ? 1.0 : 0.0
         }
     }
 }
