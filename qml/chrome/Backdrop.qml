@@ -8,6 +8,8 @@ Item {
     property bool lyricsVisible: true
     // Only one backdrop should advance the shared loudness pulse
     property bool drivesLoudness: true
+    // What the colours swell with; a preview passes its own.
+    property var pulse: loudnessTap
     readonly property bool exciting: lyricsVisible && nowPlaying.lyrics.length > 0
     property bool forcePortrait: false
     property string uiStyle: "macos"
@@ -179,10 +181,10 @@ Item {
         property var prevArtwork: root.prevSlot === 0 ? artSlot0 : artSlot1
         property real time: root.time
         property real aspect: root.width / Math.max(1, root.height)
-        property real spectrumScale: loudnessTap.spectrumScale
+        property real spectrumScale: root.pulse.spectrumScale
         property real crossfade: root.crossfadeMix
-        property real contrast: loudnessTap.contrastBoost
-        property real saturation: root.saturation + loudnessTap.saturationBoost
+        property real contrast: root.pulse.contrastBoost
+        property real saturation: root.saturation + root.pulse.saturationBoost
         vertexShader: "qrc:/shaders/default_300es.vert.qsb"
         fragmentShader: "qrc:/shaders/amlbg_rotate.frag.qsb"
         layer.enabled: true
@@ -245,8 +247,8 @@ Item {
         property vector2d itemSize: Qt.vector2d(width, height)
         property real pinchMix: root.pinch
         property real warpMix: root.uiStyle === "tvos" ? 1.0 : (Math.sin(root.time / 3.5) + 1) * 0.5
-        property real contrast: loudnessTap.contrastBoost
-        property real saturation: root.saturation + loudnessTap.saturationBoost
+        property real contrast: root.pulse.contrastBoost
+        property real saturation: root.saturation + root.pulse.saturationBoost
         mesh: GridMesh { resolution: root.landscape ? Qt.size(32, 32) : Qt.size(20, 20) }
         // OpenGL ES 2.0 can't run the warped mesh.
         // Developer options can force it to test the flat path on any device.

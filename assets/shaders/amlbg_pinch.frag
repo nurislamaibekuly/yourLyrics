@@ -24,7 +24,7 @@ float dither(vec2 position, float step) {
 void main() {
     vec3 c = texture(blurred, qt_TexCoord0).rgb;
     // Backdrop colour correction (saturation 2.4 is applied upstream):
-    // scale and lift, fitted to a LyricsBlossom capture of the same artwork
+    // scale and lift, fitted to a capture of the same artwork
     // (matches its brightness percentiles, mean colour and saturation).
     c = clamp(c * 0.85 + 0.09, 0.0, 1.0);
 

@@ -5,7 +5,6 @@ import QtQuick.Effects
 import QtQuick.Window
 import "SolariumSprings.js" as Springs
 
-// Qt 6 QML port of src/renderer/solarium/slider.js + thumb.js:
 // Relative hold-and-drag, rubber-band track stretch past ends, tap-to-jump
 // spring (0.5s/1.0), and a resting white pill thumb (22x13) that morphs into
 // a magnified refractive Liquid Glass lens (34x22) sampling the live track + backdrop.

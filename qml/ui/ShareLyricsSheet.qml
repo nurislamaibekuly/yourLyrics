@@ -12,8 +12,9 @@ import "../solarium"
 //   morph smoothly into live screen-mapped animated AMLBG backdrop windows with 20px outer / 7px
 //   inner joined corners (k=340, c=39, 35ms/row outward ripple stagger) and a subtle inner glass rim.
 // - Per-line entrance cascade springs (2.0 -> 0.0, k=110, c=15, 40ms/row outward stagger,
-//   offsetAbove=-10.2, offsetBelow=+34.0, opacity=clamp(3 - 1.5*sp, 0..1)), triggered when the
-//   critically damped held-line flying pill (response=0.3s) passes 0.4 progress.
+//   offsetAbove=-10.2, offsetBelow=+34.0, opacity=clamp(3 - 1.5*sp, 0..1)).
+// - Opening: a pill forms over the held line where it is, then glides to its row as the
+//   sheet starts to rise on its usual spring, and the other rows follow.
 SheetView {
     id: root
 
@@ -29,11 +30,23 @@ SheetView {
     scrollable: false
     dismissOnTap: true
 
+    glideResponse: 0.42
+    glideDimResponse: 0.3
+
     // Share overlay spring constants
-    readonly property real flyResponse: 0.3
+    readonly property real flyResponse: 0.42
+    readonly property real pillFormS: 0.32   // the pill forms over this time...
+    readonly property real pillHoldS: 0.16   // ...and sets off halfway through
     readonly property real lineStiffness: 110.0
     readonly property real lineDamping: 15.0
-    readonly property real revealAt: 0.4
+
+    // While the sheet rises, its rows already stand where they will end up on screen, so the
+    // held line lands among them and the sheet comes up behind. The sheet's heading shows only
+    // once it has passed the held line, or the two would run through each other.
+    property bool rising: false
+    property real riseHeld: 0.0
+    readonly property real riseShift: rising ? -sheetY : riseHeld
+    headerOpacity: clearOfFlyer(sheetCardY + 64.0)
     readonly property real rowStaggerS: 0.04
     readonly property real offsetAbove: -10.2
     readonly property real offsetBelow: 34.0
@@ -81,22 +94,23 @@ SheetView {
     // Flying held-line pill state (all geometry derived reactively from flyerProgress + sheetCardY)
     property bool flyerActive: false
     property bool flyerFirstTick: false
-    property real flyerElapsed: 0.0
-    property real flyerProgress: 0.0
+    property real flyerForm: 0.0
+    property real flyerWait: 0.0
+    property real flight: 0.0
+    property real flightVel: 0.0
+    readonly property real flyerProgress: 1.0 - Math.pow(1.0 - clamp01(flight), 3)
     property real flyerFromLeft: 0
     property real flyerFromTop: 0
     property real flyerFromRight: 1
     property real flyerFromBottom: 1
-    property real flyerFromTextLeft: 0
-    property real flyerFromTextTop: 0
-    property real flyerFromTextRight: 1
-    property real flyerFromFontPx: 40
     property string flyerText: ""
     property bool flyerArabic: false
     property bool flyerAlignRight: false
 
     readonly property real anchorTargetX: stageOriginX + rowsCol.x + (anchorRowItem ? anchorRowItem.x : 0)
-    readonly property real anchorTargetY: stageOriginY + rowsCol.y + (anchorRowItem ? anchorRowItem.y : 0) - stage.contentY
+    // Where the row will be once the sheet is up, not where the rising sheet has it now.
+    readonly property real anchorTargetY: stageOriginY - sheetY + rowsCol.y
+        + (anchorRowItem ? anchorRowItem.y + anchorRowItem.animYOffset : 0) - stage.contentY
     readonly property real anchorTargetW: anchorRowItem ? Math.max(1.0, anchorRowItem.width) : Math.max(1.0, rowsCol.width)
     readonly property real anchorTargetH: anchorRowItem ? Math.max(1.0, anchorRowItem.height) : 48.0
 
@@ -109,18 +123,15 @@ SheetView {
     readonly property real flyerH: Math.max(1.0, flyerBottom - flyerTop)
     readonly property real flyerRadius: lerp(10.0, pillOuterRadius, flyerProgress)
     // Ease shadow smoothly to 0 at arrival so handoff to anchorRow has zero pop
-    readonly property real flyerShadowAlpha: 0.42 * Math.pow(Math.max(0.0, 1.0 - flyerProgress), 1.6)
-    readonly property real flyerTextOpacity: clamp01(flyerProgress * (20.0 / 9.0))
+    readonly property real flyerShadowAlpha: flyerPlateAlpha * 0.42 * Math.pow(Math.max(0.0, 1.0 - flyerProgress), 1.6)
+    readonly property real flyerPlateAlpha: clamp01(flyerForm * (20.0 / 9.0))
+    readonly property real flyerTextOpacity: flyerPlateAlpha * flyerPlateAlpha
     readonly property real flyerTextWidth: Math.max(1.0, anchorTargetW - 36.0)
-    readonly property real _flyerS0: Math.max(0.5, flyerFromFontPx / 17.0)
-    readonly property real _flyerStartTextX: flyerAlignRight
-        ? (flyerFromTextRight - flyerTextWidth * _flyerS0)
-        : flyerFromTextLeft
-    readonly property real flyerTextX: lerp(_flyerStartTextX, anchorTargetX + 18.0, flyerProgress) - flyerLeft
-    // Land on the row's text position (rows centre their text, see rowItem.textY)
-    readonly property real flyerTextY: lerp(flyerFromTextTop,
-        anchorTargetY + (anchorRowItem ? anchorRowItem.textY : 13.0), flyerProgress) - flyerTop
-    readonly property real flyerTextScale: lerp(_flyerS0, 1.0, flyerProgress)
+    // The text keeps the row's size and stays centred, so it lands on the row's own text.
+    readonly property real flyerTextX: flyerAlignRight ? flyerW - 18.0 - flyerTextWidth : 18.0
+    readonly property real flyerTextY: (anchorRowItem ? anchorRowItem.textY : 13.0) + (flyerH - anchorTargetH) * 0.5
+    readonly property real flyerTextScale: Math.min(1.0,
+        Math.max(1.0, flyerW - 36.0) / Math.max(1.0, flyerTextItem.contentWidth))
 
     // Limit toast & export button state
     property string toastMessage: "Up to " + maxChars + " characters"
@@ -142,14 +153,32 @@ SheetView {
         return chars
     }
 
+    function clearOfFlyer(bottom) {
+        return rising && flyerActive ? clamp01((flyerTop - bottom) / 16.0) : 1.0
+    }
+
+    // The rows move with the sheet again from here on.
+    function endRise() {
+        if (!rising) return
+        riseHeld = -sheetY
+        rising = false
+    }
+    onDraggingChanged: {
+        if (!dragging) return
+        endRise()
+        riseHome.restart()
+    }
+    NumberAnimation {
+        id: riseHome
+        target: root
+        property: "riseHeld"
+        to: 0.0
+        duration: 160
+        easing.type: Easing.OutCubic
+    }
+
     function clamp01(v) { return v < 0 ? 0 : (v > 1 ? 1 : v) }
     function lerp(a, b, t) { return a + (b - a) * t }
-
-    function criticalProgress(seconds, response) {
-        if (seconds <= 0) return 0
-        const w = (2.0 * Math.PI) / response
-        return 1.0 - (1.0 + w * seconds) * Math.exp(-w * seconds)
-    }
 
     function stepDampedSpring(spring, target, k, c, dt) {
         let rest = dt
@@ -185,6 +214,10 @@ SheetView {
         for (let i = rangeStart; i <= rangeEnd && i < selectableLines.length; ++i)
             out.push(selectableLines[i])
         return out
+    }
+
+    function isUsableGeom(from) {
+        return Boolean(from) && (from.right - from.left) > 1 && (from.bottom - from.top) > 1
     }
 
     function openForLine(rawIndex, sourceGeom) {
@@ -228,20 +261,20 @@ SheetView {
         rangeEnd = targetPos
         revealed = false
         flyerActive = false
-        flyerElapsed = 0.0
-        flyerProgress = 0.0
+        flyerForm = 0.0
         pendingSourceGeom = sourceGeom || null
 
+        const flies = isUsableGeom(sourceGeom)
         const ls = []
         const ss = []
         for (let pos = 0; pos < list.length; ++pos) {
             const isAnchor = pos === targetPos
             ls.push({
-                x: isAnchor ? 0.0 : 2.0,
+                x: flies && isAnchor ? 0.0 : 2.0,
                 v: 0.0,
-                target: isAnchor ? 0.0 : 2.0,
+                target: flies && isAnchor ? 0.0 : 2.0,
                 delay: 0.0,
-                triggered: isAnchor
+                triggered: flies && isAnchor
             })
             ss.push({
                 delay: 0.0,
@@ -256,6 +289,10 @@ SheetView {
         launchPending = true
         physicsActive = true
 
+        presentDelay = flies ? pillHoldS : 0
+        riseHome.stop()
+        riseHeld = 0.0
+        rising = flies
         present()
         Qt.callLater(beginLaunchMotion)
     }
@@ -295,8 +332,8 @@ SheetView {
             const row = rowsRepeater.itemAt(pos)
             if (!row) continue
             const isAnchor = pos === anchorPos
-            row.animYOffset = isAnchor ? 0.0 : (pos < anchorPos ? offsetAbove : offsetBelow) * 2.0
-            row.animRowAlpha = isAnchor ? 1.0 : 0.0
+            row.animYOffset = (pos < anchorPos ? offsetAbove : offsetBelow) * lineSprings[pos].x
+            row.animRowAlpha = clamp01(3.0 - 1.5 * lineSprings[pos].x)
             row.animMaskAlpha = isAnchor ? 1.0 : 0.0
             row.animTopRadius = pillOuterRadius
             row.animBottomRadius = pillOuterRadius
@@ -308,26 +345,22 @@ SheetView {
 
         const from = pendingSourceGeom
         pendingSourceGeom = null
-        if (anchorRow && from && (from.right - from.left) > 1 && (from.bottom - from.top) > 1) {
+        if (anchorRow && isUsableGeom(from)) {
             const item = selectableLines[anchorPos]
             const lp0 = root.mapFromItem(null, from.left, from.top)
             const lp1 = root.mapFromItem(null, from.right, from.bottom)
-            const lt0 = root.mapFromItem(null, from.textLeft, from.textTop)
-            const lt1 = root.mapFromItem(null, from.textRight, from.textTop)
             flyerFromLeft = lp0.x
             flyerFromTop = lp0.y
             flyerFromRight = lp1.x
             flyerFromBottom = lp1.y
-            flyerFromTextLeft = lt0.x
-            flyerFromTextTop = lt0.y
-            flyerFromTextRight = lt1.x
-            flyerFromFontPx = from.fontPx || 40
             flyerText = item.text
             flyerArabic = item.arabic
             flyerAlignRight = item.alignRight
-            flyerElapsed = 0.0
-            flyerProgress = 0.0
-                flyerFirstTick = true
+            flyerForm = 0.0
+            flyerWait = pillHoldS
+            flight = 0.0
+            flightVel = 0.0
+            flyerFirstTick = true
             anchorRow.isFlying = true
             flyerActive = true
         } else {
@@ -338,7 +371,7 @@ SheetView {
     function triggerRowCascade() {
         revealed = true
         for (let pos = 0; pos < lineSprings.length; ++pos) {
-            if (pos === anchorPos) continue
+            if (lineSprings[pos].triggered) continue
             const spring = lineSprings[pos]
             const dist = pos < rangeStart ? (rangeStart - pos)
                 : (pos > rangeEnd ? (pos - rangeEnd) : 0)
@@ -402,15 +435,15 @@ SheetView {
     function stopFlyer() {
         if (!flyerActive) return
         flyerActive = false
-        flyerProgress = 1.0
-        if (anchorRowItem)
+        // When the sheet closes before the pill has landed, its place in the sheet stays empty.
+        if (anchorRowItem && sheetState === "open")
             anchorRowItem.isFlying = false
     }
 
     onSheetStateChanged: {
         if (sheetState === "closing") {
             launchPending = false
-            stopFlyer()
+            endRise()
         } else if (sheetState === "closed") {
             launchPending = false
             stopFlyer()
@@ -499,29 +532,44 @@ SheetView {
             let busy = false
 
             if (root.flyerActive) {
-                if (root.flyerFirstTick) {
-                    root.flyerFirstTick = false
-                    root.flyerElapsed = Math.min(dt, 1.0 / 120.0)
-                } else {
-                    root.flyerElapsed += dt
+                // Closing before it has landed: it turns around and fades.
+                const closing = root.sheetState !== "open"
+                const step = root.flyerFirstTick ? Math.min(dt, 1.0 / 120.0) : dt
+                root.flyerFirstTick = false
+                root.flyerForm = root.clamp01(root.flyerForm + (closing ? -step : step) / root.pillFormS)
+                let move = step
+                if (root.flyerWait > 0.0) {
+                    root.flyerWait -= step
+                    move = Math.max(0.0, -root.flyerWait)
                 }
-                const p = root.criticalProgress(root.flyerElapsed, root.flyResponse)
-                root.flyerProgress = p
-                if (!root.revealed && p >= root.revealAt)
+                if (move > 0.0) {
+                    const next = root.criticalStep(root.flight, root.flightVel, closing ? 0 : 1, root.flyResponse, move)
+                    root.flight = next[0]
+                    root.flightVel = next[1]
+                }
+                // The other rows open around the pill as soon as the list's top edge has passed it.
+                if (!closing && !root.revealed && root.stageOriginY < root.flyerTop)
                     root.triggerRowCascade()
-                if (p >= 0.998 || root.flyerElapsed >= 0.9)
+                if (root.dragging && !root.revealed)
+                    root.triggerRowCascade()
+                // It becomes part of the sheet once both have arrived.
+                if (root.dragging || (closing ? root.flyerForm <= 0.0
+                        : root.flight >= 0.95 && root.presentWait <= 0 && Math.abs(root.sheetY) < 0.6)) {
+                    root.endRise()
+                    if (!closing && !root.dragging) root.riseHeld = 0.0
                     root.stopFlyer()
-                else
+                } else {
                     busy = true
+                }
             } else if (!root.revealed && !root.launchPending) {
                 root.triggerRowCascade()
                 busy = true
             }
 
-            if (root.revealed) {
+            if (root.revealed || root.flyerActive) {
                 for (let pos = 0; pos < root.lineSprings.length; ++pos) {
-                    if (pos === root.anchorPos) continue
                     const sp = root.lineSprings[pos]
+                    if (!sp.triggered) continue
                     let stepDt = dt
                     if (sp.delay > 0.0) {
                         sp.delay -= dt
@@ -615,6 +663,7 @@ SheetView {
             // 1. Track Summary Card (.share-lyrics-summary)
             Rectangle {
                 id: summaryGroup
+                opacity: root.clearOfFlyer(root.sheetCardY + root.contentTopOffset + y + height)
                 anchors.top: parent.top
                 anchors.topMargin: 6
                 anchors.left: parent.left
@@ -724,6 +773,7 @@ SheetView {
             // 2. Selection Status Block (.share-lyrics-selection)
             Column {
                 id: selectionBlock
+                opacity: root.clearOfFlyer(root.sheetCardY + root.contentTopOffset + y + height)
                 anchors.top: summaryGroup.bottom
                 anchors.topMargin: 14
                 anchors.left: parent.left
@@ -823,6 +873,7 @@ SheetView {
                         y: 14
                         width: stage.width
                         spacing: root.pillGap
+                        transform: Translate { y: root.riseShift }
 
                         Repeater {
                             id: rowsRepeater
@@ -834,16 +885,15 @@ SheetView {
                                 required property var modelData
                                 required property int index
 
-                                property real animYOffset: index === root.anchorPos
-                                    ? 0.0
-                                    : (index < root.anchorPos ? root.offsetAbove : root.offsetBelow) * 2.0
-                                property real animRowAlpha: index === root.anchorPos ? 1.0 : 0.0
+                                property real animYOffset: (index < root.anchorPos
+                                    ? root.offsetAbove : root.offsetBelow) * 2.0
+                                property real animRowAlpha: 0.0
                                 property real animMaskAlpha: index === root.anchorPos ? 1.0 : 0.0
                                 property real animTopRadius: root.pillOuterRadius
                                 property real animBottomRadius: root.pillOuterRadius
                                 property bool isFlying: false
                                 readonly property bool isSelected: index >= root.rangeStart && index <= root.rangeEnd
-                                readonly property real visualTopInStage: rowsCol.y + y + animYOffset - stage.contentY
+                                readonly property real visualTopInStage: rowsCol.y + y + animYOffset + root.riseShift - stage.contentY
                                 readonly property bool inViewport: (visualTopInStage + height) >= -24
                                     && visualTopInStage <= (stage.height + 24)
 
@@ -881,7 +931,7 @@ SheetView {
                                     property var backdropTex: backdropCaptureSource
                                     property vector4d pillRect: Qt.vector4d(
                                         root.stageOriginX + rowsCol.x + rowItem.x,
-                                        root.stageOriginY + rowsCol.y + rowItem.y + rowItem.animYOffset - stage.contentY,
+                                        root.stageOriginY + rowsCol.y + rowItem.y + rowItem.animYOffset + root.riseShift - stage.contentY,
                                         rowItem.width,
                                         rowItem.height
                                     )
@@ -1291,7 +1341,7 @@ SheetView {
             property real topRadius: root.flyerRadius
             property real bottomRadius: root.flyerRadius
             property real maskAlpha: 1.0
-            property real rowAlpha: 1.0
+            property real rowAlpha: root.flyerPlateAlpha
             property real hasBackdrop: root.backdropSource !== null ? 1.0 : 0.0
             property real dpr: root.screenDpr
         }
@@ -1306,7 +1356,7 @@ SheetView {
                 y: root.flyerTextY + 1
                 width: root.flyerTextWidth
                 scale: root.flyerTextScale
-                transformOrigin: Item.TopLeft
+                transformOrigin: root.flyerAlignRight ? Item.Right : Item.Left
                 opacity: root.flyerTextOpacity * 0.28
                 text: root.flyerText
                 color: "#000000"
@@ -1322,7 +1372,7 @@ SheetView {
                 y: root.flyerTextY
                 width: root.flyerTextWidth
                 scale: root.flyerTextScale
-                transformOrigin: Item.TopLeft
+                transformOrigin: root.flyerAlignRight ? Item.Right : Item.Left
                 opacity: root.flyerTextOpacity
                 text: root.flyerText
                 color: "#ffffff"

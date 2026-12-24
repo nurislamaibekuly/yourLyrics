@@ -127,7 +127,9 @@ SheetView {
                     remoteRow = moved
                     revealRow(moved)
                 }
-            } else if (direction && remoteRow.adjust)
+            } else if (direction && remoteRow.stepOption)
+                remoteRow.stepOption(direction)
+            else if (direction && remoteRow.adjust)
                 remoteRow.adjust(direction)
             else if (!repeat && (activate || key === Qt.Key_Right))
                 remoteRow.remoteAction()
@@ -437,6 +439,62 @@ SheetView {
             anchors.fill: parent
             cursorShape: Qt.PointingHandCursor
             onClicked: mrow.openMenu()
+        }
+    }
+
+    // A few short choices side by side, under their label. `options` and `picked` are
+    // the same as a MenuRow's, which is how the TV layout shows it.
+    component ChoiceRow: SettingsRow {
+        id: crow
+        property string valueText: ""
+        property var options: []
+        readonly property int current: Math.max(0, options.findIndex(option => option.label === valueText))
+        signal picked(var value)
+        tvValue: valueText
+        onRemoteAction: stepOption(current < options.length - 1 ? 1 : -current)
+
+        // Left and right on a remote.
+        function stepOption(by) {
+            const next = root.clamp(current + by, 0, options.length - 1)
+            if (next !== current)
+                picked(options[next].value)
+        }
+
+        height: 104
+
+        RowLabel {
+            y: 14
+            x: crow.leadIn
+            text: crow.label
+        }
+
+        // The card behind the glass, for it to bend.
+        Rectangle {
+            id: crowBacking
+            anchors.fill: tabs
+            anchors.margins: -24
+            visible: false
+            color: root.groupBgColor
+        }
+
+        GlassTabs {
+            id: tabs
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            anchors.leftMargin: 16
+            anchors.rightMargin: 16
+            anchors.bottomMargin: 14
+            height: 44
+            options: crow.options
+            current: crow.current
+            backdropSource: crowBacking
+            liquidGlass: root.liquidGlass
+            dark: root.isDark
+            glassAppearance: appSettings.glassAppearance
+            fontFamily: root.theme.fontFamily
+            fontSize: crow.options.length > 4 ? 14 : 15
+            onPicked: function (value) { crow.picked(value) }
         }
     }
 
@@ -1055,7 +1113,7 @@ SheetView {
 
             Group {
                 id: appearanceGroup
-                MenuRow {
+                ChoiceRow {
                     id: layoutRow
                     label: "Layout"
                     keywords: "style ui macos ios ipados tvos"
@@ -1069,18 +1127,18 @@ SheetView {
                     ]
                     onPicked: function (v) { root.appWindow.uiStyle = v }
                 }
-                MenuRow {
+                ChoiceRow {
                     id: themeRow
                     label: "Theme"
                     keywords: "dark light mode"
                     valueText: root.sheetTheme === "light" ? "Light" : "Dark"
                     options: [
-                        { label: "Dark", value: "dark" },
-                        { label: "Light", value: "light" }
+                        { label: "Light", value: "light" },
+                        { label: "Dark", value: "dark" }
                     ]
                     onPicked: function (v) { root.appWindow.uiTheme = v }
                 }
-                MenuRow {
+                ChoiceRow {
                     id: scaleRow
                     label: "Interface size"
                     keywords: "ui scaling scale zoom"
@@ -1838,7 +1896,7 @@ SheetView {
 
             Group {
                 id: typeGroup
-                MenuRow {
+                ChoiceRow {
                     label: "Font"
                     keywords: "typeface"
                     valueText: root.fontLabel(appSettings.fontFamily)
@@ -1851,7 +1909,7 @@ SheetView {
                     ]
                     onPicked: function (v) { appSettings.fontFamily = v }
                 }
-                MenuRow {
+                ChoiceRow {
                     label: "Font weight"
                     keywords: "bold heavy"
                     valueText: root.weightLabel(appSettings.lyricsWeight)
@@ -1863,7 +1921,7 @@ SheetView {
                     ]
                     onPicked: function (v) { appSettings.lyricsWeight = v }
                 }
-                MenuRow {
+                ChoiceRow {
                     label: "Lyric case"
                     keywords: "uppercase lowercase capitals"
                     valueText: root.caseLabel(appSettings.lyricsTextCase)
@@ -1982,7 +2040,7 @@ SheetView {
                     tvValue: !usable ? "None for this song" : checked ? "On" : "Off"
                     onToggled: function (next) { if (usable) root.appWindow.lyricsWanted = next }
                 }
-                MenuRow {
+                ChoiceRow {
                     id: styleRow
                     label: "Lyrics style"
                     keywords: "ios macos animation"

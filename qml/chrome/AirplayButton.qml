@@ -7,6 +7,9 @@ Item {
     property real iconSize: 20
     // Without it the icon is only there for looks.
     property bool sourcesSupported: false
+    // The menu fades the icon through this while it grows out of it. Without it the menu
+    // would set opacity itself, and the icon would never hide again.
+    property real morphAlpha: 1.0
     signal openSources()
     signal sourcesHovered()
 
@@ -20,8 +23,9 @@ Item {
         source: "qrc:/icons/airplay.svg"
         fillMode: Image.PreserveAspectFit
         smooth: true
-        opacity: mouse.pressed ? 0.35 : mouse.containsMouse ? 0.85 : 0.6
-        Behavior on opacity { NumberAnimation { duration: 160 } }
+        property real strength: mouse.pressed ? 0.35 : mouse.containsMouse ? 0.85 : 0.6
+        Behavior on strength { NumberAnimation { duration: 160 } }
+        opacity: strength * root.morphAlpha
         layer.enabled: true
         layer.smooth: true
         layer.effect: ShaderEffect {

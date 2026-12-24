@@ -6,7 +6,6 @@ import QtQuick.Effects
 import "SolariumMaterials.js" as Materials
 import "SolariumSprings.js" as Springs
 
-// Qt 6 QML port of src/renderer/solarium/glass-view.js:
 // Live Metal-accelerated Apple Liquid Glass surface with continuous-corner SDF,
 // dual-layer refraction, broad blur-fill, vibrant directional rim lighting,
 // and full interactive press-spring + rubber-band drag stretch.
@@ -63,6 +62,14 @@ Item {
     // Points the longer side grows on a plain press (capped by pressScaleAmount)
     property real pressGrowPx: 8.0
     property real pressInflate: 0.0
+    // Override the material's corner shape: 2.0 = circular ends (a true capsule),
+    // 4.0 = continuous squircle corners. <= 0 keeps the material's own.
+    property real cornerRoundnessOverride: -1
+    // Press spring timing (defaults are the Solarium pill feel).
+    property real pressInResponse: 0.62
+    property real pressInDamping: 0.58
+    property real pressOutResponse: 0.59
+    property real pressOutDamping: 0.50
     property real pressProgress: 0.0
     property real pressGlowScale: 1.0
     property vector2d touchPoint: Qt.vector2d(width * 0.5, height * 0.5)
@@ -373,13 +380,13 @@ Item {
             const pressing = root.pressTarget > 0.5
             const pRes = Springs.stepResponseSpring(
                 root.pressProgress, root.pressVel, root.pressTarget,
-                pressing ? 0.62 : 0.59, pressing ? 0.58 : 0.50, frameTime, 0.002, 0.01)
+                pressing ? root.pressInResponse : root.pressOutResponse, pressing ? root.pressInDamping : root.pressOutDamping, frameTime, 0.002, 0.01)
             const sxRes = Springs.stepResponseSpring(
                 root.pressStretch.x, root.stretchVelX, root.stretchTargetX,
-                pressing ? 0.62 : 0.59, pressing ? 0.58 : 0.50, frameTime, 0.002, 0.01)
+                pressing ? root.pressInResponse : root.pressOutResponse, pressing ? root.pressInDamping : root.pressOutDamping, frameTime, 0.002, 0.01)
             const syRes = Springs.stepResponseSpring(
                 root.pressStretch.y, root.stretchVelY, root.stretchTargetY,
-                pressing ? 0.62 : 0.59, pressing ? 0.58 : 0.50, frameTime, 0.002, 0.01)
+                pressing ? root.pressInResponse : root.pressOutResponse, pressing ? root.pressInDamping : root.pressOutDamping, frameTime, 0.002, 0.01)
 
             root.pressProgress = Springs.clamp(pRes.value, -0.05, 1.35)
             root.pressVel = pRes.velocity
@@ -518,7 +525,7 @@ Item {
             : Qt.vector2d(Math.max(1, root.width), Math.max(1, root.height))
         property real contentsScale: root.dpr
         property real cornerRadius: root.cornerRadius
-        property real cornerRoundness: root.optics.cornerRoundness
+        property real cornerRoundness: root.cornerRoundnessOverride > 0 ? root.cornerRoundnessOverride : root.optics.cornerRoundness
         property vector2d touchPoint: Qt.vector2d(root.touchPoint.x + root.pad, root.touchPoint.y + root.pad)
         property real pressProgress: root.pressProgress
         property real pressGlow: root.optics.pressGlow

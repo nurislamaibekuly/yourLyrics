@@ -3,15 +3,12 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Effects
 import QtQuick.Shapes
-import YourLyrics
-import "../lyrics"
 import "../solarium"
 
-// First-launch setup flow shown by HelloScreen after "Get Started", laid out
-// like iOS onboarding: back button top left, left-aligned title and
-// description, the step's content, and a full-width Continue button.
-// Steps: interface style, appearance, Liquid Glass (clear <-> tinted with a
-// live preview), lyrics font, lyrics & artwork effects.
+// First-launch setup, shown by HelloScreen after "Get Started". The live backdrop stays,
+// dimmed, behind a miniature player (SetupPreview) that takes on every choice as it is
+// made. The choices sit beside it, or under it in a narrow window.
+// Steps: layout, look (light or dark, and the glass), lyrics, artwork, music app.
 Item {
     id: root
 
@@ -19,6 +16,8 @@ Item {
     property var theme: null
     // mainWindow.resolvedFontFamily: font id -> family name.
     property var fontResolver: null
+    // playerBackend, for the open music apps.
+    property var player: null
     property string initialUiStyle: "macos"
     property string initialTheme: "dark"
     property bool initialLiquidGlass: true
@@ -40,39 +39,62 @@ Item {
     property bool backdropPulse: appSettings.backdropPulse
     property bool changing: false
     property bool completedSetup: false
+    // The switch the keys or the remote point at; -1 until they are used.
+    property int keyRow: -1
 
     readonly property bool dark: appearance === "dark"
-    readonly property color bgColor: dark ? "#000000" : "#f2f2f7"
-    readonly property color inkColor: dark ? "#ffffff" : "#000000"
-    readonly property color secondaryInk: dark ? "#99ebebf5" : "#993c3c43"
-    readonly property color groupBgColor: dark ? "#1c1c1e" : "#ffffff"
-    readonly property color separatorColor: dark ? "#7a545458" : "#1f3c3c43"
-    readonly property color accentColor: dark ? "#0a84ff" : "#007aff"
-    readonly property color trackColor: dark ? "#3a3a3c" : "#e5e5ea"
-    readonly property color sliderTrackColor: dark ? "#5c787880" : "#38787880"
+    property color veilColor: dark ? "#08080a" : "#f4f4f8"
+    property color inkColor: dark ? "#ffffff" : "#000000"
+    // The white is blended in, which makes it brighter than it reads here.
+    property color secondaryInk: dark ? "#85ffffff" : "#a6000000"
+    property color cardColor: dark ? "#1fffffff" : "#b8ffffff"
+    property color chosenColor: dark ? "#3dffffff" : "#ffffff"
+    // The cards' colour without transparency, for the switches' cut-outs.
+    property color solidCardColor: dark ? "#3a3a3e" : "#ffffff"
+    property color separatorColor: dark ? "#24ffffff" : "#1f000000"
+    property color sliderTrackColor: dark ? "#47ffffff" : "#38787880"
+    // Text and cards change together with the page behind them.
+    component Tone: ColorAnimation { duration: 280; easing.type: Easing.InOutQuad }
+    Behavior on veilColor { Tone {} }
+    Behavior on inkColor { Tone {} }
+    Behavior on secondaryInk { Tone {} }
+    Behavior on cardColor { Tone {} }
+    Behavior on chosenColor { Tone {} }
+    Behavior on solidCardColor { Tone {} }
+    Behavior on separatorColor { Tone {} }
+    Behavior on sliderTrackColor { Tone {} }
     readonly property string fontFamily: theme ? theme.fontFamily : "SF Pro Display"
-    readonly property real contentWidth: Math.min(480, width - (width <= 480 ? 40 : 56))
-    readonly property real headerTop: (theme ? theme.titlebarHeight : 38) + 10
 
-    // Android and Android TV have a fixed layout: no Interface Style step.
+    // Side by side when there is room for both, else the preview goes on top.
+    readonly property bool wide: width >= 720 && width > height * 1.1
+    readonly property real sideMargin: wide ? Math.max(32, width * 0.045) : 20
+    readonly property real panelWidth: wide ? Math.max(330, Math.min(420, width * 0.34)) : Math.min(480, width - 2 * sideMargin)
+    // Larger on a TV or a big window, to be read from further away.
+    readonly property real panelScale: wide ? Math.max(1, Math.min(1.7, width / 1300, height / 760)) : 1
+    readonly property real panelX: wide ? width - sideMargin - panelWidth * panelScale : (width - panelWidth) / 2
+    readonly property real topInset: (theme ? theme.titlebarHeight : 38) + 8
+
+    // Android and Android TV have a fixed layout: no layout step.
     readonly property bool showStyleStep: Qt.platform.os !== "android" && !appSettings.isAndroidTv
-    readonly property var stepIds: showStyleStep
-        ? ["style", "appearance", "glass", "font", "effects"]
-        : ["appearance", "glass", "font", "effects"]
+    // Decided once: the steps mustn't change while they are being walked through.
+    property bool showSourceStep: false
+    Component.onCompleted: showSourceStep = Boolean(player && player.sourcesSupported)
+    readonly property var stepIds: (showStyleStep ? ["style"] : []).concat(["look", "lyrics", "artwork"], showSourceStep ? ["source"] : [])
     readonly property string currentStep: stepIds[step]
     readonly property var stepInfo: ({
-        style: { title: "Interface Style", description: "Choose how your player is arranged. You can change this anytime in Settings." },
-        appearance: { title: "Appearance", description: "Choose a light or dark look for menus, sheets and controls." },
-        glass: { title: "Liquid Glass", description: "Slide from clear to tinted, to reveal content beneath or add more opacity." },
-        font: { title: "Lyrics Font", description: "Pick the typeface and weight your lyrics are set in." },
-        effects: { title: "Lyrics & Artwork", description: "Choose how lyrics and artwork come to life while you listen." }
+        style: { title: "Choose a layout", description: "You can change any of this later in Settings." },
+        look: { title: "Light or dark?", description: "This is for menus, sheets and buttons." },
+        lyrics: { title: "Style your lyrics", description: "Pick a font and how the lines move." },
+        artwork: { title: "Set the scene", description: "Choose what the cover and the background do while you listen." },
+        source: { title: "Where do you listen?", description: "Pick the music app to follow." }
     })
+    readonly property bool canBleed: uiStyle === "macos" || uiStyle === "ipados"
 
     readonly property var styleOptions: [
-        { value: "macos", label: "macOS", detail: "The classic desktop experience", icon: "macos" },
-        { value: "tvos", label: "tvOS", detail: "A spacious, cinematic view", icon: "tvos" },
-        { value: "ios", label: "iOS", detail: "Compact and familiar", icon: "ios" },
-        { value: "ipados", label: "iPadOS", detail: "More room for music and lyrics", icon: "ipados" }
+        { value: "macos", label: "macOS", detail: "Cover on the left, lyrics on the right", icon: "macos" },
+        { value: "ipados", label: "iPadOS", detail: "Like macOS, with a taller screen", icon: "ipados" },
+        { value: "ios", label: "iOS", detail: "Tall, with the lyrics under the title", icon: "ios" },
+        { value: "tvos", label: "tvOS", detail: "Big text for across the room", icon: "tvos" }
     ]
 
     readonly property var fontOptions: [
@@ -92,6 +114,8 @@ Item {
 
     // 32x32 stroke icons from setup-flow.js, as SVG path data.
     readonly property var icons: ({
+        sun: { stroke: ["M10.4 16a5.6 5.6 0 1 0 11.2 0a5.6 5.6 0 1 0 -11.2 0Z", "M26.00 16.00L28.60 16.00M23.07 23.07L24.91 24.91M16.00 26.00L16.00 28.60M8.93 23.07L7.09 24.91M6.00 16.00L3.40 16.00M8.93 8.93L7.09 7.09M16.00 6.00L16.00 3.40M23.07 8.93L24.91 7.09"] },
+        moon: { stroke: ["M26 18.8A10.6 10.6 0 1 1 13.2 6A8.4 8.4 0 0 0 26 18.8Z"] },
         macos: { stroke: ["M5 4h22a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2H5a2 2 0 0 1 -2 -2V6a2 2 0 0 1 2 -2Z", "M12 27h8m-4 -5v5"] },
         tvos: { stroke: ["M5 5h22a3 3 0 0 1 3 3v13a3 3 0 0 1 -3 3H5a3 3 0 0 1 -3 -3V8a3 3 0 0 1 3 -3Z", "M11 28h10"] },
         ios: { stroke: ["M13 2h6a4 4 0 0 1 4 4v20a4 4 0 0 1 -4 4h-6a4 4 0 0 1 -4 -4V6a4 4 0 0 1 4 -4Z", "M14 5h4m-4 22h4"] },
@@ -104,19 +128,67 @@ Item {
         return fontResolver ? fontResolver(id) : fontFamily
     }
 
-    function moveIn(list, current, delta) {
-        let index = 0
-        for (let i = 0; i < list.length; ++i) {
-            if (list[i].value === current) index = i
-        }
-        return list[Math.max(0, Math.min(list.length - 1, index + delta))].value
+    function indexIn(list, current) {
+        for (let i = 0; i < list.length; ++i)
+            if (list[i].value === current) return i
+        return 0
     }
 
-    function moveSelection(delta) {
-        if (currentStep === "style") uiStyle = moveIn(styleOptions, uiStyle, delta)
-        else if (currentStep === "appearance") appearance = delta < 0 ? "light" : "dark"
-        else if (currentStep === "glass" && liquidGlass) commitGlass(glassAppearance + delta * 0.05)
-        else if (currentStep === "font") fontId = moveIn(fontOptions, fontId, delta)
+    function moveIn(list, current, delta) {
+        return list[Math.max(0, Math.min(list.length - 1, indexIn(list, current) + delta))].value
+    }
+
+    // --- Music apps ---
+
+    property string sourceId: player && player.chosenSource ? player.chosenSource : ""
+    // The apps are only looked up from this step on. Main picks the chosen one before this goes.
+    property bool watchingSources: false
+    onCurrentStepChanged: {
+        if (currentStep === "source" && !watchingSources) {
+            watchingSources = true
+            player.watchSources(true)
+        }
+    }
+    Component.onDestruction: if (watchingSources && player) player.watchSources(false)
+
+    readonly property var sourceOptions: {
+        const list = [{ value: "", label: "Automatic", detail: "Whichever app is playing" }]
+        if (!showSourceStep)
+            return list
+        const open = player.sources
+        for (const app of open)
+            list.push({ value: app.id, label: app.name, detail: app.artist ? app.title + " · " + app.artist : app.title })
+        if (sourceId.length > 0 && !open.some(app => app.id === sourceId))
+            list.push({ value: sourceId, label: player.chosenSourceName || sourceId, detail: "Not playing anything right now" })
+        return list
+    }
+
+    readonly property var artworkSwitches: canBleed ? ["bleedArtwork", "animatedCovers", "backdropPulse"] : ["animatedCovers", "backdropPulse"]
+
+    function moveSelection(dx, dy) {
+        if (currentStep === "style") {
+            uiStyle = moveIn(styleOptions, uiStyle, dx + dy)
+        } else if (currentStep === "look") {
+            if (dx !== 0) appearance = dx < 0 ? "light" : "dark"
+            else if (liquidGlass) commitGlass(glassAppearance - dy * 0.05)
+        } else if (currentStep === "lyrics") {
+            if (dx !== 0) fontId = moveIn(fontOptions, fontId, dx)
+            else lyricsWeight = moveIn(weightOptions, nearestWeight(), dy)
+        } else if (currentStep === "source") {
+            sourceId = moveIn(sourceOptions, sourceId, dx + dy)
+        } else if (dy !== 0) {
+            keyRow = keyRow < 0 ? 0 : Math.max(0, Math.min(artworkSwitches.length - 1, keyRow + dy))
+        } else {
+            keyRow = Math.max(0, keyRow)
+            root[artworkSwitches[keyRow]] = dx > 0
+        }
+    }
+
+    function nearestWeight() {
+        let best = weightOptions[0].value
+        for (const option of weightOptions)
+            if (Math.abs(option.value - lyricsWeight) < Math.abs(best - lyricsWeight)) best = option.value
+        return best
     }
 
     function commitGlass(frac) {
@@ -152,7 +224,8 @@ Item {
             lineScale: lineScale,
             animatedCovers: animatedCovers,
             bleedArtwork: bleedArtwork,
-            backdropPulse: backdropPulse
+            backdropPulse: backdropPulse,
+            source: showSourceStep ? sourceId : undefined
         })
     }
 
@@ -161,14 +234,10 @@ Item {
         if (completedSetup || event.isAutoRepeat && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter))
             return
         switch (event.key) {
-        case Qt.Key_Up:
-        case Qt.Key_Left:
-            moveSelection(-1)
-            break
-        case Qt.Key_Down:
-        case Qt.Key_Right:
-            moveSelection(1)
-            break
+        case Qt.Key_Left: moveSelection(-1, 0); break
+        case Qt.Key_Right: moveSelection(1, 0); break
+        case Qt.Key_Up: moveSelection(0, -1); break
+        case Qt.Key_Down: moveSelection(0, 1); break
         case Qt.Key_Return:
         case Qt.Key_Enter:
         case Qt.Key_Space:
@@ -219,57 +288,28 @@ Item {
         }
     }
 
-    // Small tinted SF Symbol image (white artwork, recoloured in light mode).
-    component Symbol: Image {
-        id: symbol
-        property color tint: root.inkColor
-        fillMode: Image.PreserveAspectFit
-        smooth: true
-        mipmap: true
-        sourceSize.width: width * 3
-        sourceSize.height: height * 3
-        layer.enabled: !root.dark
-        layer.smooth: true
-        layer.effect: MultiEffect {
-            colorization: 1.0
-            colorizationColor: symbol.tint
-        }
-    }
-
-    // iOS selection badge: filled accent circle with a check, or an empty ring.
-    component RadioBadge: Rectangle {
-        id: badge
-        property bool checked: false
-        width: 24
-        height: 24
-        radius: 12
-        color: checked ? root.accentColor : "transparent"
-        border.width: checked ? 0 : 1.5
-        border.color: root.dark ? "#5cebebf5" : "#4d3c3c43"
-        antialiasing: true
-        Behavior on color { ColorAnimation { duration: 160 } }
-
-        SetupIcon {
-            anchors.centerIn: parent
-            width: 15
-            height: 15
-            name: "check"
-            strokeWidth: 3.4
-            color: "#ffffff"
-            opacity: badge.checked ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: 140 } }
-        }
-    }
-
     component SwitchItem: Item {
         id: switchItem
         property string label: ""
         property string detail: ""
         property bool checked: false
         property bool last: false
+        // Marked while the keys or the remote point at it.
+        property bool current: false
         signal toggled(bool next)
         width: parent ? parent.width : 0
         height: Math.max(58, copyCol.implicitHeight + 22)
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 4
+            radius: 18
+            color: "transparent"
+            border.width: 2
+            border.color: root.inkColor
+            visible: switchItem.current
+            antialiasing: true
+        }
 
         Column {
             id: copyCol
@@ -289,7 +329,7 @@ Item {
                 font.letterSpacing: -0.4
                 elide: Text.ElideRight
             }
-            Text {
+            InkText {
                 width: parent.width
                 visible: text.length > 0
                 text: switchItem.detail
@@ -308,7 +348,7 @@ Item {
             checked: switchItem.checked
             liquidGlass: root.liquidGlass
             dark: root.dark
-            cardBgColor: root.groupBgColor
+            cardBgColor: root.solidCardColor
             onToggled: function (next) { switchItem.toggled(next) }
         }
 
@@ -323,7 +363,7 @@ Item {
     }
 
     // Liquid Glass button (falls back to a flat fill with Liquid Glass off),
-    // refracting the setup page behind it.
+    // refracting the scene behind it.
     component SetupGlassButton: Item {
         id: gb
         property real radius: height * 0.5
@@ -351,7 +391,7 @@ Item {
             anchors.fill: parent
             visible: root.liquidGlass
             backdropSource: gb.backdrop
-            backdropColor: root.bgColor
+            backdropColor: root.veilColor
             material: "regular"
             dark: root.dark
             glassAppearance: root.glassAppearance
@@ -397,1107 +437,643 @@ Item {
         }
     }
 
-    // Solid iOS background over the backdrop; follows the chosen appearance.
-    Rectangle {
-        id: background
-        anchors.fill: parent
-        color: root.bgColor
-        Behavior on color { ColorAnimation { duration: 260 } }
-        NumberAnimation on opacity { from: 0; to: 1; duration: 520; easing.type: Easing.OutCubic }
+    component SetupTabs: GlassTabs {
+        backdropSource: scene
+        liquidGlass: root.liquidGlass
+        dark: root.dark
+        glassAppearance: root.glassAppearance
+        fontFamily: root.fontFamily
+        inkColor: root.inkColor
+        trackColor: root.cardColor
+        pickedColor: root.chosenColor
+        blendScale: root.panelScale
+    }
 
-        MouseArea { anchors.fill: parent }
+    // One of a list of choices: a picture, a name and what it means.
+    component OptionCard: Rectangle {
+        id: optionCard
+        property string label: ""
+        property string detail: ""
+        property bool selected: false
+        // The picture at the start.
+        default property alias picture: pictureBox.data
+        signal picked()
+        height: 66
+        radius: 22
+        color: selected ? root.chosenColor : root.cardColor
+        scale: optionMouse.pressed ? 0.98 : 1
+        antialiasing: true
+        Behavior on color { ColorAnimation { duration: 220 } }
+        Behavior on scale { NumberAnimation { duration: 140 } }
+
+        Item {
+            id: pictureBox
+            x: 14
+            anchors.verticalCenter: parent.verticalCenter
+            width: 38
+            height: 38
+        }
+        Column {
+            x: 64
+            width: parent.width - 64 - 48
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 1
+            Text {
+                width: parent.width
+                text: optionCard.label
+                color: root.inkColor
+                font.family: root.fontFamily
+                font.pixelSize: 17
+                font.weight: Font.DemiBold
+                font.letterSpacing: -0.4
+            }
+            InkText {
+                width: parent.width
+                text: optionCard.detail
+                color: root.secondaryInk
+                font.family: root.fontFamily
+                font.pixelSize: 13
+                elide: Text.ElideRight
+            }
+        }
+        SetupIcon {
+            anchors.right: parent.right
+            anchors.rightMargin: 18
+            anchors.verticalCenter: parent.verticalCenter
+            width: 20
+            height: 20
+            name: "check"
+            strokeWidth: 3.6
+            color: root.inkColor
+            opacity: optionCard.selected ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: 160 } }
+        }
+        MouseArea {
+            id: optionMouse
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: optionCard.picked()
+        }
+    }
+
+    // Text that blends with what is behind it while it is dimmed.
+    component InkText: Text {
+        // Twice the screen's pixels: text between two of them would come out soft.
+        readonly property real pixels: 2 * root.panelScale * appSettings.uiScale * Screen.devicePixelRatio
+        layer.enabled: color.a < 0.9
+        layer.smooth: true
+        layer.textureSize: Qt.size(Math.max(1, Math.ceil(width * pixels)), Math.max(1, Math.ceil(height * pixels)))
+        layer.effect: BlendEffect {}
+    }
+
+    component Caption: InkText {
+        color: root.secondaryInk
+        font.family: root.fontFamily
+        font.pixelSize: 14
+        font.weight: Font.Medium
+        leftPadding: 4
+    }
+
+    // The scene: the live backdrop under a veil in the chosen appearance. The glass
+    // buttons take their picture of this.
+    Item {
+        id: scene
+        anchors.fill: parent
+        NumberAnimation on opacity { from: 0; to: 1; duration: 620; easing.type: Easing.OutCubic }
+
+        ShaderEffectSource {
+            anchors.fill: parent
+            sourceItem: root.backdropSource
+            visible: root.backdropSource !== null
+            live: true
+            // The veil hides the detail, so a small copy is enough.
+            textureSize: Qt.size(Math.max(16, Math.ceil(root.width / 3)), Math.max(16, Math.ceil(root.height / 3)))
+            smooth: true
+        }
+        // The preview's colours spread out behind it.
+        ShaderEffectSource {
+            anchors.fill: parent
+            sourceItem: preview.colours
+            live: true
+            textureSize: Qt.size(320, 240)
+            smooth: true
+            opacity: page.arrive
+        }
+        Rectangle {
+            anchors.fill: parent
+            color: root.veilColor
+            opacity: root.dark ? 0.56 : 0.74
+            Behavior on opacity { NumberAnimation { duration: 280; easing.type: Easing.InOutQuad } }
+        }
+        MouseArea { anchors.fill: parent; hoverEnabled: true; onPressed: root.keyRow = -1 }
     }
 
     Item {
         id: page
         anchors.fill: parent
         opacity: 0
-        property real rise: 30
-        transform: Translate { y: page.rise }
+        // The preview grows into place while the panel follows from the side.
+        property real arrive: 0
 
         SequentialAnimation {
             running: true
-            PauseAnimation { duration: 120 }
+            PauseAnimation { duration: 140 }
             ParallelAnimation {
-                NumberAnimation { target: page; property: "opacity"; to: 1; duration: 640; easing.type: Easing.BezierSpline; easing.bezierCurve: [0.16, 1, 0.3, 1, 1, 1] }
-                NumberAnimation { target: page; property: "rise"; to: 0; duration: 640; easing.type: Easing.BezierSpline; easing.bezierCurve: [0.16, 1, 0.3, 1, 1, 1] }
+                NumberAnimation { target: page; property: "opacity"; to: 1; duration: 520; easing.type: Easing.OutCubic }
+                NumberAnimation { target: page; property: "arrive"; to: 1; duration: 900; easing.type: Easing.BezierSpline; easing.bezierCurve: [0.16, 1, 0.3, 1, 1, 1] }
             }
         }
 
-        // Back button (top left), shown after the first step.
-        SetupGlassButton {
-            id: backButton
-            x: (root.width - root.contentWidth) * 0.5 - 4
-            y: root.headerTop
-            width: 44
-            height: 44
-            backdrop: scroller
-            enabled: root.step > 0 && !root.completedSetup
-            opacity: root.step > 0 ? 1 : 0
-            visible: opacity > 0.01
-            Behavior on opacity { NumberAnimation { duration: 220 } }
-            onClicked: root.go(-1)
-
-            SetupIcon {
-                anchors.centerIn: parent
-                anchors.horizontalCenterOffset: -1
-                width: 20
-                height: 20
-                name: "back"
-                strokeWidth: 2.8
-                color: root.inkColor
-            }
+        SetupPreview {
+            id: preview
+            x: root.sideMargin
+            y: root.topInset
+            width: root.wide ? root.panelX - x - Math.max(32, root.width * 0.045) : root.width - 2 * root.sideMargin
+            height: root.wide ? root.height - 2 * root.topInset : Math.min(root.height * 0.4, root.width * 0.8)
+            scale: 0.88 + 0.12 * page.arrive
+            theme: root.theme
+            uiStyle: root.uiStyle
+            dark: root.dark
+            liquidGlass: root.liquidGlass
+            glassAppearance: root.glassAppearance
+            fontFamily: root.resolveFont(root.fontId)
+            fontWeight: root.lyricsWeight
+            lineBlur: root.lineBlur
+            lineScale: root.lineScale
+            animatedCovers: root.animatedCovers
+            bleedArtwork: root.bleedArtwork
+            backdropPulse: root.backdropPulse
+            showMenu: root.currentStep === "look" && !root.completedSetup
+            showPulse: root.currentStep === "artwork"
+            showApps: root.currentStep === "source"
+            apps: root.sourceOptions.slice(1).map(option => option.value)
+            app: root.sourceId
         }
 
-        Flickable {
-            id: scroller
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: backButton.bottom
-            anchors.topMargin: 14
-            anchors.bottom: footer.top
-            anchors.bottomMargin: 12
-            contentWidth: width
-            contentHeight: stepContent.height + 12
-            boundsBehavior: Flickable.StopAtBounds
-            interactive: contentHeight > height + 0.5
-            clip: true
-
-            Item {
-                id: stepContent
-                x: (scroller.width - root.contentWidth) * 0.5
-                width: root.contentWidth
-                height: stepColumn.implicitHeight
-                enabled: !root.changing
-                property real slide: 0
-                transform: Translate { x: stepContent.slide }
-
-                SequentialAnimation {
-                    id: stepTransition
-                    property int direction: 1
-                    ParallelAnimation {
-                        NumberAnimation { target: stepContent; property: "opacity"; to: 0; duration: 170; easing.type: Easing.InCubic }
-                        NumberAnimation { target: stepContent; property: "slide"; to: -stepTransition.direction * 40; duration: 170; easing.type: Easing.InCubic }
-                    }
-                    ScriptAction {
-                        script: {
-                            root.step += stepTransition.direction
-                            scroller.contentY = 0
-                            stepContent.slide = stepTransition.direction * 40
-                        }
-                    }
-                    ParallelAnimation {
-                        NumberAnimation { target: stepContent; property: "opacity"; to: 1; duration: 420; easing.type: Easing.BezierSpline; easing.bezierCurve: [0.16, 1, 0.3, 1, 1, 1] }
-                        NumberAnimation { target: stepContent; property: "slide"; to: 0; duration: 420; easing.type: Easing.BezierSpline; easing.bezierCurve: [0.16, 1, 0.3, 1, 1, 1] }
-                    }
-                    onFinished: root.changing = false
-                }
-
-                Column {
-                    id: stepColumn
-                    width: parent.width
-                    spacing: 0
-
-                    Text {
-                        width: parent.width
-                        text: root.stepInfo[root.currentStep].title
-                        color: root.inkColor
-                        font.family: root.fontFamily
-                        font.pixelSize: 30
-                        font.weight: Font.Bold
-                        font.letterSpacing: -0.6
-                        wrapMode: Text.WordWrap
-                        Behavior on color { ColorAnimation { duration: 260 } }
-                    }
-
-                    Item { width: 1; height: 6 }
-
-                    Text {
-                        width: parent.width
-                        text: root.stepInfo[root.currentStep].description
-                        color: root.secondaryInk
-                        font.family: root.fontFamily
-                        font.pixelSize: 17
-                        font.letterSpacing: -0.3
-                        lineHeight: 1.18
-                        wrapMode: Text.WordWrap
-                    }
-
-                    Item { width: 1; height: 26 }
-
-                    Loader {
-                        width: parent.width
-                        sourceComponent: ({ style: styleStep, appearance: appearanceStep, glass: glassStep, font: fontStep, effects: effectsStep })[root.currentStep]
-                    }
-                }
-            }
-        }
-
-        // Full-width Continue button
         Item {
-            id: footer
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: parent.bottom
-            anchors.bottomMargin: Math.max(28, root.height * 0.04)
-            width: root.contentWidth
-            height: 54
+            id: panel
+            x: root.panelX + (root.wide ? 46 * (1 - page.arrive) : 0)
+            y: root.wide ? root.topInset : preview.y + preview.height + 18 + 30 * (1 - page.arrive)
+            width: root.panelWidth
+            height: (root.height - y - (root.wide ? root.topInset : Math.max(20, root.height * 0.03))) / root.panelScale
+            scale: root.panelScale
+            transformOrigin: Item.TopLeft
 
-            SetupGlassButton {
-                id: continueButton
-                anchors.fill: parent
-                backdrop: scroller
-                tint: root.dark ? [0.02, 0.48, 1.0, 0.82] : [0.0, 0.478, 1.0, 0.86]
-                fallbackColor: root.accentColor
-                enabled: !root.completedSetup
-                opacity: root.completedSetup ? 0.6 : 1
-                onClicked: root.next()
+            // Everything between the top and the button; centred when there is room.
+            Flickable {
+                id: scroller
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.bottom: footer.top
+                anchors.bottomMargin: 16
+                contentWidth: width
+                contentHeight: Math.max(height, stepContent.height)
+                boundsBehavior: Flickable.StopAtBounds
+                interactive: stepContent.height > height + 0.5
+                clip: interactive
 
-                Text {
-                    anchors.centerIn: parent
-                    text: root.completedSetup ? "Opening…"
-                        : root.step === root.stepIds.length - 1 ? "Start Listening" : "Continue"
-                    color: "#ffffff"
-                    font.family: root.fontFamily
-                    font.pixelSize: 17
-                    font.weight: Font.DemiBold
-                    font.letterSpacing: -0.4
-                }
-            }
-        }
-    }
+                Item {
+                    id: stepContent
+                    width: parent.width
+                    y: root.wide ? Math.max(0, (scroller.height - height) / 2) : 0
+                    height: stepColumn.implicitHeight
+                    enabled: !root.changing
+                    property real slide: 0
+                    transform: Translate { x: stepContent.slide }
 
-    // --- Step 1: interface style, 2x2 tiles ---
-    Component {
-        id: styleStep
-        Grid {
-            id: grid
-            columns: 2
-            spacing: 12
-            readonly property real tileW: (width - spacing) / 2
-
-            Repeater {
-                model: root.styleOptions
-                delegate: Rectangle {
-                    id: tile
-                    required property var modelData
-                    readonly property bool selected: root.uiStyle === modelData.value
-                    width: grid.tileW
-                    height: 132
-                    radius: 22
-                    color: root.groupBgColor
-                    border.width: selected ? 2.5 : 0
-                    border.color: root.accentColor
-                    scale: tileMouse.pressed ? 0.97 : 1
-                    antialiasing: true
-                    Behavior on scale { NumberAnimation { duration: 140 } }
-
-                    SetupIcon {
-                        x: 16
-                        y: 16
-                        width: 34
-                        height: 34
-                        strokeWidth: 1.9
-                        name: tile.modelData.icon
-                        color: tile.selected ? root.accentColor : root.inkColor
-                    }
-
-                    RadioBadge {
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        anchors.margins: 14
-                        checked: tile.selected
+                    SequentialAnimation {
+                        id: stepTransition
+                        property int direction: 1
+                        ParallelAnimation {
+                            NumberAnimation { target: stepContent; property: "opacity"; to: 0; duration: 150; easing.type: Easing.InCubic }
+                            NumberAnimation { target: stepContent; property: "slide"; to: -stepTransition.direction * 28; duration: 150; easing.type: Easing.InCubic }
+                        }
+                        ScriptAction {
+                            script: {
+                                root.step += stepTransition.direction
+                                root.keyRow = -1
+                                scroller.contentY = 0
+                                stepContent.slide = stepTransition.direction * 28
+                            }
+                        }
+                        ParallelAnimation {
+                            NumberAnimation { target: stepContent; property: "opacity"; to: 1; duration: 420; easing.type: Easing.OutCubic }
+                            NumberAnimation { target: stepContent; property: "slide"; to: 0; duration: 520; easing.type: Easing.BezierSpline; easing.bezierCurve: [0.16, 1, 0.3, 1, 1, 1] }
+                        }
+                        onFinished: root.changing = false
                     }
 
                     Column {
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        anchors.margins: 16
-                        spacing: 2
+                        id: stepColumn
+                        width: parent.width
+
                         Text {
                             width: parent.width
-                            text: tile.modelData.label
+                            text: root.stepInfo[root.currentStep].title
                             color: root.inkColor
                             font.family: root.fontFamily
-                            font.pixelSize: 17
-                            font.weight: Font.DemiBold
-                            font.letterSpacing: -0.4
+                            font.pixelSize: root.wide ? 38 : 30
+                            font.weight: Font.Bold
+                            font.letterSpacing: -0.9
+                            wrapMode: Text.WordWrap
                         }
-                        Text {
+                        Item { width: 1; height: 8 }
+                        InkText {
                             width: parent.width
-                            text: tile.modelData.detail
+                            text: root.stepInfo[root.currentStep].description
                             color: root.secondaryInk
                             font.family: root.fontFamily
-                            font.pixelSize: 13
+                            font.pixelSize: 17
+                            font.letterSpacing: -0.3
+                            lineHeight: 1.15
                             wrapMode: Text.WordWrap
-                            maximumLineCount: 2
-                            elide: Text.ElideRight
                         }
-                    }
-
-                    MouseArea {
-                        id: tileMouse
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: root.uiStyle = tile.modelData.value
-                    }
-                }
-            }
-        }
-    }
-
-    // --- Step 2: appearance, two phone previews with radio badges ---
-    Component {
-        id: appearanceStep
-        Rectangle {
-            id: appearanceCard
-            height: 330
-            radius: 26
-            color: root.groupBgColor
-            Behavior on color { ColorAnimation { duration: 260 } }
-
-            Row {
-                anchors.centerIn: parent
-                spacing: Math.min(56, appearanceCard.width * 0.12)
-
-                Repeater {
-                    model: [ { value: "light", label: "Light" }, { value: "dark", label: "Dark" } ]
-                    delegate: Column {
-                        id: choice
-                        required property var modelData
-                        readonly property bool selected: root.appearance === modelData.value
-                        readonly property bool isDark: modelData.value === "dark"
-                        spacing: 12
-
-                        // Mini player mockup
-                        Rectangle {
-                            id: phone
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            width: 112
-                            height: 222
-                            radius: 24
-                            color: choice.isDark ? "#000000" : "#f2f2f7"
-                            border.width: choice.isDark ? 1.5 : 1
-                            border.color: choice.isDark ? "#48484a" : "#d1d1d6"
-                            scale: phoneMouse.pressed ? 0.96 : 1
-                            antialiasing: true
-                            Behavior on scale { NumberAnimation { duration: 140 } }
-
-                            Rectangle {
-                                x: 14; y: 22
-                                width: 34; height: 34; radius: 7
-                                gradient: Gradient {
-                                    GradientStop { position: 0; color: "#ff6b8b" }
-                                    GradientStop { position: 1; color: "#7b5cff" }
-                                }
-                            }
-                            Rectangle { x: 54; y: 28; width: 44; height: 6; radius: 3; color: choice.isDark ? "#ffffff" : "#1c1c1e" }
-                            Rectangle { x: 54; y: 40; width: 30; height: 5; radius: 2.5; color: choice.isDark ? "#66ffffff" : "#668e8e93" }
-                            Column {
-                                x: 14; y: 76
-                                spacing: 9
-                                Repeater {
-                                    model: [78, 64, 82, 50]
-                                    Rectangle {
-                                        required property int modelData
-                                        required property int index
-                                        width: modelData; height: 8; radius: 4
-                                        color: choice.isDark ? (index === 1 ? "#ffffff" : "#40ffffff")
-                                                             : (index === 1 ? "#1c1c1e" : "#331c1c1e")
-                                    }
-                                }
-                            }
-                            Rectangle {
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                y: 172
-                                width: 84; height: 26; radius: 13
-                                color: choice.isDark ? "#2c2c2e" : "#ffffff"
-                                border.width: choice.isDark ? 0 : 0.5
-                                border.color: "#d1d1d6"
-                                Row {
-                                    anchors.centerIn: parent
-                                    spacing: 14
-                                    Repeater {
-                                        model: 3
-                                        Rectangle {
-                                            required property int index
-                                            width: index === 1 ? 9 : 7; height: width; radius: width / 2
-                                            anchors.verticalCenter: parent ? parent.verticalCenter : undefined
-                                            color: choice.isDark ? "#ffffff" : "#1c1c1e"
-                                        }
-                                    }
-                                }
-                            }
-
-                            MouseArea {
-                                id: phoneMouse
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.appearance = choice.modelData.value
-                            }
-                        }
-
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: choice.modelData.label
-                            color: root.inkColor
-                            font.family: root.fontFamily
-                            font.pixelSize: 15
-                            font.weight: Font.Medium
-                        }
-
-                        RadioBadge {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            checked: choice.selected
-                            MouseArea {
-                                anchors.fill: parent
-                                anchors.margins: -8
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.appearance = choice.modelData.value
-                            }
+                        Item { width: 1; height: root.wide ? 28 : 18 }
+                        Loader {
+                            width: parent.width
+                            sourceComponent: ({ style: styleStep, look: lookStep, lyrics: lyricsStep, artwork: artworkStep, source: sourceStep })[root.currentStep]
                         }
                     }
                 }
             }
-        }
-    }
 
-    // --- Step 3: Liquid Glass, copied from the Settings Liquid Glass page ---
-    Component {
-        id: glassStep
-        Column {
-            spacing: 16
-
-            // Scrollable Apple Park photo feed with floating interactive Liquid Glass controls
             Item {
-                id: glassPreviewWrapper
-                width: parent.width
-                height: 376
+                id: footer
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 52
+                // Makes room for the back button after the first step.
+                property real back: root.step > 0 ? 1 : 0
+                Behavior on back { NumberAnimation { duration: 460; easing.type: Easing.BezierSpline; easing.bezierCurve: [0.22, 1, 0.36, 1, 1, 1] } }
+
+                SetupGlassButton {
+                    width: parent.height
+                    height: parent.height
+                    backdrop: scene
+                    enabled: root.step > 0 && !root.completedSetup
+                    opacity: footer.back
+                    visible: opacity > 0.01
+                    onClicked: root.go(-1)
+                    SetupIcon {
+                        anchors.centerIn: parent
+                        anchors.horizontalCenterOffset: -1
+                        width: 21
+                        height: 21
+                        name: "back"
+                        strokeWidth: 2.8
+                        color: root.inkColor
+                    }
+                }
 
                 Rectangle {
-                    id: glassPreviewMask
-                    anchors.fill: glassPreviewCard
-                    radius: 34
-                    color: "white"
+                    id: continueButton
+                    x: footer.back * (footer.height + 10)
+                    width: parent.width - x
+                    height: parent.height
+                    radius: height / 2
+                    color: root.inkColor
+                    opacity: root.completedSetup ? 0.6 : 1
+                    scale: continueMouse.pressed ? 0.97 : 1
                     antialiasing: true
-                    visible: false
-                    layer.enabled: true
-                    layer.smooth: true
-                }
+                    Behavior on scale { NumberAnimation { duration: 260; easing.type: Easing.OutBack } }
 
-                Item {
-                    id: glassPreviewCard
+                    Text {
+                        anchors.centerIn: parent
+                        text: root.completedSetup ? "Opening…"
+                            : root.step === root.stepIds.length - 1 ? "Start Listening" : "Continue"
+                        color: Qt.rgba(1 - root.inkColor.r, 1 - root.inkColor.g, 1 - root.inkColor.b, 1)
+                        font.family: root.fontFamily
+                        font.pixelSize: 17
+                        font.weight: Font.DemiBold
+                        font.letterSpacing: -0.4
+                    }
+                    MouseArea {
+                        id: continueMouse
+                        anchors.fill: parent
+                        enabled: !root.completedSetup
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.next()
+                    }
+                }
+            }
+        }
+    }
+
+    // --- Layout ---
+    Component {
+        id: styleStep
+        Column {
+            id: styleList
+            spacing: 8
+            Repeater {
+                model: root.styleOptions
+                OptionCard {
+                    id: styleCard
+                    required property var modelData
+                    width: styleList.width
+                    label: modelData.label
+                    detail: modelData.detail
+                    selected: root.uiStyle === modelData.value
+                    onPicked: root.uiStyle = modelData.value
+                    SetupIcon {
+                        anchors.centerIn: parent
+                        width: 30
+                        height: 30
+                        strokeWidth: 2
+                        name: styleCard.modelData.icon
+                        color: root.inkColor
+                    }
+                }
+            }
+        }
+    }
+
+    readonly property var appearances: [
+        { value: "light", label: "Light", icon: "sun" },
+        { value: "dark", label: "Dark", icon: "moon" }
+    ]
+    Component {
+        id: appearanceIcon
+        SetupIcon {
+            property var tabData: null
+            property color tint: "#ffffff"
+            width: 24
+            height: 24
+            name: tabData ? tabData.icon : ""
+            strokeWidth: 2.6
+            color: tint
+        }
+    }
+
+    // --- Look: light or dark, clear or tinted ---
+    Component {
+        id: lookStep
+        Column {
+            spacing: 10
+
+            SetupTabs {
+                width: parent.width
+                height: 60
+                options: root.appearances
+                symbol: appearanceIcon
+                current: root.dark ? 1 : 0
+                onPicked: function (value) { root.appearance = value }
+            }
+
+            Item { width: 1; height: 12 }
+            Caption { text: "Liquid Glass, from clear to tinted" }
+
+            Item {
+                width: parent.width
+                height: 56
+                enabled: root.liquidGlass
+                opacity: root.liquidGlass ? 1.0 : 0.42
+
+                Rectangle {
+                    id: glassSliderCapsule
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.leftMargin: 0
                     anchors.rightMargin: 0
-                    height: 376
-                    layer.enabled: true
-                    layer.smooth: true
-                    layer.effect: MultiEffect {
-                        maskEnabled: true
-                        maskSource: glassPreviewMask
-                        maskThresholdMin: 0.5
-                        maskSpreadAtMin: 1.0
+                    height: 56
+                    radius: 22
+                    color: root.cardColor
+                    antialiasing: true
+
+                    property real lastGlassValue: root.glassAppearance
+
+                    function triggerClearBounce() {
+                        clearBackBounce.restart()
+                        clearFrontBounce.restart()
                     }
 
-                    // Backdrop container sampled by the floating Liquid Glass controls
-                    Item {
-                        id: previewBackdrop
-                        anchors.fill: parent
-
-                        Rectangle {
-                            anchors.fill: parent
-                            color: root.groupBgColor
-                        }
-
-                        Flickable {
-                            id: previewFeed
-                            anchors.fill: parent
-                            clip: true
-                            boundsBehavior: Flickable.DragAndOvershootBounds
-                            flickableDirection: Flickable.VerticalFlick
-                            contentWidth: width
-                            contentHeight: previewFeedCol.implicitHeight
-                            readonly property real initialScrollY: 0
-                            contentY: initialScrollY
-
-                            Column {
-                                id: previewFeedCol
-                                width: previewFeed.width
-                                bottomPadding: 92
-                                spacing: 20
-
-                                // Full-bleed Apple Park hero photo + Welcome header
-                                Column {
-                                    width: previewFeedCol.width
-                                    spacing: 16
-
-                                    Image {
-                                        width: parent.width
-                                        height: 318
-                                        source: "qrc:/shared/preview/apple-park.jpg"
-                                        fillMode: Image.PreserveAspectCrop
-                                        smooth: true
-                                        mipmap: true
-                                        asynchronous: true
-                                    }
-
-                                    Column {
-                                        width: parent.width - 32
-                                        anchors.horizontalCenter: parent.horizontalCenter
-                                        spacing: 2
-
-                                        Text {
-                                            width: parent.width
-                                            text: "Welcome to Apple Park"
-                                            color: root.inkColor
-                                            font.family: root.fontFamily
-                                            font.pixelSize: 25
-                                            font.weight: Font.Bold
-                                            font.letterSpacing: -0.5
-                                        }
-
-                                        Text {
-                                            width: parent.width
-                                            text: "Cupertino, California"
-                                            color: root.inkColor
-                                            opacity: 0.52
-                                            font.family: root.fontFamily
-                                            font.pixelSize: 22
-                                            font.weight: Font.DemiBold
-                                            font.letterSpacing: -0.4
-                                            bottomPadding: 10
-                                        }
-
-                                        Text {
-                                            width: parent.width
-                                            text: "Learn about the design and history of Apple Park, and discover its unique nature and beauty."
-                                            color: root.inkColor
-                                            opacity: 0.90
-                                            font.family: root.fontFamily
-                                            font.pixelSize: 15
-                                            font.weight: Font.Medium
-                                            lineHeight: 1.24
-                                            wrapMode: Text.WordWrap
-                                        }
-                                    }
-                                }
-
-                                // Inset Apple Park story cards matching the feed order
-                                Repeater {
-                                    model: [
-                                        {
-                                            image: "qrc:/shared/preview/architecture.jpg",
-                                            title: "The Architecture",
-                                            body: "Apple Park was made for walking and exploring. The innovative design elements emphasize openness and connection to nature."
-                                        },
-                                        {
-                                            image: "qrc:/shared/preview/pond.jpg",
-                                            title: "The Pond",
-                                            body: "With gently lapping waves and a surrounding of trees, it’s one of the most serene spots on campus."
-                                        },
-                                        {
-                                            image: "qrc:/shared/preview/rainbow.jpg",
-                                            title: "The Rainbow",
-                                            body: "One of the most iconic features of Apple Park, the Rainbow brings much joy to all who experience it."
-                                        }
-                                    ]
-
-                                    Column {
-                                        id: previewStory
-                                        required property var modelData
-                                        required property int index
-                                        width: previewFeedCol.width
-                                        spacing: 14
-
-                                        Item {
-                                            width: parent.width - 32
-                                            height: 214
-                                            anchors.horizontalCenter: parent.horizontalCenter
-
-                                            Rectangle {
-                                                id: storyPhotoMask
-                                                anchors.fill: parent
-                                                radius: 22
-                                                color: "white"
-                                                antialiasing: true
-                                                visible: false
-                                                layer.enabled: true
-                                                layer.smooth: true
-                                            }
-
-                                            Image {
-                                                anchors.fill: parent
-                                                source: previewStory.modelData.image
-                                                fillMode: Image.PreserveAspectCrop
-                                                smooth: true
-                                                mipmap: true
-                                                asynchronous: true
-                                                layer.enabled: true
-                                                layer.smooth: true
-                                                layer.effect: MultiEffect {
-                                                    maskEnabled: true
-                                                    maskSource: storyPhotoMask
-                                                    maskThresholdMin: 0.5
-                                                    maskSpreadAtMin: 1.0
-                                                }
-                                            }
-                                        }
-
-                                        Column {
-                                            width: parent.width - 32
-                                            anchors.horizontalCenter: parent.horizontalCenter
-                                            spacing: 5
-
-                                            Text {
-                                                width: parent.width
-                                                text: previewStory.modelData.title
-                                                color: root.inkColor
-                                                font.family: root.fontFamily
-                                                font.pixelSize: 19
-                                                font.weight: Font.Bold
-                                                font.letterSpacing: -0.3
-                                            }
-
-                                            Text {
-                                                width: parent.width
-                                                text: previewStory.modelData.body
-                                                color: root.inkColor
-                                                opacity: 0.90
-                                                font.family: root.fontFamily
-                                                font.pixelSize: 15
-                                                font.weight: Font.Medium
-                                                lineHeight: 1.24
-                                                wrapMode: Text.WordWrap
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Subtle right-edge scroll indicator inside the preview card
-                        Rectangle {
-                            readonly property real trackTop: 28
-                            readonly property real trackH: Math.max(1, parent.height - 56)
-                            readonly property real ratio: Math.min(1.0, Math.max(0.08, previewFeed.visibleArea.heightRatio))
-                            readonly property real pos: Math.min(1.0 - ratio, Math.max(0.0, previewFeed.visibleArea.yPosition))
-                            anchors.right: parent.right
-                            anchors.rightMargin: 5
-                            y: trackTop + pos * trackH
-                            width: 3
-                            height: Math.max(24, ratio * trackH)
-                            radius: 1.5
-                            color: root.inkColor
-                            opacity: previewFeed.moving ? 0.45 : (previewFeed.contentY > 2 ? 0.24 : 0.0)
-                            Behavior on opacity { NumberAnimation { duration: 180 } }
-                        }
+                    function triggerTintedBounce() {
+                        tintedBackBounce.restart()
+                        tintedFrontBounce.restart()
                     }
 
-                    // Floating bottom Liquid Glass filter button + Search pill
+                    function commitGlassValue(frac, forceBounce) {
+                        const snapped = Math.round(Math.max(0.0, Math.min(1.0, frac)) * 20.0) / 20.0
+                        if (snapped <= 0.0005 && (lastGlassValue > 0.0005 || forceBounce))
+                            triggerClearBounce()
+                        else if (snapped >= 0.9995 && (lastGlassValue < 0.9995 || forceBounce))
+                            triggerTintedBounce()
+                        lastGlassValue = snapped
+                        root.glassAppearance = snapped
+                    }
+
+                    // Clear icon (SF Symbol: capsule.on.rectangle — 2-layer staggered bounce)
                     Item {
-                        id: previewFloatingBar
+                        id: clearIconBtn
                         anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.leftMargin: 22
-                        anchors.rightMargin: 22
-                        anchors.bottom: parent.bottom
-                        anchors.bottomMargin: 20
-                        height: 48
+                        anchors.leftMargin: 16
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 24
+                        height: 24
 
-                        // Circular Liquid Glass filter button (SF Symbol: line.3.horizontal.decrease)
                         Item {
-                            id: previewFilterBtn
-                            width: 48
-                            height: 48
-                            anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-
-                            transform: [
-                                Scale {
-                                    origin.x: previewFilterBtn.width * 0.5
-                                    origin.y: previewFilterBtn.height * 0.5
-                                    xScale: root.liquidGlass ? previewFilterGlass.hostScaleX : (previewFilterMouse.pressed ? 0.95 : 1.0)
-                                    yScale: root.liquidGlass ? previewFilterGlass.hostScaleY : (previewFilterMouse.pressed ? 0.95 : 1.0)
-                                },
-                                Translate {
-                                    x: root.liquidGlass ? previewFilterGlass.hostTx : 0
-                                    y: root.liquidGlass ? previewFilterGlass.hostTy : 0
-                                }
-                            ]
-
-                            SoftShadow {
-                                anchors.fill: parent
-                                offsetY: 6
-                                radius: 24
-                                blur: 20
-                                spread: 0
-                                color: "#38000000"
-                            }
-
-                            LiquidGlassView {
-                                id: previewFilterGlass
-                                anchors.fill: parent
-                                visible: root.liquidGlass
-                                backdropSource: previewBackdrop
-                                material: "regular"
-                                dark: root.dark
-                                glassAppearance: root.glassAppearance
-                                cornerRadius: 24
-                                capturePad: 20
-                                pressScaleAmount: 0.10
-                                pressTranslateAmount: 9.0
-                                pressGrowPx: 6.0
-                                liveCapture: root.currentStep === "glass"
-                            }
-
-                            Rectangle {
-                                anchors.fill: parent
-                                visible: !root.liquidGlass
-                                radius: 24
-                                color: root.dark ? "#cc242428" : "#d9f6f6fa"
-                                border.width: 1
-                                border.color: root.dark ? "#29ffffff" : "#24000000"
-                                antialiasing: true
-                            }
+                            anchors.centerIn: parent
+                            width: 21
+                            height: 17
+                            opacity: root.glassAppearance <= 0.02 ? 0.88 : 0.52
+                            Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
                             Image {
-                                anchors.centerIn: parent
-                                width: 20
-                                height: 13
-                                source: "qrc:/shared/icons/sf-filter.svg"
+                                id: clearBackLayer
+                                anchors.fill: parent
+                                source: "qrc:/shared/icons/sf-glass-clear-back.svg"
                                 fillMode: Image.PreserveAspectFit
                                 smooth: true
                                 mipmap: true
-                                sourceSize.width: 60
-                                sourceSize.height: 40
+                                sourceSize.width: 64
+                                sourceSize.height: 52
+                                transformOrigin: Item.Center
                                 layer.enabled: !root.dark
                                 layer.smooth: true
                                 layer.effect: MultiEffect {
                                     colorization: 1.0
                                     colorizationColor: root.inkColor
                                 }
+
+                                SequentialAnimation {
+                                    id: clearBackBounce
+                                    NumberAnimation { target: clearBackLayer; property: "scale"; to: 1.2; duration: 200; easing.type: Easing.InOutQuad }
+                                    NumberAnimation { target: clearBackLayer; property: "scale"; to: 0.85; duration: 200; easing.type: Easing.InOutQuad }
+                                    NumberAnimation { target: clearBackLayer; property: "scale"; to: 1.0; duration: 200; easing.type: Easing.InOutQuad }
+                                }
                             }
 
-                            MouseArea {
-                                id: previewFilterMouse
+                            Image {
+                                id: clearFrontLayer
                                 anchors.fill: parent
-                                preventStealing: true
-                                cursorShape: Qt.PointingHandCursor
-                                onPressed: function (ev) {
-                                    if (!root.liquidGlass) return
-                                    const g = mapToItem(glassPreviewCard, ev.x, ev.y)
-                                    previewFilterGlass.beginPress(g.x, g.y, ev.x, ev.y)
+                                source: "qrc:/shared/icons/sf-glass-clear-front.svg"
+                                fillMode: Image.PreserveAspectFit
+                                smooth: true
+                                mipmap: true
+                                sourceSize.width: 64
+                                sourceSize.height: 52
+                                transformOrigin: Item.Center
+                                layer.enabled: !root.dark
+                                layer.smooth: true
+                                layer.effect: MultiEffect {
+                                    colorization: 1.0
+                                    colorizationColor: root.inkColor
                                 }
-                                onPositionChanged: function (ev) {
-                                    if (!pressed || !root.liquidGlass) return
-                                    const g = mapToItem(glassPreviewCard, ev.x, ev.y)
-                                    previewFilterGlass.updatePress(g.x, g.y, ev.x, ev.y)
+
+                                SequentialAnimation {
+                                    id: clearFrontBounce
+                                    PauseAnimation { duration: 75 }
+                                    NumberAnimation { target: clearFrontLayer; property: "scale"; to: 1.2; duration: 200; easing.type: Easing.InOutQuad }
+                                    NumberAnimation { target: clearFrontLayer; property: "scale"; to: 0.85; duration: 200; easing.type: Easing.InOutQuad }
+                                    NumberAnimation { target: clearFrontLayer; property: "scale"; to: 1.0; duration: 200; easing.type: Easing.InOutQuad }
                                 }
-                                onReleased: if (root.liquidGlass) previewFilterGlass.endPress()
-                                onCanceled: if (root.liquidGlass) previewFilterGlass.endPress()
                             }
                         }
 
-                        // Pill Liquid Glass Search bar (SF Symbol: magnifyingglass)
-                        Item {
-                            id: previewSearchBtn
-                            anchors.left: previewFilterBtn.right
-                            anchors.leftMargin: 12
-                            anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            height: 48
+                        MouseArea {
+                            anchors.fill: parent
+                            anchors.margins: -6
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: glassSliderCapsule.commitGlassValue(0.0, true)
+                        }
+                    }
 
-                            transform: [
-                                Scale {
-                                    origin.x: previewSearchBtn.width * 0.5
-                                    origin.y: previewSearchBtn.height * 0.5
-                                    xScale: root.liquidGlass ? previewSearchGlass.hostScaleX : (previewSearchMouse.pressed ? 0.97 : 1.0)
-                                    yScale: root.liquidGlass ? previewSearchGlass.hostScaleY : (previewSearchMouse.pressed ? 0.97 : 1.0)
-                                },
-                                Translate {
-                                    x: root.liquidGlass ? previewSearchGlass.hostTx : 0
-                                    y: root.liquidGlass ? previewSearchGlass.hostTy : 0
-                                }
-                            ]
+                    // Subtle detent dots at 0%, 50%, 100% under the slider track
+                    Item {
+                        anchors.left: glassAppearanceSlider.left
+                        anchors.right: glassAppearanceSlider.right
+                        anchors.leftMargin: glassAppearanceSlider.contractedWidth * 0.5
+                        anchors.rightMargin: glassAppearanceSlider.contractedWidth * 0.5
+                        y: glassAppearanceSlider.y + glassAppearanceSlider.height + 2
+                        height: 4
 
-                            SoftShadow {
-                                anchors.fill: parent
-                                offsetY: 6
-                                radius: 24
-                                blur: 20
-                                spread: 0
-                                color: "#38000000"
-                            }
-
-                            LiquidGlassView {
-                                id: previewSearchGlass
-                                anchors.fill: parent
-                                visible: root.liquidGlass
-                                backdropSource: previewBackdrop
-                                material: "regular"
-                                dark: root.dark
-                                glassAppearance: root.glassAppearance
-                                cornerRadius: 24
-                                capturePad: 20
-                                pressScaleAmount: 0.06
-                                pressTranslateAmount: 8.0
-                                pressGrowPx: 8.0
-                                liveCapture: root.currentStep === "glass"
-                            }
-
+                        Repeater {
+                            model: 3
                             Rectangle {
-                                anchors.fill: parent
-                                visible: !root.liquidGlass
-                                radius: 24
-                                color: root.dark ? "#cc242428" : "#d9f6f6fa"
-                                border.width: 1
-                                border.color: root.dark ? "#29ffffff" : "#24000000"
-                                antialiasing: true
-                            }
-
-                            Row {
-                                anchors.left: parent.left
-                                anchors.leftMargin: 15
+                                required property int index
+                                x: (parent.width * (index / 2.0)) - width * 0.5
                                 anchors.verticalCenter: parent.verticalCenter
-                                spacing: 8
-
-                                Image {
-                                    width: 17
-                                    height: 17
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    source: "qrc:/shared/icons/sf-search.svg"
-                                    fillMode: Image.PreserveAspectFit
-                                    smooth: true
-                                    mipmap: true
-                                    sourceSize.width: 52
-                                    sourceSize.height: 52
-                                    layer.enabled: !root.dark
-                                    layer.smooth: true
-                                    layer.effect: MultiEffect {
-                                        colorization: 1.0
-                                        colorizationColor: root.inkColor
-                                    }
-                                }
-
-                                Text {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    text: "Search"
-                                    color: root.inkColor
-                                    opacity: 0.88
-                                    font.family: root.fontFamily
-                                    font.pixelSize: 17
-                                    font.weight: Font.Normal
-                                    font.letterSpacing: -0.2
-                                }
-                            }
-
-                            MouseArea {
-                                id: previewSearchMouse
-                                anchors.fill: parent
-                                preventStealing: true
-                                cursorShape: Qt.PointingHandCursor
-                                onPressed: function (ev) {
-                                    if (!root.liquidGlass) return
-                                    const g = mapToItem(glassPreviewCard, ev.x, ev.y)
-                                    previewSearchGlass.beginPress(g.x, g.y, ev.x, ev.y)
-                                }
-                                onPositionChanged: function (ev) {
-                                    if (!pressed || !root.liquidGlass) return
-                                    const g = mapToItem(glassPreviewCard, ev.x, ev.y)
-                                    previewSearchGlass.updatePress(g.x, g.y, ev.x, ev.y)
-                                }
-                                onReleased: if (root.liquidGlass) previewSearchGlass.endPress()
-                                onCanceled: if (root.liquidGlass) previewSearchGlass.endPress()
+                                width: 3
+                                height: 3
+                                radius: 1.5
+                                color: root.inkColor
+                                opacity: 0.28
                             }
                         }
                     }
-                }
-            }
 
-            // Clear <-> Tinted slider capsule card + caption
-            Column {
-                width: parent.width
-                spacing: 10
+                    LiquidGlassSlider {
+                        id: glassAppearanceSlider
+                        anchors.left: clearIconBtn.right
+                        anchors.leftMargin: 10
+                        anchors.right: tintedIconBtn.left
+                        anchors.rightMargin: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: 28
+                        trackHeight: 6
+                        contractedWidth: 38
+                        contractedHeight: 24
+                        expandedWidth: 56
+                        expandedHeight: 36
+                        wheelEnabled: false
+                        value: root.glassAppearance
+                        liquidGlass: root.liquidGlass
+                        dark: root.dark
+                        cardBgColor: root.solidCardColor
+                        minimumTrackColor: root.sliderTrackColor
+                        maximumTrackColor: root.sliderTrackColor
+                        onMoved: function (frac) {
+                            glassSliderCapsule.commitGlassValue(frac, false)
+                        }
+                    }
 
-                Item {
-                    width: parent.width
-                    height: 60
-                    enabled: root.liquidGlass
-                    opacity: root.liquidGlass ? 1.0 : 0.42
-                    Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-
-                    Rectangle {
-                        id: glassSliderCapsule
-                        anchors.left: parent.left
+                    // Tinted icon (SF Symbol: capsule.on.rectangle.fill — 2-layer staggered bounce)
+                    Item {
+                        id: tintedIconBtn
                         anchors.right: parent.right
-                        anchors.leftMargin: 0
-                        anchors.rightMargin: 0
-                        height: 60
-                        radius: 30
-                        color: root.groupBgColor
-                        antialiasing: true
+                        anchors.rightMargin: 16
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 24
+                        height: 24
 
-                        property real lastGlassValue: root.glassAppearance
-
-                        function triggerClearBounce() {
-                            clearBackBounce.restart()
-                            clearFrontBounce.restart()
-                        }
-
-                        function triggerTintedBounce() {
-                            tintedBackBounce.restart()
-                            tintedFrontBounce.restart()
-                        }
-
-                        function commitGlassValue(frac, forceBounce) {
-                            const snapped = Math.round(Math.max(0.0, Math.min(1.0, frac)) * 20.0) / 20.0
-                            if (snapped <= 0.0005 && (lastGlassValue > 0.0005 || forceBounce))
-                                triggerClearBounce()
-                            else if (snapped >= 0.9995 && (lastGlassValue < 0.9995 || forceBounce))
-                                triggerTintedBounce()
-                            lastGlassValue = snapped
-                            root.glassAppearance = snapped
-                        }
-
-                        // Clear icon (SF Symbol: capsule.on.rectangle — 2-layer staggered bounce)
                         Item {
-                            id: clearIconBtn
-                            anchors.left: parent.left
-                            anchors.leftMargin: 16
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 24
-                            height: 24
+                            anchors.centerIn: parent
+                            width: 22
+                            height: 18
+                            opacity: root.glassAppearance >= 0.98 ? 0.90 : 0.58
+                            Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
-                            Item {
-                                anchors.centerIn: parent
-                                width: 21
-                                height: 17
-                                opacity: root.glassAppearance <= 0.02 ? 0.88 : 0.52
-                                Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-
-                                Image {
-                                    id: clearBackLayer
-                                    anchors.fill: parent
-                                    source: "qrc:/shared/icons/sf-glass-clear-back.svg"
-                                    fillMode: Image.PreserveAspectFit
-                                    smooth: true
-                                    mipmap: true
-                                    sourceSize.width: 64
-                                    sourceSize.height: 52
-                                    transformOrigin: Item.Center
-                                    layer.enabled: !root.dark
-                                    layer.smooth: true
-                                    layer.effect: MultiEffect {
-                                        colorization: 1.0
-                                        colorizationColor: root.inkColor
-                                    }
-
-                                    SequentialAnimation {
-                                        id: clearBackBounce
-                                        NumberAnimation { target: clearBackLayer; property: "scale"; to: 1.2; duration: 200; easing.type: Easing.InOutQuad }
-                                        NumberAnimation { target: clearBackLayer; property: "scale"; to: 0.85; duration: 200; easing.type: Easing.InOutQuad }
-                                        NumberAnimation { target: clearBackLayer; property: "scale"; to: 1.0; duration: 200; easing.type: Easing.InOutQuad }
-                                    }
-                                }
-
-                                Image {
-                                    id: clearFrontLayer
-                                    anchors.fill: parent
-                                    source: "qrc:/shared/icons/sf-glass-clear-front.svg"
-                                    fillMode: Image.PreserveAspectFit
-                                    smooth: true
-                                    mipmap: true
-                                    sourceSize.width: 64
-                                    sourceSize.height: 52
-                                    transformOrigin: Item.Center
-                                    layer.enabled: !root.dark
-                                    layer.smooth: true
-                                    layer.effect: MultiEffect {
-                                        colorization: 1.0
-                                        colorizationColor: root.inkColor
-                                    }
-
-                                    SequentialAnimation {
-                                        id: clearFrontBounce
-                                        PauseAnimation { duration: 75 }
-                                        NumberAnimation { target: clearFrontLayer; property: "scale"; to: 1.2; duration: 200; easing.type: Easing.InOutQuad }
-                                        NumberAnimation { target: clearFrontLayer; property: "scale"; to: 0.85; duration: 200; easing.type: Easing.InOutQuad }
-                                        NumberAnimation { target: clearFrontLayer; property: "scale"; to: 1.0; duration: 200; easing.type: Easing.InOutQuad }
-                                    }
-                                }
-                            }
-
-                            MouseArea {
+                            Image {
+                                id: tintedBackLayer
                                 anchors.fill: parent
-                                anchors.margins: -6
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: glassSliderCapsule.commitGlassValue(0.0, true)
-                            }
-                        }
-
-                        // Subtle detent dots at 0%, 50%, 100% under the slider track
-                        Item {
-                            anchors.left: glassAppearanceSlider.left
-                            anchors.right: glassAppearanceSlider.right
-                            anchors.leftMargin: glassAppearanceSlider.contractedWidth * 0.5
-                            anchors.rightMargin: glassAppearanceSlider.contractedWidth * 0.5
-                            y: glassAppearanceSlider.y + glassAppearanceSlider.height + 2
-                            height: 4
-
-                            Repeater {
-                                model: 3
-                                Rectangle {
-                                    required property int index
-                                    x: (parent.width * (index / 2.0)) - width * 0.5
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 3
-                                    height: 3
-                                    radius: 1.5
-                                    color: root.inkColor
-                                    opacity: 0.28
-                                }
-                            }
-                        }
-
-                        LiquidGlassSlider {
-                            id: glassAppearanceSlider
-                            anchors.left: clearIconBtn.right
-                            anchors.leftMargin: 10
-                            anchors.right: tintedIconBtn.left
-                            anchors.rightMargin: 10
-                            anchors.verticalCenter: parent.verticalCenter
-                            height: 28
-                            trackHeight: 6
-                            contractedWidth: 38
-                            contractedHeight: 24
-                            expandedWidth: 56
-                            expandedHeight: 36
-                            wheelEnabled: false
-                            value: root.glassAppearance
-                            liquidGlass: root.liquidGlass
-                            dark: root.dark
-                            cardBgColor: root.groupBgColor
-                            minimumTrackColor: root.sliderTrackColor
-                            maximumTrackColor: root.sliderTrackColor
-                            onMoved: function (frac) {
-                                glassSliderCapsule.commitGlassValue(frac, false)
-                            }
-                        }
-
-                        // Tinted icon (SF Symbol: capsule.on.rectangle.fill — 2-layer staggered bounce)
-                        Item {
-                            id: tintedIconBtn
-                            anchors.right: parent.right
-                            anchors.rightMargin: 16
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 24
-                            height: 24
-
-                            Item {
-                                anchors.centerIn: parent
-                                width: 22
-                                height: 18
-                                opacity: root.glassAppearance >= 0.98 ? 0.90 : 0.58
-                                Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-
-                                Image {
-                                    id: tintedBackLayer
-                                    anchors.fill: parent
-                                    source: "qrc:/shared/icons/sf-glass-tinted-back.svg"
-                                    fillMode: Image.PreserveAspectFit
-                                    smooth: true
-                                    mipmap: true
-                                    sourceSize.width: 66
-                                    sourceSize.height: 54
-                                    transformOrigin: Item.Center
-                                    layer.enabled: !root.dark
-                                    layer.smooth: true
-                                    layer.effect: MultiEffect {
-                                        colorization: 1.0
-                                        colorizationColor: root.inkColor
-                                    }
-
-                                    SequentialAnimation {
-                                        id: tintedBackBounce
-                                        NumberAnimation { target: tintedBackLayer; property: "scale"; to: 1.2; duration: 200; easing.type: Easing.InOutQuad }
-                                        NumberAnimation { target: tintedBackLayer; property: "scale"; to: 0.85; duration: 200; easing.type: Easing.InOutQuad }
-                                        NumberAnimation { target: tintedBackLayer; property: "scale"; to: 1.0; duration: 200; easing.type: Easing.InOutQuad }
-                                    }
+                                source: "qrc:/shared/icons/sf-glass-tinted-back.svg"
+                                fillMode: Image.PreserveAspectFit
+                                smooth: true
+                                mipmap: true
+                                sourceSize.width: 66
+                                sourceSize.height: 54
+                                transformOrigin: Item.Center
+                                layer.enabled: !root.dark
+                                layer.smooth: true
+                                layer.effect: MultiEffect {
+                                    colorization: 1.0
+                                    colorizationColor: root.inkColor
                                 }
 
-                                Image {
-                                    id: tintedFrontLayer
-                                    anchors.fill: parent
-                                    source: "qrc:/shared/icons/sf-glass-tinted-front.svg"
-                                    fillMode: Image.PreserveAspectFit
-                                    smooth: true
-                                    mipmap: true
-                                    sourceSize.width: 66
-                                    sourceSize.height: 54
-                                    transformOrigin: Item.Center
-                                    layer.enabled: !root.dark
-                                    layer.smooth: true
-                                    layer.effect: MultiEffect {
-                                        colorization: 1.0
-                                        colorizationColor: root.inkColor
-                                    }
-
-                                    SequentialAnimation {
-                                        id: tintedFrontBounce
-                                        PauseAnimation { duration: 75 }
-                                        NumberAnimation { target: tintedFrontLayer; property: "scale"; to: 1.2; duration: 200; easing.type: Easing.InOutQuad }
-                                        NumberAnimation { target: tintedFrontLayer; property: "scale"; to: 0.85; duration: 200; easing.type: Easing.InOutQuad }
-                                        NumberAnimation { target: tintedFrontLayer; property: "scale"; to: 1.0; duration: 200; easing.type: Easing.InOutQuad }
-                                    }
+                                SequentialAnimation {
+                                    id: tintedBackBounce
+                                    NumberAnimation { target: tintedBackLayer; property: "scale"; to: 1.2; duration: 200; easing.type: Easing.InOutQuad }
+                                    NumberAnimation { target: tintedBackLayer; property: "scale"; to: 0.85; duration: 200; easing.type: Easing.InOutQuad }
+                                    NumberAnimation { target: tintedBackLayer; property: "scale"; to: 1.0; duration: 200; easing.type: Easing.InOutQuad }
                                 }
                             }
 
-                            MouseArea {
+                            Image {
+                                id: tintedFrontLayer
                                 anchors.fill: parent
-                                anchors.margins: -6
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: glassSliderCapsule.commitGlassValue(1.0, true)
+                                source: "qrc:/shared/icons/sf-glass-tinted-front.svg"
+                                fillMode: Image.PreserveAspectFit
+                                smooth: true
+                                mipmap: true
+                                sourceSize.width: 66
+                                sourceSize.height: 54
+                                transformOrigin: Item.Center
+                                layer.enabled: !root.dark
+                                layer.smooth: true
+                                layer.effect: MultiEffect {
+                                    colorization: 1.0
+                                    colorizationColor: root.inkColor
+                                }
+
+                                SequentialAnimation {
+                                    id: tintedFrontBounce
+                                    PauseAnimation { duration: 75 }
+                                    NumberAnimation { target: tintedFrontLayer; property: "scale"; to: 1.2; duration: 200; easing.type: Easing.InOutQuad }
+                                    NumberAnimation { target: tintedFrontLayer; property: "scale"; to: 0.85; duration: 200; easing.type: Easing.InOutQuad }
+                                    NumberAnimation { target: tintedFrontLayer; property: "scale"; to: 1.0; duration: 200; easing.type: Easing.InOutQuad }
+                                }
                             }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            anchors.margins: -6
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: glassSliderCapsule.commitGlassValue(1.0, true)
                         }
                     }
                 }
-
-                Text {
-                    width: parent.width
-                    leftPadding: 16
-                    rightPadding: 16
-                    text: "Clear is more transparent and tinted increases opacity, adding contrast to content and controls."
-                    color: root.inkColor
-                    opacity: 0.62
-                    font.family: root.fontFamily
-                    font.pixelSize: 13
-                    lineHeight: 1.24
-                    wrapMode: Text.WordWrap
-                }
             }
-
         }
     }
 
-    // --- Step 4: lyrics font + weight with a live sample ---
+    // --- Lyrics: font, weight and movement ---
     Component {
-        id: fontStep
+        id: lyricsStep
         Column {
-            spacing: 14
-
-            LyricsPreview {
-                width: parent.width
-                height: 270
-                theme: root.theme
-                backdropSource: root.backdropSource
-                running: root.currentStep === "font" && visible
-                fontFamily: root.resolveFont(root.fontId)
-                fontWeight: root.lyricsWeight
-                lineBlur: root.lineBlur
-                lineScale: root.lineScale
-            }
+            spacing: 10
 
             Row {
                 id: fontRow
@@ -1507,40 +1083,41 @@ Item {
 
                 Repeater {
                     model: root.fontOptions
-                    delegate: Rectangle {
+                    Rectangle {
                         id: fontTile
                         required property var modelData
                         readonly property bool selected: root.fontId === modelData.value
                         width: fontRow.tileW
-                        height: 82
-                        radius: 18
-                        color: root.groupBgColor
-                        border.width: selected ? 2.5 : 0
-                        border.color: root.accentColor
+                        height: 78
+                        radius: 20
+                        color: selected ? root.chosenColor : root.cardColor
                         scale: fontMouse.pressed ? 0.95 : 1
                         antialiasing: true
+                        Behavior on color { ColorAnimation { duration: 220 } }
                         Behavior on scale { NumberAnimation { duration: 140 } }
 
                         Column {
                             anchors.centerIn: parent
-                            spacing: 4
+                            spacing: 3
                             Text {
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 text: "Aa"
-                                color: fontTile.selected ? root.accentColor : root.inkColor
+                                // One height for all, or the names below don't line up.
+                                height: 30
+                                verticalAlignment: Text.AlignVCenter
+                                color: root.inkColor
                                 font.family: root.resolveFont(fontTile.modelData.value)
-                                font.pixelSize: 26
-                                font.weight: Font.DemiBold
+                                font.pixelSize: 25
+                                font.weight: Font.Bold
                             }
-                            Text {
+                            InkText {
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 text: fontTile.modelData.label
-                                color: root.secondaryInk
+                                color: fontTile.selected ? root.inkColor : root.secondaryInk
                                 font.family: root.fontFamily
                                 font.pixelSize: 12
                             }
                         }
-
                         MouseArea {
                             id: fontMouse
                             anchors.fill: parent
@@ -1551,105 +1128,104 @@ Item {
                 }
             }
 
-            // Weight: iOS segmented control
-            Rectangle {
-                id: segmented
+            SetupTabs {
                 width: parent.width
-                height: 40
-                radius: 20
-                color: root.groupBgColor
-                readonly property real segW: (width - 6) / root.weightOptions.length
-                readonly property int selectedIndex: {
-                    for (let i = 0; i < root.weightOptions.length; ++i) {
-                        if (Math.abs(root.lyricsWeight - root.weightOptions[i].value) < 50) return i
+                height: 52
+                options: root.weightOptions
+                current: root.indexIn(root.weightOptions, root.nearestWeight())
+                onPicked: function (value) { root.lyricsWeight = value }
+            }
+
+            Rectangle {
+                width: parent.width
+                height: movementRows.height
+                radius: 22
+                color: root.cardColor
+                Column {
+                    id: movementRows
+                    width: parent.width
+                    SwitchItem {
+                        label: "Line blur"
+                        detail: "Soften the lines around the one being sung."
+                        checked: root.lineBlur
+                        onToggled: function (next) { root.lineBlur = next }
                     }
-                    return 2
-                }
-
-                Rectangle {
-                    x: 3 + segmented.selectedIndex * segmented.segW
-                    y: 3
-                    width: segmented.segW
-                    height: parent.height - 6
-                    radius: height / 2
-                    color: root.dark ? "#5a5a5e" : "#ffffff"
-                    border.width: root.dark ? 0 : 0.5
-                    border.color: "#1f000000"
-                    Behavior on x { NumberAnimation { duration: 260; easing.type: Easing.OutBack; easing.overshoot: 0.8 } }
-                }
-
-                Row {
-                    x: 3
-                    Repeater {
-                        model: root.weightOptions
-                        delegate: Item {
-                            id: seg
-                            required property var modelData
-                            width: segmented.segW
-                            height: segmented.height
-                            Text {
-                                anchors.centerIn: parent
-                                text: seg.modelData.label
-                                color: root.inkColor
-                                font.family: root.fontFamily
-                                font.pixelSize: 14
-                                font.weight: seg.modelData.value >= 700 ? Font.DemiBold : Font.Medium
-                            }
-                            MouseArea {
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: root.lyricsWeight = seg.modelData.value
-                            }
-                        }
+                    SwitchItem {
+                        label: "Line scale"
+                        detail: "Enlarge the current line as it plays."
+                        checked: root.lineScale
+                        last: true
+                        onToggled: function (next) { root.lineScale = next }
                     }
                 }
             }
         }
     }
 
-    // --- Step 5: lyrics & artwork effects ---
+    // --- Artwork and background ---
     Component {
-        id: effectsStep
+        id: artworkStep
         Rectangle {
-            height: effectsCol.implicitHeight
-            radius: 26
-            color: root.groupBgColor
+            height: artworkRows.height
+            radius: 22
+            color: root.cardColor
 
             Column {
-                id: effectsCol
+                id: artworkRows
                 width: parent.width
-
                 SwitchItem {
-                    label: "Line blur"
-                    detail: "Soften the lines around the one being sung."
-                    checked: root.lineBlur
-                    onToggled: function (next) { root.lineBlur = next }
-                }
-                SwitchItem {
-                    label: "Line scale"
-                    detail: "Enlarge the current line as it plays."
-                    checked: root.lineScale
-                    onToggled: function (next) { root.lineScale = next }
-                }
-                SwitchItem {
-                    label: "Animated covers"
-                    detail: "Play motion artwork when it’s available."
-                    checked: root.animatedCovers
-                    onToggled: function (next) { root.animatedCovers = next }
-                }
-                SwitchItem {
+                    // Only these two layouts can do it.
+                    visible: root.canBleed
+                    current: root.keyRow >= 0 && root.artworkSwitches[root.keyRow] === "bleedArtwork"
                     label: "Immersive artwork"
-                    detail: "Let the artwork extend into the background."
+                    detail: "Melt the cover into the background."
                     checked: root.bleedArtwork
                     onToggled: function (next) { root.bleedArtwork = next }
                 }
                 SwitchItem {
+                    current: root.keyRow >= 0 && root.artworkSwitches[root.keyRow] === "animatedCovers"
+                    label: "Animated covers"
+                    detail: "Play moving covers when a song has one."
+                    checked: root.animatedCovers
+                    onToggled: function (next) { root.animatedCovers = next }
+                }
+                SwitchItem {
+                    current: root.keyRow >= 0 && root.artworkSwitches[root.keyRow] === "backdropPulse"
                     label: "Backdrop pulse"
                     detail: "Pulse the background with the music."
                     checked: root.backdropPulse
                     last: true
                     onToggled: function (next) { root.backdropPulse = next }
                 }
+            }
+        }
+    }
+
+    // --- Music app ---
+    Component {
+        id: sourceStep
+        Column {
+            id: sourceList
+            spacing: 8
+            Repeater {
+                model: root.sourceOptions
+                OptionCard {
+                    id: sourceCard
+                    required property var modelData
+                    width: sourceList.width
+                    label: modelData.label
+                    detail: modelData.detail
+                    selected: root.sourceId === modelData.value
+                    onPicked: root.sourceId = modelData.value
+                    AppPicture { anchors.fill: parent; app: sourceCard.modelData.value }
+                }
+            }
+            Caption {
+                width: parent.width
+                topPadding: 6
+                visible: root.sourceOptions.length < 2
+                text: "Open your music app and it will show up here."
+                wrapMode: Text.WordWrap
             }
         }
     }

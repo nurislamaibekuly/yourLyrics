@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(yourLyrics VERSION 27.1 LANGUAGES CXX)
+project(yourLyrics VERSION 27.2.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -158,6 +158,7 @@ qt_add_shaders(yourLyrics "amlbg_shaders"
     FILES
         assets/shaders/amlbg_blur.frag
         assets/shaders/amlbg_rotate.frag
+        assets/shaders/blend_text.frag
         assets/shaders/plus_lighter.frag
         assets/shaders/lyrics_blend.frag
         assets/shaders/lyrics_cutout.vert
@@ -169,6 +170,7 @@ qt_add_shaders(yourLyrics "amlbg_shaders"
         assets/shaders/word_sweep.vert
         assets/shaders/word_sweep.frag
         assets/shaders/solarium_glass.frag
+        assets/shaders/tab_lens.frag
         assets/shaders/menu_lens.frag
         assets/shaders/artwork_mask.frag
         assets/shaders/immersive_artwork.frag
@@ -302,6 +304,7 @@ qt_add_resources(yourLyrics "qml_sources"
         qml/solarium/GlassPillSurface.qml
         qml/solarium/LiquidGlassSlider.qml
         qml/solarium/LiquidGlassSwitch.qml
+        qml/solarium/LiquidGlassTabBar.qml
         qml/solarium/LiquidGlassView.qml
         qml/solarium/MenuMorph.js
         qml/solarium/Popover.js
@@ -309,11 +312,15 @@ qt_add_resources(yourLyrics "qml_sources"
         qml/solarium/SolariumMaterials.js
         qml/solarium/SolariumSprings.js
         qml/ui/AlertView.qml
+        qml/ui/AppPicture.qml
+        qml/ui/BlendEffect.qml
+        qml/ui/GlassTabs.qml
         qml/ui/HelloScreen.qml
         qml/ui/HelloInk.qml
         qml/ui/DebugInfo.qml
         qml/ui/DebugStats.qml
         qml/ui/HelloSetup.qml
+        qml/ui/SetupPreview.qml
         qml/ui/LyricsPreview.qml
         qml/ui/LyricsSheet.qml
         qml/ui/SheetGroup.qml

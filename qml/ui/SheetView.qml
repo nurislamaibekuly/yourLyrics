@@ -30,10 +30,24 @@ Item {
     readonly property real fullScreenOpacity: fullScreen ? fullScreenLoader.opacity : 0
     property real springResponse: 0.5
     property real springDamping: 0.9
+    property real presentDelay: 0        // seconds the sheet waits before it starts to rise
+    property real presentWait: 0
+    property alias headerOpacity: headerBar.opacity
+
+    // Optional way to close (response in seconds, 0 = off): the sheet starts slowly and speeds
+    // up as it drops, and the page behind brightens on its own, quicker spring. Opening and
+    // dragging always use the ordinary spring.
+    property real glideResponse: 0
+    property real glideDimResponse: 0.3
+    property bool gliding: false
+    property real glide: 0
+    property real glideDim: 0
+    property real glideVel: 0
+    property real glideDimVel: 0
 
     readonly property bool isOpen: sheetState === "open"
     property string sheetState: "closed" // "closed" | "open" | "closing"
-    readonly property real progress: fullScreen ? 0 : clamp(1.0 - sheetY / Math.max(1.0, sheetHeight), 0.0, 1.0)
+    readonly property real progress: fullScreen ? 0 : gliding ? glideDim : clamp(1.0 - sheetY / Math.max(1.0, sheetHeight), 0.0, 1.0)
 
     // Exposed palette tokens matching .sheetview--standard in sheetview.css
     readonly property bool isDark: sheetTheme !== "light"
@@ -163,6 +177,7 @@ Item {
         }
         sheetState = "open"
         startSpring(0.0, springVel, springResponse, springDamping)
+        presentWait = presentDelay
     }
 
     function dismiss(v0) {
@@ -170,14 +185,67 @@ Item {
         const initV = (v0 !== undefined && isFinite(v0)) ? v0 : 0.0
         console.log("[sheet] dismiss title=" + title + " v0=" + Math.round(initV))
         sheetState = "closing"
-        startSpring(sheetHeight, initV, 0.4, 1.0)
+        if (glideResponse > 0 && sheetY === 0 && !springRunning) {
+            glide = 1
+            glideDim = 1
+            glideVel = 0
+            glideDimVel = 0
+            gliding = true
+            springRunning = true
+        } else {
+            startSpring(sheetHeight, initV, 0.4, 1.0)
+        }
     }
+
+    // Critically damped spring, solved exactly, so the frame rate does not change its path.
+    function criticalStep(x, v, to, response, dt) {
+        const w = (2.0 * Math.PI) / response
+        const d = x - to
+        const b = v + w * d
+        const e = Math.exp(-w * dt)
+        return [to + (d + b * dt) * e, (b - w * (d + b * dt)) * e]
+    }
+
+    function stepGlide(frame) {
+        const dt = Math.min(frame, 0.05)
+        const g = criticalStep(glide, glideVel, 0, glideResponse, dt)
+        const d = criticalStep(glideDim, glideDimVel, 0, glideDimResponse, dt)
+        glide = g[0]
+        glideVel = g[1]
+        glideDim = clamp(d[0], 0, 1)
+        glideDimVel = d[1]
+        if (glide > 0.005) {
+            sheetY = sheetHeight * Math.pow(1.0 - glide, 3)
+            return
+        }
+        glide = 0
+        sheetY = sheetHeight
+        springVel = 0
+        gliding = false
+        settle()
+    }
+
+    function settle() {
+        springRunning = false
+        console.log("[sheet] settled title=" + title + " state=" + sheetState)
+        if (sheetState === "closing") {
+            sheetState = "closed"
+            showingSubPage = false
+            dismissed()
+        } else if (sheetState === "open") {
+            presented()
+        }
+    }
+
+    onDraggingChanged: if (dragging) gliding = false
 
     function startSpring(target, v0, response, damping) {
         springTarget = target
         springVel = v0
         activeResponse = Math.max(0.05, response)
         activeDamping = damping
+        gliding = false
+        presentWait = 0
         springRunning = true
     }
 
@@ -198,7 +266,18 @@ Item {
     FrameAnimation {
         running: root.springRunning
         onTriggered: {
+            if (root.gliding) {
+                root.stepGlide(frameTime)
+                return
+            }
             let dt = Math.min(frameTime, 0.05)
+            if (root.presentWait > 0) {
+                // Building the sheet can make this a long frame, so count it as a short one.
+                const left = root.presentWait - Math.min(dt, 1.0 / 60.0)
+                root.presentWait = Math.max(0, left)
+                if (left > 0) return
+                dt = -left
+            }
             const w = (2.0 * Math.PI) / root.activeResponse
             const k = w * w
             const c = 2.0 * root.activeDamping * w
@@ -216,15 +295,7 @@ Item {
             if (Math.abs(x - to) < 0.3 && Math.abs(v) < 10.0) {
                 root.sheetY = to
                 root.springVel = 0.0
-                root.springRunning = false
-                console.log("[sheet] settled title=" + root.title + " state=" + root.sheetState)
-                if (root.sheetState === "closing") {
-                    root.sheetState = "closed"
-                    root.showingSubPage = false
-                    root.dismissed()
-                } else if (root.sheetState === "open") {
-                    root.presented()
-                }
+                root.settle()
             } else {
                 root.sheetY = x
                 root.springVel = v

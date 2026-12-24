@@ -792,6 +792,8 @@ Item {
                         height: lineItem.height + 40
                         sourceComponent: Item {
                             anchors.fill: parent
+                            // Hand the line back first, or it stays hidden after blur is switched off.
+                            Component.onDestruction: { lineTex.hideSource = false; lineTex.sourceItem = null }
 
                             ShaderEffectSource {
                                 id: lineTex

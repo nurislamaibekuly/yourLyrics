@@ -571,6 +571,8 @@ Window {
         appSettings.animatedCovers = settings.animatedCovers
         appSettings.bleedArtwork = settings.bleedArtwork
         appSettings.backdropPulse = settings.backdropPulse
+        if (settings.source !== undefined)
+            playerBackend.chooseSource(settings.source)
     }
 
     function beginHelloReveal() {
@@ -1453,7 +1455,8 @@ Window {
                             backdropSource: backdrop
                             theme: appTheme
                             appWindow: mainWindow.isAndroid ? null : mainWindow
-                        fontResolver: mainWindow.resolvedFontFamily
+                            fontResolver: mainWindow.resolvedFontFamily
+                            player: playerBackend
                             initialUiStyle: mainWindow.helloInitialUiStyle
                             initialTheme: mainWindow.uiTheme
                             initialLiquidGlass: mainWindow.liquidGlass

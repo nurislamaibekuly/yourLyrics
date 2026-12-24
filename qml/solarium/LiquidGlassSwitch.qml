@@ -4,7 +4,6 @@ import QtQuick
 import QtQuick.Effects
 import "SolariumSprings.js" as Springs
 
-// Qt 6 QML port of src/renderer/solarium/switch.js + thumb.js:
 // 63x28 iOS 26 Liquid Glass toggle switch with hold-and-drag, rubber-band
 // clamping past ends, live edge-toggle, bouncy ThumbMorph spring (expand
 // 0.4s/0.6, contract 0.6s/0.7) overflowing to 58x38.333 refractive glass

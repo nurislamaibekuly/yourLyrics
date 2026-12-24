@@ -19,6 +19,10 @@ Item {
     property bool lineBlur: appSettings.lineBlur
     property bool lineScale: appSettings.lineScale
     property real radius: 26
+    // Only the lyrics, laid out like the player's: for a host with its own window and backdrop.
+    property bool bare: false
+    property string uiStyle: "ios"
+    property real windowWidth: width
     property real clock: 0
 
     // Example word-timed TTML for the lyrics preview (original text).
@@ -101,7 +105,7 @@ Item {
 
     Item {
         anchors.fill: parent
-        layer.enabled: true
+        layer.enabled: !root.bare
         layer.smooth: true
         layer.effect: MultiEffect {
             maskEnabled: true
@@ -112,6 +116,7 @@ Item {
 
         Rectangle {
             anchors.fill: parent
+            visible: !root.bare
             gradient: Gradient {
                 GradientStop { position: 0; color: "#3b2a5c" }
                 GradientStop { position: 1; color: "#1d2c4a" }
@@ -120,27 +125,29 @@ Item {
 
         ShaderEffectSource {
             anchors.fill: parent
-            visible: root.backdropSource !== null
+            visible: !root.bare && root.backdropSource !== null
             sourceItem: root.backdropSource
             live: true
             hideSource: false
         }
 
         LyricsColumn {
-            x: 22
-            y: 18
-            width: parent.width - 44
-            height: parent.height - 18
-            uiStyle: "ios"
+            x: root.bare ? 0 : 22
+            y: root.bare ? 0 : 18
+            width: parent.width - 2 * x
+            height: parent.height - y
+            uiStyle: root.uiStyle
+            shareOnHold: !root.bare
             // No player controls under the card: keep the lower fade open.
             controlsIdle: true
             nowPlaying: previewPlayer
             theme: previewTheme
             engine: previewEngine
-            windowWidth: width
+            windowWidth: root.bare ? root.windowWidth : width
             windowHeight: height
             fontWeight: root.fontWeight
             useLineBlur: root.lineBlur
+            enabled: !root.bare
         }
     }
 }

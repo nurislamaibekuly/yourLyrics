@@ -23,6 +23,7 @@ Item {
     // Set on desktop: the hidden window chrome's drag strip stays usable.
     property var appWindow: null
     property var fontResolver: null
+    property var player: null
     property string initialUiStyle: "macos"
     property string initialTheme: "dark"
     property bool initialLiquidGlass: true
@@ -765,6 +766,7 @@ Item {
                 backdropSource: root.backdropSource
                 theme: root.theme
                 fontResolver: root.fontResolver
+                player: root.player
                 initialUiStyle: root.initialUiStyle
                 initialTheme: root.initialTheme
                 initialLiquidGlass: root.initialLiquidGlass
