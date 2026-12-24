@@ -1,4 +1,4 @@
-## yourLyrics 27.2.1
+## yourLyrics 27.1.1
 
 ### New
 - **New setup screen**: a small player shows every choice as you make it, in the layout, colours and font you pick. To see it again, use **Replay Hello** in Settings.
