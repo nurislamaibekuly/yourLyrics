@@ -144,8 +144,8 @@ Item {
     }
 
     function _platterTo(pressed) {
-        var long = Math.max(width, height)
-        var s = _clamp((long - 44) / 116, 0, 1)
+        var longSide = Math.max(width, height)
+        var s = _clamp((longSide - 44) / 116, 0, 1)
         if (pressed) _to(_sPlat, 1.065, 0.262 + 0.052 * s, 0.625)     // native bar swells ~6.5%
         else _to(_sPlat, 1.0, 0.4 - 0.04 * s, 0.375 + 0.225 * s)       // releases with a bounce
     }

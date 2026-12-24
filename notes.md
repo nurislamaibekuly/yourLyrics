@@ -1,4 +1,6 @@
-## yourLyrics 27.1.1
+## yourLyrics 27.1.2
+
+**If you have 27.1.1:** it can't open, so it can't update itself. Please download this version and install it over the old one.
 
 ### New
 - **New setup screen**: a small player shows every choice as you make it, in the layout, colours and font you pick. To see it again, use **Replay Hello** in Settings.
@@ -9,6 +11,7 @@
 - **Share Lyrics**: the line you hold glides into the sheet as it opens, and the sheet closes more smoothly.
 
 ### Fixes
+- The app opens again. 27.1.1 closed right after starting, on every platform.
 - Lyrics no longer disappear when you turn Line blur off.
 - The AirPlay icon hides again with the other controls when you stop moving the mouse.
 
