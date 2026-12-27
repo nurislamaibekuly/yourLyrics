@@ -69,8 +69,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Built on Intel too: the arm64 machines can be out of stock, and Qt covers both.
           - name: macOS arm64
-            os: macos-15
+            os: macos-15-intel
             arch: arm64
             cmake_arch: arm64
           - name: macOS x64
@@ -107,6 +108,7 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${TAG#v}"
+          lipo build/yourLyrics.app/Contents/MacOS/yourLyrics -verify_arch "${{ matrix.cmake_arch }}"
           "$QT_ROOT_DIR/bin/macdeployqt" build/yourLyrics.app -qmldir=qml
           codesign --force --deep --sign - build/yourLyrics.app
           mkdir -p dist
