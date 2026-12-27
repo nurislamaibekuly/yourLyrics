@@ -413,6 +413,8 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
 endif()
 
 if(WIN32)
+    # windows.h must not turn std::min and std::max into macros.
+    target_compile_definitions(yourLyrics PRIVATE NOMINMAX)
     add_executable(yourLyricsLoudness vendor/windows-loudness/main.cpp)
     set_target_properties(yourLyricsLoudness PROPERTIES AUTOMOC OFF)
     target_link_libraries(yourLyricsLoudness PRIVATE ole32 uuid)
@@ -506,6 +508,8 @@ function(yourlyrics_add_sdl)
     foreach(part AUDIO VIDEO GPU RENDER CAMERA HAPTIC POWER SENSOR DIALOG TRAY)
         set(SDL_${part} OFF)
     endforeach()
+    # Without a window part, SDL on Linux wants to hear that this is on purpose.
+    set(SDL_UNIX_CONSOLE_BUILD ON)
     set(SDL_VIRTUAL_JOYSTICK ${YOURLYRICS_BUILD_CONTROLLER_CHECK})
     FetchContent_Declare(SDL3
         URL https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz
