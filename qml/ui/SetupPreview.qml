@@ -184,7 +184,7 @@ Item {
             visible: opacity > 0.01
         }
 
-        Rectangle {
+        SmoothRect {
             anchors.fill: parent
             radius: device.radius
             color: "#0b0b0c"
@@ -196,7 +196,7 @@ Item {
             anchors.fill: parent
             anchors.margins: device.edge
 
-            Rectangle {
+            SmoothRect {
                 id: screenMask
                 anchors.fill: parent
                 radius: Math.max(0, device.radius - device.edge)
@@ -423,7 +423,7 @@ Item {
                     capturePad: 20
                     liveCapture: menu.visible
                 }
-                Rectangle {
+                SmoothRect {
                     anchors.fill: parent
                     visible: !root.liquidGlass
                     radius: 24 * menu.unit
@@ -501,7 +501,7 @@ Item {
         }
 
         // Hairline around the glass
-        Rectangle {
+        SmoothRect {
             anchors.fill: parent
             radius: device.radius
             color: "transparent"

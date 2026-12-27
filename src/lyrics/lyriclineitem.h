@@ -46,6 +46,9 @@ class LyricLineItem : public QQuickItem
     Q_PROPERTY(bool pronounceLatinWords READ pronounceLatinWords WRITE setPronounceLatinWords NOTIFY layoutChanged)
     // "iOS 27" word motion: a 2 pt lift, a fixed 5 pt glow and a fixed 30 pt feather.
     Q_PROPERTY(bool iosMotion READ iosMotion WRITE setIosMotion NOTIFY layoutChanged)
+    // tvOS motion. Its points are those of a 1080 pt tall screen, scaled by pointScale.
+    Q_PROPERTY(bool tvMotion READ tvMotion WRITE setTvMotion NOTIFY layoutChanged)
+    Q_PROPERTY(qreal pointScale READ pointScale WRITE setPointScale NOTIFY layoutChanged)
     Q_PROPERTY(bool animateMotion READ animateMotion WRITE setAnimateMotion NOTIFY animateMotionChanged)
     Q_PROPERTY(bool animatePronunciation READ animatePronunciation WRITE setAnimatePronunciation NOTIFY animatePronunciationChanged)
     Q_PROPERTY(bool wordPronunciationActive READ wordPronunciationActive NOTIFY wordPronunciationActiveChanged)
@@ -121,6 +124,11 @@ public:
 
     bool iosMotion() const { return m_iosMotion; }
     void setIosMotion(bool ios);
+
+    bool tvMotion() const { return m_tvMotion; }
+    void setTvMotion(bool tv);
+    qreal pointScale() const { return m_pointScale; }
+    void setPointScale(qreal scale);
 
     bool animateMotion() const { return m_animateMotion; }
     void setAnimateMotion(bool a);
@@ -211,6 +219,7 @@ private:
         double wordStart = 0.0;
         double delayMs = 0.0;
         double charOffset = 0.0;
+        double fromMiddle = 0.0;  // left edge, from the middle of the word
         double avgAdvance = 0.0;
         EmphasisParams params;
 
@@ -269,6 +278,8 @@ private:
     bool m_pronounceLatinWords = true;
     bool m_animateMotion = true;
     bool m_iosMotion = false;
+    bool m_tvMotion = false;
+    qreal m_pointScale = 1.0;
     bool m_animatePronunciation = false;
     bool m_hasWordPronunciation = false;
     double m_pronBaselineInRow = 0.0;

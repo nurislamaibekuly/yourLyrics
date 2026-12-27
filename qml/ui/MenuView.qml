@@ -631,7 +631,7 @@ Item {
         }
 
         // Rounded clip mask for non-LiquidGlass frosted backdrop + menu items
-        Rectangle {
+        SmoothRect {
             id: cardMask
             anchors.fill: parent
             radius: menuCard.liveRadius
@@ -793,7 +793,7 @@ Item {
                             color: root.sepColor
                         }
 
-                        Rectangle {
+                        SmoothRect {
                             visible: !rowItem.isSep
                             anchors.fill: parent
                             anchors.leftMargin: root.liquidGlass ? 12 : 0
@@ -867,7 +867,7 @@ Item {
                                     font.letterSpacing: root.liquidGlass ? -0.18 : -0.41
                                     elide: Text.ElideRight
                                 }
-                                Text {
+                                FadedText {
                                     width: parent.width
                                     visible: text.length > 0
                                     text: rowItem.modelData.detail || ""
@@ -969,7 +969,7 @@ Item {
         }
 
         // Crisp 0.5px outer hairline (non-LiquidGlass only)
-        Rectangle {
+        SmoothRect {
             anchors.fill: parent
             visible: !root.liquidGlass
             radius: menuCard.liveRadius

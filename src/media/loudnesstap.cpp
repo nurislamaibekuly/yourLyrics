@@ -508,7 +508,11 @@ void LoudnessTap::step(double dt, bool exciting)
     if (nextActive != m_active
         || std::abs(nextScale - m_spectrumScale) > 1e-4
         || std::abs(nextContrast - m_contrastBoost) > 1e-4
-        || std::abs(nextSatBoost - m_saturationBoost) > 1e-4) {
+        || std::abs(nextSatBoost - m_saturationBoost) > 1e-4
+        || std::abs(eLow - m_low) > 1e-3
+        || std::abs(eMid - m_mid) > 1e-3) {
+        m_low = eLow;
+        m_mid = eMid;
         m_active = nextActive;
         m_spectrumScale = nextScale;
         m_contrastBoost = nextContrast;

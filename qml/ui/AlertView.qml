@@ -312,7 +312,7 @@ Item {
             anchors.fill: parent
             visible: !root.liquidGlass
 
-            Rectangle {
+            SmoothRect {
                 id: stdMask
                 anchors.fill: parent
                 radius: root.cardRadius
@@ -488,7 +488,7 @@ Item {
                                 elide: Text.ElideRight
                             }
 
-                            Rectangle {
+                            SmoothRect {
                                 anchors.fill: parent
                                 anchors.margins: 2
                                 visible: root.remoteFocusVisible && root.selectedAction === lgBtn.index
@@ -576,7 +576,7 @@ Item {
                             height: 44
 
                             // Pressed highlight clipped to bottom corners when applicable
-                            Rectangle {
+                            SmoothRect {
                                 anchors.fill: parent
                                 bottomLeftRadius: (!root.isStacked && stdBtn.isFirst) || (root.isStacked && stdBtn.isLast) ? root.cardRadius : 0
                                 bottomRightRadius: (!root.isStacked && stdBtn.isLast) || (root.isStacked && stdBtn.isLast) ? root.cardRadius : 0
@@ -615,7 +615,7 @@ Item {
                                 elide: Text.ElideRight
                             }
 
-                            Rectangle {
+                            SmoothRect {
                                 anchors.fill: parent
                                 anchors.margins: 2
                                 visible: root.remoteFocusVisible && root.selectedAction === stdBtn.index

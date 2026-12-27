@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(yourLyrics VERSION 27.1.2 LANGUAGES CXX)
+project(yourLyrics VERSION 27.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -37,6 +37,10 @@ qt_add_executable(yourLyrics
     src/lyrics/lyricsspringengine.h
     src/lyrics/sharelyricsexporter.cpp
     src/lyrics/sharelyricsexporter.h
+    src/devices/devicesync.cpp
+    src/devices/devicesync.h
+    src/devices/lightshow.cpp
+    src/devices/lightshow.h
     src/media/animatedartprovider.cpp
     src/media/animatedartprovider.h
     src/media/catalogsearch.h
@@ -58,6 +62,9 @@ qt_add_executable(yourLyrics
     src/ui/helloimageprovider.h
     src/ui/motioncurves.cpp
     src/ui/motioncurves.h
+    src/ui/ashcode.cpp
+    src/ui/ashcode.h
+    src/ui/qrcode.h
     src/ui/numerictextitem.cpp
     src/ui/numerictextitem.h
     src/ui/windowcontroller.cpp
@@ -158,6 +165,9 @@ qt_add_shaders(yourLyrics "amlbg_shaders"
     FILES
         assets/shaders/amlbg_blur.frag
         assets/shaders/amlbg_rotate.frag
+        assets/shaders/amlbg_tvos_layers.frag
+        assets/shaders/amlbg_tvos_blur.frag
+        assets/shaders/amlbg_tvos.frag
         assets/shaders/blend_text.frag
         assets/shaders/plus_lighter.frag
         assets/shaders/lyrics_blend.frag
@@ -183,6 +193,7 @@ qt_add_shaders(yourLyrics "amlbg_shaders"
         assets/shaders/share_pill.frag
         assets/shaders/share_stage_mask.frag
         assets/shaders/soft_shadow.frag
+        assets/shaders/smooth_rect.frag
         assets/shaders/header_blur.frag
         assets/shaders/mini_blur.frag
         assets/shaders/header_blur_composite.frag
@@ -190,6 +201,9 @@ qt_add_shaders(yourLyrics "amlbg_shaders"
         assets/shaders/cover_melt.frag
         assets/shaders/glow_sweep.frag
         assets/shaders/wave_glow.frag
+        assets/shaders/ambient_drift.frag
+        assets/shaders/ambient_vinyl.frag
+        assets/shaders/ambient_night.frag
         assets/shaders/default_300es.vert
         assets/shaders/amlbg_flat.frag
 )
@@ -202,6 +216,7 @@ qt_add_shaders(yourLyrics "es3_shaders"
     FILES
         assets/shaders/amlbg_pinch.vert
         assets/shaders/amlbg_pinch.frag
+        assets/shaders/amlbg_tvos.vert
         assets/shaders/hello_glass.frag
 )
 
@@ -238,9 +253,11 @@ qt_add_resources(yourLyrics "qt_assets"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-appearance.png"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-artwork.png"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-developer.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-devices.png"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-download.png"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-file.png"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-glass.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-lights.png"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-lyrics.png"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-mini.png"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-motion.png"
@@ -271,11 +288,16 @@ qt_add_resources(yourLyrics "qml_sources"
     FILES
         qml/Main.qml
         qml/Theme.qml
+        qml/ambient/AmbientLine.qml
+        qml/ambient/AmbientView.qml
         qml/player/ElasticSlider.qml
         qml/player/ExtendedArtwork.qml
         qml/player/ImmersiveArtworkBlur.qml
         qml/player/ProgressiveBlur.qml
         qml/chrome/Backdrop.qml
+        qml/chrome/TvBackdrop.qml
+        qml/chrome/TvInfoButton.qml
+        qml/lyrics/TvLyricTime.qml
         qml/chrome/IosBottomBar.qml
         qml/chrome/LyricsPill.qml
         qml/chrome/SingControl.qml
@@ -314,6 +336,8 @@ qt_add_resources(yourLyrics "qml_sources"
         qml/ui/AlertView.qml
         qml/ui/AppPicture.qml
         qml/ui/BlendEffect.qml
+        qml/ui/SyncCodeCard.qml
+        qml/ui/FadedText.qml
         qml/ui/GlassTabs.qml
         qml/ui/HelloScreen.qml
         qml/ui/HelloInk.qml
@@ -331,10 +355,16 @@ qt_add_resources(yourLyrics "qml_sources"
         qml/ui/ShareLyricsSheet.qml
         qml/ui/TvSettingsView.qml
         qml/ui/SheetView.qml
+        qml/ui/SmoothRect.qml
+        qml/ui/SmoothRectBorder.qml
         qml/ui/UpdateCard.qml
         qml/ui/UpdateSheet.qml
         qml/installer/InstallerWindow.qml
 )
+
+# Address of the device sync relay (server/sync). People can type their own in Settings.
+set(YOURLYRICS_SYNC_SERVER "https://sync.necois.gay" CACHE STRING "Device sync server, such as https://sync.example.com")
+target_compile_definitions(yourLyrics PRIVATE YOURLYRICS_SYNC_SERVER="${YOURLYRICS_SYNC_SERVER}")
 
 # Sing mode on Windows and Linux needs ONNX Runtime. The voice model is downloaded by the app.
 set(YOURLYRICS_SING_DIR "" CACHE PATH "Folder filled by scripts/fetch-sing-runtime.py")
@@ -359,8 +389,12 @@ target_sources(yourLyrics PRIVATE
 )
 if(APPLE)
     enable_language(OBJCXX)
-    target_sources(yourLyrics PRIVATE src/ui/wallpaperhost_mac.mm src/ui/appiconprovider_mac.mm)
-    target_link_libraries(yourLyrics PRIVATE "-framework AppKit")
+    target_sources(yourLyrics PRIVATE src/ui/wallpaperhost_mac.mm src/ui/appiconprovider_mac.mm
+        src/ui/controllerinput.cpp src/ui/controllerinput.h src/ui/controllerinput_mac.mm)
+    target_compile_definitions(yourLyrics PRIVATE YOURLYRICS_HAVE_CONTROLLERS=1)
+    set_source_files_properties(src/ui/controllerinput_mac.mm PROPERTIES
+        COMPILE_OPTIONS -fobjc-arc SKIP_PRECOMPILE_HEADERS ON)
+    target_link_libraries(yourLyrics PRIVATE "-framework AppKit" "-framework GameController" "-framework IOKit")
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
     # Desktop wallpaper mode: X11 via xcb, Wayland via layer-shell (both optional)
     find_package(PkgConfig QUIET)
@@ -449,6 +483,44 @@ endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
     # The packaged app has to find its asset library in its own folder.
     set_target_properties(yourLyrics PROPERTIES BUILD_RPATH "$ORIGIN")
+endif()
+
+# Game controllers. The Mac has Apple's framework; Windows and Linux get SDL, linked in
+# with nothing but its controller part.
+option(YOURLYRICS_BUILD_CONTROLLER_CHECK "Test the SDL controller input with virtual controllers" OFF)
+set(YOURLYRICS_USE_SDL OFF)
+if(WIN32 OR (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID))
+    set(YOURLYRICS_USE_SDL ON)
+endif()
+function(yourlyrics_add_sdl)
+    include(FetchContent)
+    if(POLICY CMP0135)
+        cmake_policy(SET CMP0135 NEW)
+    endif()
+    set(CMAKE_AUTOMOC OFF)
+    set(SDL_SHARED OFF)
+    set(SDL_STATIC ON)
+    set(SDL_TEST_LIBRARY OFF)
+    set(SDL_INSTALL OFF)
+    set(SDL_UNINSTALL OFF)
+    foreach(part AUDIO VIDEO GPU RENDER CAMERA HAPTIC POWER SENSOR DIALOG TRAY)
+        set(SDL_${part} OFF)
+    endforeach()
+    set(SDL_VIRTUAL_JOYSTICK ${YOURLYRICS_BUILD_CONTROLLER_CHECK})
+    FetchContent_Declare(SDL3
+        URL https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz
+        URL_HASH SHA256=60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427
+    )
+    FetchContent_MakeAvailable(SDL3)
+endfunction()
+if(YOURLYRICS_USE_SDL OR YOURLYRICS_BUILD_CONTROLLER_CHECK)
+    yourlyrics_add_sdl()
+endif()
+if(YOURLYRICS_USE_SDL)
+    target_sources(yourLyrics PRIVATE
+        src/ui/controllerinput.cpp src/ui/controllerinput.h src/ui/controllerinput_sdl.cpp)
+    target_compile_definitions(yourLyrics PRIVATE YOURLYRICS_HAVE_CONTROLLERS=1)
+    target_link_libraries(yourLyrics PRIVATE SDL3::SDL3-static)
 endif()
 
 target_precompile_headers(yourLyrics PRIVATE
@@ -659,6 +731,21 @@ if(YOURLYRICS_BUILD_MPRIS_CHECK)
     target_link_libraries(yourLyricsMprisCheck PRIVATE Qt6::DBus Qt6::Network Qt6::Test)
     enable_testing()
     add_test(NAME MprisCheck COMMAND yourLyricsMprisCheck)
+endif()
+
+if(YOURLYRICS_BUILD_CONTROLLER_CHECK)
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(yourLyricsControllerCheck
+        tests/controllercheck.cpp
+        src/ui/controllerinput.cpp
+        src/ui/controllerinput.h
+        src/ui/controllerinput_sdl.cpp
+    )
+    target_include_directories(yourLyricsControllerCheck PRIVATE src/ui)
+    target_link_libraries(yourLyricsControllerCheck PRIVATE Qt6::Gui Qt6::Test SDL3::SDL3-static)
+    enable_testing()
+    add_test(NAME ControllerCheck COMMAND yourLyricsControllerCheck)
+    set_tests_properties(ControllerCheck PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 endif()
 
 # Re-sign the bundle ad hoc after every build. Relinking re-signs only the

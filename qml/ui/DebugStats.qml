@@ -1,7 +1,7 @@
 import QtQuick
 
 // Small frame-rate readout for Developer options.
-Rectangle {
+SmoothRect {
     id: stats
     property var theme: null
 

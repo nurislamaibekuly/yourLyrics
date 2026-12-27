@@ -31,7 +31,7 @@ Item {
             mipmap: true
             visible: false
         }
-        Rectangle {
+        SmoothRect {
             id: coverMask
             anchors.fill: parent
             radius: 9
@@ -66,7 +66,7 @@ Item {
         weight: Font.DemiBold
         color: root.ink
     }
-    Text {
+    FadedText {
         x: root.textLeft
         y: cover.y + 29
         width: root.textRight - root.textLeft

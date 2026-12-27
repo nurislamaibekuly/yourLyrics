@@ -1,4 +1,5 @@
 import QtQuick
+import "../ui"
 
 // First-run installer: drag the icon onto the folder, or press Install.
 Window {
@@ -118,7 +119,7 @@ Window {
                 }
             }
 
-            Text {
+            FadedText {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: "yourLyrics"
                 color: "#a6ffffff"
@@ -127,7 +128,7 @@ Window {
             }
         }
 
-        Text {
+        FadedText {
             visible: !win.uninstalling
             y: 62 - height / 2
             text: "\u2192"
@@ -169,7 +170,7 @@ Window {
                 }
             }
 
-            Text {
+            FadedText {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: installer.folderName
                 color: "#a6ffffff"
@@ -320,7 +321,7 @@ Window {
         anchors.margins: 16
         spacing: 8
 
-        Text {
+        FadedText {
             visible: installer.canAddDesktopShortcut && !win.done
             anchors.verticalCenter: parent.verticalCenter
             rightPadding: 12

@@ -1,0 +1,121 @@
+/* Sizes and places come from page.js, which uses the app's own numbers (qml/player). */
+:root {
+  color-scheme: dark;
+  --glide: cubic-bezier(.22, 1, .36, 1);
+  /* The app's cut of San Francisco: its display shapes at every size. */
+  font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", system-ui, Roboto, sans-serif;
+  font-variation-settings: "opsz" 28;
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+[hidden] { display: none !important; }
+html, body { height: 100%; overflow: hidden; background: #101012; color: #fff; overscroll-behavior: none; }
+body { user-select: none; -webkit-user-select: none; }
+button, input { font: inherit; color: inherit; border: 0; background: none; }
+
+#backdrop, #dusk, #veil { position: fixed; top: 0; left: 0; width: 100%; height: 100vh; height: 100lvh; pointer-events: none; }
+/* iPhone and iPad: steadily darker toward the bottom. */
+#dusk { display: none; background: linear-gradient(#00000012, #00000017 20%, #00000020 43%, #0000002e 64%, #00000041 77%, #00000054 89%, #00000061); }
+.ios #dusk, .ipados #dusk { display: block; }
+#veil { background: #101012; opacity: 0; transition: opacity 700ms var(--glide); z-index: 9; }
+.loading #veil { opacity: 1; }
+
+.asking .player { display: none !important; }
+.player { position: absolute; }
+.label, .time, .key, #seek i, #status { mix-blend-mode: plus-lighter; }
+
+#cover {
+  --shade: 1; --unit: 1px;
+  transform: scale(var(--rest, 1)); border-radius: var(--radius);
+  box-shadow: 0 calc(16 * var(--unit)) calc(64 * var(--unit)) rgb(0 0 0 / .45);
+  transition: transform 1s var(--play-spring, var(--glide)), box-shadow 600ms var(--glide);
+}
+#cover.paused {
+  transform: scale(var(--paused, .73)); box-shadow: 0 calc(4 * var(--unit)) calc(16 * var(--unit)) rgb(0 0 0 / .15);
+  transition: transform 700ms var(--pause-spring, var(--glide)), box-shadow 600ms var(--glide);
+}
+/* The shadow stays on the cover: a clip would cut it off. */
+#art, #melt { position: absolute; inset: 0; width: 100%; height: 100%; clip-path: var(--corners); }
+#art { background: #ffffff14 center / cover; }
+#melt { visibility: hidden; }
+
+.label { overflow: hidden; white-space: nowrap; font-weight: 500; padding: 0 15px; display: flex; align-items: center; }
+.label.long { mask-image: linear-gradient(90deg, #0000, #000 15px, #000 calc(100% - 15px), #0000); -webkit-mask-image: linear-gradient(90deg, #0000, #000 15px, #000 calc(100% - 15px), #0000); }
+.strip { display: inline-block; will-change: transform; }
+.strip b { font-weight: inherit; margin-left: 40px; }
+#artist { color: #ffffff66; }
+
+.time { color: #ffffff3e; font-variant-numeric: tabular-nums; line-height: 1; transition: color 220ms, transform 300ms var(--slide-spring, var(--glide)); }
+#remaining { text-align: right; }
+.ios .time { color: #ffffff7a; }
+.ios .dragging ~ .time { color: #fff; }
+.ios .dragging ~ #elapsed { transform: translateX(-9px); }
+.ios .dragging ~ #remaining { transform: translateX(9px); }
+
+#seek { height: 32px; touch-action: none; outline: 0; }
+#seek::before { content: ""; position: absolute; inset: -6px -10px; }
+#seek i {
+  position: absolute; left: 0; right: 0; top: 50%; height: var(--bar); margin-top: calc(var(--bar) / -2);
+  border-radius: 99px; background: #fff; pointer-events: none; opacity: calc(var(--alpha) * var(--dim, 1));
+  transition: height 600ms var(--glide), margin 600ms var(--glide), opacity 600ms ease-in-out;
+}
+#seek .track { --alpha: .2423; }
+#seek .fill { --alpha: .3275; clip-path: inset(0 calc(100% - var(--at, 0%)) 0 0); }
+#seek.dragging i { height: calc(var(--bar) * 2); margin-top: calc(var(--bar) * -1); }
+#seek.dragging .track { --alpha: .34; }
+#seek.dragging .fill { --alpha: .45; }
+@media (hover: hover) {
+  :not(.ios) > #seek:not(.off):hover i { height: calc(var(--bar) * 2); margin-top: calc(var(--bar) * -1); }
+  :not(.ios) > #seek:not(.off):hover .track { --alpha: .34; }
+  :not(.ios) > #seek:not(.off):hover .fill { --alpha: .45; }
+}
+.ios #seek i { height: 7px; margin-top: -3.5px; transition: height 300ms var(--slide-spring, var(--glide)), margin 300ms var(--slide-spring, var(--glide)), left 300ms var(--slide-spring, var(--glide)), right 300ms var(--slide-spring, var(--glide)), opacity 300ms; }
+.ios #seek .track { --alpha: .22; }
+.ios #seek .fill { --alpha: .62; }
+.ios #seek.dragging i { height: 17px; margin-top: -8.5px; left: -9px; right: -9px; }
+.ios #seek.dragging .fill { --alpha: 1; mix-blend-mode: normal; }
+#seek.off { --dim: .32; pointer-events: none; }
+#seek:focus-visible .track { outline: 2px solid #fff; outline-offset: 3px; }
+
+.key { border-radius: 50%; display: grid; place-items: center; outline: 0; touch-action: manipulation; transition: transform 900ms var(--press-spring, var(--glide)); }
+.key::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: #ffffff22; opacity: 0; transition: opacity 350ms ease-in-out 140ms; }
+.key:active { transform: scale(.85); }
+.key:active::before { opacity: 1; transition: opacity 60ms; }
+.key:active > span { transform: scale(.9); }
+.key:disabled { opacity: .4; pointer-events: none; }
+.key:focus-visible { outline: 2px solid #fff; }
+.key > span { position: relative; display: block; width: var(--w); height: var(--h); transition: transform 900ms var(--press-spring, var(--glide)); }
+.key img { position: absolute; pointer-events: none; object-fit: contain; }
+.symbols img { inset: 0; width: 100%; height: 100%; transform: scale(0); }
+.arrows { --side: 1; }
+.back .arrows { scale: -1 1; }
+.arrows img { top: 0; left: 18.75%; width: 31.25%; height: 100%; }
+.arrows img:nth-child(2) { left: 50%; transform-origin: right; }
+.arrows img:nth-child(3) { left: 18.75%; transform-origin: left; opacity: 0; }
+
+#status { color: #ffffff7a; font-weight: 500; display: flex; align-items: center; justify-content: center; gap: .5em; white-space: nowrap; }
+#status img { width: 1.25em; height: 1.25em; object-fit: contain; opacity: .48; }
+#status.plain img { display: none; }
+#app {
+  color: #fff; text-decoration: none; font-weight: 500; display: grid; place-items: center; white-space: nowrap; border-radius: 99px;
+  background: #ffffff24; box-shadow: inset 0 0 0 .5px #ffffff2e; -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);
+  transition: transform 900ms var(--press-spring, var(--glide)), background 180ms;
+}
+#app:active { transform: scale(.95); background: #ffffff38; }
+#app:focus-visible, #ask :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+#ask { position: absolute; top: 0; bottom: 0; left: 50%; width: min(340px, 100% - 48px); margin-left: calc(min(340px, 100% - 48px) / -2);
+  text-align: center; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+#ask > * { flex: none; }
+#ask img { width: 76px; height: 76px; margin-bottom: 18px; }
+#ask h1 { font-size: 24px; font-weight: 700; letter-spacing: -.2px; }
+#ask p { font-size: 15px; line-height: 1.35; color: #ffffff99; mix-blend-mode: plus-lighter; margin: 6px 0 24px; }
+#ask input { width: 100%; height: 54px; border-radius: 27px; background: #ffffff24; text-align: center; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: .5px; text-transform: uppercase; user-select: text; -webkit-user-select: text; }
+#ask input::placeholder { color: #ffffff4d; }
+#ask button { width: 100%; height: 50px; margin-top: 12px; border-radius: 25px; background: #fff; color: #000; font-size: 17px; font-weight: 600; cursor: pointer; transition: transform 900ms var(--press-spring, var(--glide)); }
+#ask button:active { transform: scale(.96); }
+#ask #wrong { margin: 12px 0 0; min-height: 1.35em; color: #ffffffd9; }
+
+@media (prefers-reduced-motion: reduce) { * { transition-duration: 1ms !important; } }

@@ -94,7 +94,7 @@ Item {
         onTriggered: root.clock = (root.clock + frameTime) % root.exampleLoop
     }
 
-    Rectangle {
+    SmoothRect {
         id: lpMask
         anchors.fill: parent
         radius: root.radius

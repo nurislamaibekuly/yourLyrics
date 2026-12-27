@@ -4,6 +4,7 @@ import android.util.Log;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
@@ -88,6 +89,44 @@ public final class HttpBridge {
             }
         }
         return null;
+    }
+
+    // One GET or POST without redirects, for device sync. The answer has the same form as get()'s.
+    public static byte[] send(String method, String urlStr, byte[] body, int timeoutMs, int maxBytes) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setRequestMethod(method);
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(Math.min(timeoutMs, 10000));
+            conn.setReadTimeout(timeoutMs);
+            conn.setUseCaches(false);
+            conn.setRequestProperty("User-Agent", "yourLyrics");
+            if ("POST".equals(method)) {
+                conn.setDoOutput(true);
+                conn.setFixedLengthStreamingMode(body.length);
+                conn.setRequestProperty("Content-Type", "application/octet-stream");
+                try (OutputStream out = conn.getOutputStream()) {
+                    out.write(body);
+                }
+            }
+            int status = conn.getResponseCode();
+            if (status != 200) return packStatus(status, null, 0);
+            ByteArrayOutputStream out = new ByteArrayOutputStream(4096);
+            try (InputStream in = conn.getInputStream()) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) >= 0) {
+                    out.write(buf, 0, n);
+                    if (out.size() > maxBytes) return null;
+                }
+            }
+            return packStatus(status, out.toByteArray(), out.size());
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
     }
 
     private static byte[] packStatus(int status, byte[] body, int len) {

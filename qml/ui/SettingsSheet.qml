@@ -29,7 +29,10 @@ SheetView {
             { title: "Typography", rows: rowsOf(typeGroup, sizeGroup) },
             { title: "Window", rows: [pinRow, miniRow, showLyricsRow] },
             { title: "Backdrop", rows: rowsOf(backdropGroup) },
+            { title: "Ambient mode", rows: rowsOf(ambientGroup) },
             { title: "Artwork", rows: rowsOf(artworkGroup) },
+            { title: "Lights", rows: rowsOf(deskLightGroup, roomLightGroup) },
+            { title: "Devices", rows: [createCodeRow, codeRow, leaveRow] },
             { title: "Lyrics", rows: [styleRow, singRow, vocalsOnlyRow, singModelRow]
                 .concat(rowsOf(explicitGroup, effectsGroup, pronunciationGroup, timingGroup)) },
             { title: "Lyrics Providers", rows: rowsOf(providerGroup, providerResetGroup) },
@@ -53,11 +56,13 @@ SheetView {
 
     // The rows on each page. "" is the front page.
     readonly property var pageRows: ({
-        "": rowsOf(quickGroup, lookGroup, wordsGroup, appGroup, discordGroup),
+        "": rowsOf(quickGroup, lookGroup, wordsGroup, aroundGroup, appGroup, discordGroup),
         "appearance": rowsOf(appearanceGroup),
         "liquidGlass": rowsOf(glassToggleGroup),
         "text": rowsOf(typeGroup, sizeGroup),
-        "artwork": rowsOf(backdropGroup, artworkGroup),
+        "artwork": rowsOf(backdropGroup, ambientGroup, artworkGroup),
+        "lights": rowsOf(deskLightGroup, roomLightGroup),
+        "devices": rowsOf(syncGroup, syncServerGroup),
         "lyrics": rowsOf(lyricsGroup, effectsGroup, timingGroup, explicitGroup),
         "pronunciation": rowsOf(pronunciationGroup),
         "sources": rowsOf(providerGroup, providerResetGroup),
@@ -190,6 +195,8 @@ SheetView {
         "lyrics": { title: "Lyrics", symbol: "sym-lyrics", tint: "#ff375f" },
         "pronunciation": { title: "Pronunciation", symbol: "sym-pronounce", tint: "#bf5af2" },
         "sources": { title: "Lyrics Sources", symbol: "sym-sources", tint: "#30b35a" },
+        "lights": { title: "Lights", symbol: "sym-lights", tint: "#ff9f0a" },
+        "devices": { title: "Devices", symbol: "sym-devices", tint: "#0a84ff" },
         "storage": { title: "Storage & Reset", symbol: "sym-storage", tint: "#8e8e93" },
         "about": { title: "About", symbol: "sym-about", tint: "#636369" },
         "developer": { title: "Developer Options", symbol: "sym-developer", tint: "#48484c" }
@@ -265,7 +272,7 @@ SheetView {
         height: 52
         visible: !unsupported
 
-        Rectangle {
+        SmoothRect {
             anchors.fill: parent
             topLeftRadius: settingsRow.firstRow ? 26 : 0
             topRightRadius: topLeftRadius
@@ -292,7 +299,7 @@ SheetView {
             tint: settingsRow.tint
         }
 
-        Rectangle {
+        SmoothRect {
             anchors.fill: parent
             anchors.margins: 4
             z: 2
@@ -311,7 +318,7 @@ SheetView {
         elide: Text.ElideRight
     }
 
-    component RowValue: Text {
+    component RowValue: FadedText {
         color: root.inkColor
         opacity: 0.55
         font.family: root.theme.fontFamily
@@ -602,6 +609,67 @@ SheetView {
         }
     }
 
+    // A line of text to type in.
+    component TextRow: SettingsRow {
+        id: trow
+        property string value: ""
+        property string placeholder: ""
+        property bool capitals: false
+        signal committed(string text)
+        tvValue: value
+        onRemoteAction: rowInput.forceActiveFocus()
+        onValueChanged: if (!rowInput.activeFocus) rowInput.text = value
+
+        RowLabel {
+            id: trowLabel
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.left: parent.left
+            anchors.leftMargin: trow.leadIn
+            text: trow.label
+        }
+
+        TextInput {
+            id: rowInput
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.left: trowLabel.right
+            anchors.leftMargin: 16
+            anchors.right: parent.right
+            anchors.rightMargin: 20
+            height: parent.height
+            verticalAlignment: TextInput.AlignVCenter
+            horizontalAlignment: TextInput.AlignRight
+            clip: true
+            text: trow.value
+            color: root.inkColor
+            selectionColor: root.accentColor
+            font.family: root.theme.fontFamily
+            font.pixelSize: 15
+            font.capitalization: trow.capitals ? Font.AllUppercase : Font.MixedCase
+            inputMethodHints: Qt.ImhNoPredictiveText | (trow.capitals ? Qt.ImhPreferUppercase : Qt.ImhNoAutoUppercase)
+            onAccepted: focus = false
+            onActiveFocusChanged: {
+                if (activeFocus)
+                    return
+                if (text.trim() !== trow.value)
+                    trow.committed(text.trim())
+                text = trow.value
+            }
+
+            FadedText {
+                anchors.fill: parent
+                verticalAlignment: Text.AlignVCenter
+                horizontalAlignment: Text.AlignRight
+                visible: rowInput.text.length === 0
+                text: trow.placeholder
+                color: root.inkColor
+                opacity: 0.4
+                font.family: root.theme.fontFamily
+                font.pixelSize: 15
+                elide: Text.ElideRight
+            }
+        }
+    }
+
     // Opens a page inside the sheet.
     component PageRow: SettingsRow {
         id: prow
@@ -755,7 +823,8 @@ SheetView {
 
     function styleLabel() {
         return appSettings.lyricsStyle === "ios" ? "iOS 27"
-            : appSettings.lyricsStyle === "macos" ? "macOS 27" : "Automatic"
+            : appSettings.lyricsStyle === "macos" ? "macOS 27"
+            : appSettings.lyricsStyle === "tvos" ? "tvOS 27" : "Automatic"
     }
 
     readonly property int sourcesOn: appSettings.lyricsProviders.filter(p => p.enabled).length
@@ -858,7 +927,7 @@ SheetView {
                 font.pixelSize: 16
                 onAccepted: if (root.searchResults.length > 0) root.openResult(root.searchResults[0])
 
-                Text {
+                FadedText {
                     anchors.fill: parent
                     verticalAlignment: Text.AlignVCenter
                     visible: searchInput.text.length === 0
@@ -904,7 +973,7 @@ SheetView {
         visible: root.searching
         bottomPadding: 24
 
-        Text {
+        FadedText {
             visible: root.searchResults.length === 0
             width: parent.width
             topPadding: 28
@@ -1072,6 +1141,13 @@ SheetView {
         }
 
         Group {
+            id: aroundGroup
+
+            PageRow { page: "lights"; valueText: lightShow.deskOn || lightShow.roomOn ? "On" : "Off" }
+            PageRow { page: "devices"; valueText: deviceSync.code.length === 0 ? "Off" : deviceSync.others.length > 0 ? deviceSync.others.length + " connected" : "On" }
+        }
+
+        Group {
             id: appGroup
 
             PageRow { page: "storage" }
@@ -1159,7 +1235,7 @@ SheetView {
                 width: parent.width
                 height: 376
 
-                Rectangle {
+                SmoothRect {
                     id: glassPreviewMask
                     anchors.fill: glassPreviewCard
                     radius: 34
@@ -1242,7 +1318,7 @@ SheetView {
                                             font.letterSpacing: -0.5
                                         }
 
-                                        Text {
+                                        FadedText {
                                             width: parent.width
                                             text: "Cupertino, California"
                                             color: root.inkColor
@@ -1300,7 +1376,7 @@ SheetView {
                                             height: 214
                                             anchors.horizontalCenter: parent.horizontalCenter
 
-                                            Rectangle {
+                                            SmoothRect {
                                                 id: storyPhotoMask
                                                 anchors.fill: parent
                                                 radius: 22
@@ -1437,7 +1513,7 @@ SheetView {
                                     && (root.showingSubPage || root.pageProgress > 0.01)
                             }
 
-                            Rectangle {
+                            SmoothRect {
                                 anchors.fill: parent
                                 visible: !root.appWindow.liquidGlass
                                 radius: 24
@@ -1533,7 +1609,7 @@ SheetView {
                                     && (root.showingSubPage || root.pageProgress > 0.01)
                             }
 
-                            Rectangle {
+                            SmoothRect {
                                 anchors.fill: parent
                                 visible: !root.appWindow.liquidGlass
                                 radius: 24
@@ -1614,7 +1690,7 @@ SheetView {
                     opacity: root.appWindow.liquidGlass ? 1.0 : 0.42
                     Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 
-                    Rectangle {
+                    SmoothRect {
                         id: glassSliderCapsule
                         anchors.left: parent.left
                         anchors.right: parent.right
@@ -1850,7 +1926,7 @@ SheetView {
                     }
                 }
 
-                Text {
+                FadedText {
                     width: parent.width
                     leftPadding: 34
                     rightPadding: 34
@@ -1987,6 +2063,35 @@ SheetView {
             }
 
             Group {
+                id: ambientGroup
+                title: "Ambient mode"
+                ChoiceRow {
+                    label: "Scene"
+                    keywords: "ambient screensaver tv vinyl record night sky stars artwork"
+                    valueText: ({ drift: "Artwork", vinyl: "Vinyl", night: "Night sky" })[appSettings.ambientScene]
+                    options: [
+                        { label: "Artwork", value: "drift" },
+                        { label: "Vinyl", value: "vinyl" },
+                        { label: "Night sky", value: "night" }
+                    ]
+                    onPicked: function (value) { appSettings.ambientScene = value }
+                }
+                MenuRow {
+                    label: "Open by itself"
+                    keywords: "ambient screensaver idle minutes automatic"
+                    valueText: appSettings.ambientMinutes > 0 ? "After " + appSettings.ambientMinutes + " min" : "Never"
+                    options: [
+                        { label: "Never", value: 0 },
+                        { label: "After 2 min", value: 2 },
+                        { label: "After 5 min", value: 5 },
+                        { label: "After 10 min", value: 10 },
+                        { label: "After 20 min", value: 20 }
+                    ]
+                    onPicked: function (value) { appSettings.ambientMinutes = value }
+                }
+            }
+
+            Group {
                 id: artworkGroup
                 title: "Artwork"
                 SwitchRow {
@@ -2007,6 +2112,141 @@ SheetView {
                     visible: appSettings.bleedArtwork
                     checked: appSettings.wideArtwork
                     onToggled: function (next) { appSettings.wideArtwork = next }
+                }
+            }
+        }
+
+        Page {
+            page: "lights"
+
+            Group {
+                id: deskLightGroup
+                title: "Desk"
+                visible: lightShow.deskSupported
+                note: lightShow.deskOn && lightShow.deskStatus.length > 0 ? lightShow.deskStatus + "."
+                    : "Your keyboard and mouse take the cover's colours. Needs the free OpenRGB app, with its server started."
+                SwitchRow {
+                    label: "Keyboard and desk lights"
+                    keywords: "rgb openrgb mouse led strip colours colors"
+                    unsupported: !lightShow.deskSupported
+                    checked: lightShow.deskOn
+                    onToggled: function (next) { lightShow.deskOn = next }
+                }
+            }
+
+            Group {
+                id: roomLightGroup
+                title: "Room"
+                note: lightShow.roomOn && lightShow.roomStatus.length > 0 ? lightShow.roomStatus + "."
+                    : "Philips Hue lamps that are on fade to the cover's colours, and get their own light back afterwards."
+                SwitchRow {
+                    label: "Room lights"
+                    keywords: "philips hue lamp bulb smart home colours colors"
+                    checked: lightShow.roomOn
+                    onToggled: function (next) { lightShow.roomOn = next }
+                }
+                MenuRow {
+                    label: "Room"
+                    keywords: "philips hue lamp zone"
+                    unsupported: !lightShow.roomOn || lightShow.rooms.length === 0
+                    valueText: {
+                        const found = lightShow.rooms.find(r => r.value === lightShow.room)
+                        return found ? found.label : ""
+                    }
+                    options: lightShow.rooms
+                    onPicked: function (value) { lightShow.room = value }
+                }
+                ActionRow {
+                    label: "Forget this bridge"
+                    unsupported: !lightShow.roomPaired
+                    destructive: true
+                    onTriggered: lightShow.forgetBridge()
+                }
+            }
+        }
+
+        Page {
+            page: "devices"
+
+            Group {
+                id: syncGroup
+                title: "Same song everywhere"
+                note: deviceSync.code.length > 0
+                    ? (deviceSync.status.length > 0 ? deviceSync.status + ". " : "") + (deviceSync.others.length === 0 ? "Scan it with a phone, or type the code on another device. Anyone who has it can see your song and use your player." : "")
+                    : "Devices with the same code show the song and lyrics of the one that plays, and can pause or skip it."
+                ActionRow {
+                    id: createCodeRow
+                    label: "Create a code"
+                    keywords: "sync devices phone tv pair"
+                    unsupported: deviceSync.code.length > 0
+                    onTriggered: {
+                        deviceSync.createCode()
+                        codeCard.present()
+                    }
+                }
+                TextRow {
+                    label: "Join with a code"
+                    keywords: "sync devices phone tv pair"
+                    placeholder: "XXXX-XXXX-XXXX"
+                    capitals: true
+                    unsupported: deviceSync.code.length > 0
+                    onCommitted: function (text) {
+                        if (text.length > 0 && !deviceSync.join(text))
+                            root.showStatus("That isn't a full code")
+                    }
+                }
+                SyncCodeCard {
+                    id: codeCard
+                    width: parent.width
+                    height: 268
+                    visible: deviceSync.code.length > 0
+                    theme: root.theme
+                    code: deviceSync.code
+                    link: deviceSync.link
+                    ink: root.inkColor
+                }
+                ActionRow {
+                    id: codeRow
+                    label: "Code"
+                    keywords: "sync devices"
+                    unsupported: deviceSync.code.length === 0
+                    valueText: deviceSync.code
+                    tvValue: deviceSync.code
+                    onTriggered: {
+                        deviceSync.copyCode()
+                        root.showStatus("Code copied")
+                    }
+                }
+                ActionRow {
+                    label: "Open in the browser"
+                    keywords: "sync devices test web page"
+                    unsupported: deviceSync.code.length === 0
+                    onTriggered: Qt.openUrlExternally(deviceSync.link)
+                }
+                ActionRow {
+                    id: leaveRow
+                    label: "Stop syncing"
+                    unsupported: deviceSync.code.length === 0
+                    destructive: true
+                    onTriggered: deviceSync.leave()
+                }
+            }
+
+            Group {
+                id: syncServerGroup
+                note: "The server passes messages on but can't read them."
+                TextRow {
+                    label: "This device"
+                    keywords: "name"
+                    value: deviceSync.deviceName
+                    onCommitted: function (text) { deviceSync.deviceName = text }
+                }
+                TextRow {
+                    label: "Server"
+                    keywords: "sync address"
+                    value: deviceSync.server
+                    placeholder: "sync.example.com"
+                    onCommitted: function (text) { deviceSync.server = text }
                 }
             }
         }
@@ -2043,12 +2283,13 @@ SheetView {
                 ChoiceRow {
                     id: styleRow
                     label: "Lyrics style"
-                    keywords: "ios macos animation"
+                    keywords: "ios macos tvos animation"
                     valueText: root.styleLabel()
                     options: [
                         { label: "Automatic", value: "auto" },
                         { label: "macOS 27", value: "macos" },
-                        { label: "iOS 27", value: "ios" }
+                        { label: "iOS 27", value: "ios" },
+                        { label: "tvOS 27", value: "tvos" }
                     ]
                     onPicked: function (v) { appSettings.lyricsStyle = v }
                 }
@@ -2193,7 +2434,7 @@ SheetView {
                         }
 
                         // Priority rank, muted like the value text in other rows
-                        Text {
+                        FadedText {
                             anchors.left: parent.left
                             anchors.leftMargin: 20
                             anchors.verticalCenter: parent.verticalCenter
@@ -2332,6 +2573,7 @@ SheetView {
                                 destructive: true,
                                 onConfirm: function () {
                                     appSettings.resetDefaults()
+                                    lightShow.reset()
                                     root.appWindow.lyricsWanted = false
                                     root.showStatus("Settings reset to defaults")
                                 }
@@ -2375,7 +2617,7 @@ SheetView {
                         font.weight: Font.Bold
                         font.letterSpacing: -0.5
                     }
-                    Text {
+                    FadedText {
                         width: parent.width
                         horizontalAlignment: Text.AlignHCenter
                         text: "Version " + updateChecker.currentVersion

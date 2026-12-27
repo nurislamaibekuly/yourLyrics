@@ -164,7 +164,7 @@ SheetView {
             dismiss(0)
     }
 
-    component RemoteOutline: Rectangle {
+    component RemoteOutline: SmoothRect {
         anchors.fill: parent
         anchors.margins: 3
         visible: root.remoteRow === parent
@@ -254,7 +254,7 @@ SheetView {
         }
     }
 
-    component Label: Text {
+    component Label: FadedText {
         color: root.inkColor
         font.family: root.theme.fontFamily
         font.pixelSize: 16
@@ -278,7 +278,7 @@ SheetView {
         width: parent ? parent.width : 0
         height: 60
 
-        Rectangle {
+        SmoothRect {
             anchors.fill: parent
             topLeftRadius: sheetRow.firstRow ? 26 : 0
             topRightRadius: topLeftRadius
@@ -311,7 +311,7 @@ SheetView {
         height: 330
         visible: root.sheetState !== "closed" && !root.fullScreen
 
-        Rectangle {
+        SmoothRect {
             id: glowMask
             anchors.fill: parent
             topLeftRadius: root.sheetRadius
@@ -320,12 +320,11 @@ SheetView {
             visible: false
             layer.enabled: true
             layer.smooth: true
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: "#ffffffff" }
-                GradientStop { position: 0.35; color: "#c8ffffff" }
-                GradientStop { position: 0.75; color: "#38ffffff" }
-                GradientStop { position: 1.0; color: "#00ffffff" }
-            }
+            stops: Qt.vector4d(0, 0.35, 0.75, 1)
+            color: "#ffffffff"
+            color1: "#c8ffffff"
+            color2: "#38ffffff"
+            color3: "#00ffffff"
         }
 
         CoverImage {
@@ -407,7 +406,7 @@ SheetView {
                 text: nameInput.text.length > 0 ? nameInput.text : nameField.placeholder
                 font: nameInput.font
             }
-            Rectangle {
+            SmoothRect {
                 anchors.fill: parent
                 radius: 12
                 color: root.fieldColor
@@ -436,7 +435,7 @@ SheetView {
                     cursorPosition = 0
                 }
 
-                Text {
+                FadedText {
                     anchors.fill: parent
                     visible: nameInput.text.length === 0
                     horizontalAlignment: Text.AlignHCenter
@@ -481,7 +480,7 @@ SheetView {
                     spread: 0
                     color: root.isDark ? "#80000000" : "#40000000"
                 }
-                Rectangle {
+                SmoothRect {
                     id: coverMask
                     anchors.fill: cover
                     radius: 18
@@ -557,7 +556,7 @@ SheetView {
             id: ownFilesRepeater
             model: root.ownFiles
 
-            delegate: Rectangle {
+            delegate: SmoothRect {
                 id: tile
                 required property var modelData
                 required property int index
@@ -632,7 +631,7 @@ SheetView {
                     Accessible.role: Accessible.Button
                     Accessible.name: tile.modelData.removeLabel
 
-                    Rectangle {
+                    SmoothRect {
                         anchors.centerIn: parent
                         anchors.verticalCenterOffset: 4
                         anchors.horizontalCenterOffset: -2
@@ -710,7 +709,7 @@ SheetView {
             function onChanged(kind) { if (kind === "lyrics") finder.reload() }
         }
 
-        component SearchField: Rectangle {
+        component SearchField: SmoothRect {
             property alias text: input.text
             signal accepted()
             property string placeholder
@@ -731,7 +730,7 @@ SheetView {
                 font.pixelSize: 15
                 onAccepted: parent.accepted()
             }
-            Text {
+            FadedText {
                 anchors.fill: input
                 verticalAlignment: Text.AlignVCenter
                 visible: input.text.length === 0

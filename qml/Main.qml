@@ -5,6 +5,7 @@ import QtQuick.Window
 import "chrome"
 import "lyrics"
 import "player"
+import "ambient"
 import "solarium"
 import "ui"
 
@@ -351,6 +352,7 @@ Window {
         || (updateSheet.visible && updateSheet.fullScreen)
     readonly property bool showPlayerRemoteFocus: remoteNavigation && remoteFocusVisible
         && !controlsIdle && !anySheetOpen && !appAlertView.visible && !appMenuView.visible
+        && !lyricsColumn.browsing
 
     function isRemoteSelectKey(key) {
         return key === Qt.Key_Enter || key === Qt.Key_Return || key === Qt.Key_Select
@@ -377,19 +379,30 @@ Window {
     function navigatePlayer(key, accept, repeat) {
         const tvStyle = effectiveUiStyle === "tvos"
         const lyricsAvailable = tvStyle || effectiveUiStyle === "macos" || effectiveUiStyle === "ipados"
+        if (remotePlayerTarget === "singLevel") {
+            navigateSingLevel(key, accept, repeat)
+            return
+        }
+        const topRow = remotePlayerTarget === "menu" || remotePlayerTarget === "sing"
         if (tvStyle && key === Qt.Key_Up && remotePlayerTarget === "progress") {
             remotePlayerTarget = "menu"
-        } else if (tvStyle && key === Qt.Key_Down && remotePlayerTarget === "menu") {
+        } else if (tvStyle && key === Qt.Key_Down && topRow) {
             remotePlayerTarget = "progress"
         } else if (key === Qt.Key_Up) {
-            if (tvStyle && remotePlayerTarget === "menu")
+            if (tvStyle && topRow) {
+                if (remotePlayerTarget === "sing" && singControl.shown && singControl.active && !repeat)
+                    remotePlayerTarget = "singLevel"
+                else if (!repeat)
+                    startBrowsing(0)
                 return
+            }
             if (remotePlayerTarget !== "progress")
                 remoteBottomTarget = remotePlayerTarget
             remotePlayerTarget = "progress"
         } else if (key === Qt.Key_Down && remotePlayerTarget === "progress") {
             remotePlayerTarget = tvStyle
-                ? (remoteBottomTarget === "translation" && hasTtmlAnnotations ? "translation" : "lyrics")
+                ? (remoteBottomTarget === "info" || (remoteBottomTarget === "translation" && hasTtmlAnnotations)
+                    ? remoteBottomTarget : "lyrics")
                 : (lyricsAvailable ? remoteBottomTarget : "menu")
         } else if (key === Qt.Key_Left || key === Qt.Key_Right) {
             if (remotePlayerTarget === "progress") {
@@ -398,8 +411,10 @@ Window {
                     playerBackend.seek(Math.max(0, Math.min(playerBackend.duration, playerBackend.position + delta)))
                 }
             } else if (tvStyle) {
-                if (remotePlayerTarget !== "menu")
-                    remotePlayerTarget = key === Qt.Key_Right && hasTtmlAnnotations ? "translation" : "lyrics"
+                const row = topRow ? (singControl.shown ? ["sing", "menu"] : ["menu"])
+                    : (hasTtmlAnnotations ? ["info", "lyrics", "translation"] : ["info", "lyrics"])
+                const at = row.indexOf(remotePlayerTarget) + (key === Qt.Key_Right ? 1 : -1)
+                remotePlayerTarget = row[Math.max(0, Math.min(row.length - 1, at))]
             } else {
                 remotePlayerTarget = lyricsAvailable && key === Qt.Key_Left ? "lyrics" : "menu"
             }
@@ -412,6 +427,17 @@ Window {
             case "lyrics":
                 toggleLyrics()
                 break
+            case "info":
+                lyricsSheet.present()
+                break
+            case "sing":
+                if (singControl.shown) {
+                    singControl.toggled(!singControl.active)
+                    // Straight on to the level once it is on.
+                    if (singControl.active)
+                        remotePlayerTarget = "singLevel"
+                }
+                break
             case "translation":
                 openTranslateMenu(lyricsPill.translationControl, "top-end")
                 appMenuView.moveSelection(1)
@@ -422,6 +448,53 @@ Window {
             }
         }
     }
+
+    // Picking a line to play from, as on the Apple TV.
+    function startBrowsing(direction) {
+        if (effectiveUiStyle !== "tvos" || !lyricsVisible || !lyricsColumn.browse(direction))
+            return false
+        remotePlayerTarget = "progress"
+        return true
+    }
+
+    function navigateLyrics(key, accept, repeat) {
+        ambientTimer.rearm()
+        if (key === Qt.Key_Up || key === Qt.Key_Down) {
+            lyricsColumn.browse(key === Qt.Key_Up ? -1 : 1)
+        } else if (repeat) {
+            return
+        } else if (accept) {
+            lyricsColumn.playPickedLine()
+        } else {
+            lyricsColumn.endBrowse()
+            if (key === Qt.Key_Left || key === Qt.Key_Right)
+                wakeIosControls()
+        }
+    }
+
+    // Sing mode's level with the remote: up and down change it, anything else is done.
+    function navigateSingLevel(key, accept, repeat) {
+        const step = key === Qt.Key_Up ? 0.05 : key === Qt.Key_Down ? -0.05 : 0
+        if (step < 0 && singControl.clampedLevel <= 0.001) {
+            // Already at the bottom: a new press moves on down to the button.
+            if (!repeat)
+                leaveSingLevel()
+        } else if (step !== 0) {
+            singControl.levelEdited(Math.max(0, Math.min(1, singControl.clampedLevel + step)))
+        } else if (!repeat) {
+            leaveSingLevel()
+        }
+    }
+
+    function leaveSingLevel() {
+        if (remotePlayerTarget !== "singLevel")
+            return false
+        remotePlayerTarget = "sing"
+        singControl.settleLevel()
+        return true
+    }
+
+    onTvosControlsIdleChanged: if (tvosControlsIdle) leaveSingLevel()
 
     onHasTtmlAnnotationsChanged: {
         if (!hasTtmlAnnotations && remotePlayerTarget === "translation")
@@ -460,6 +533,7 @@ Window {
         && !appAlertView.isOpen
 
     function wakeIosControls() {
+        ambientTimer.rearm()
         if (controlsIdle)
             controlsIdle = false
         if (controlsIdleEligible)
@@ -487,6 +561,76 @@ Window {
                 restart()
             else if (mainWindow.controlsIdleEligible)
                 mainWindow.controlsIdle = true
+        }
+    }
+
+    // Ambient mode: a full-window scene with one lyric line at a time.
+    property bool ambientOpen: false
+    readonly property bool ambientAllowed: !miniPlayer && !helloMounted && !helloActive && !anySheetOpen
+        && !appMenuView.isOpen && !playerColumn.menuOpen && !appAlertView.isOpen
+    // The player steps back while a scene opens and comes back as it closes, like after Hello.
+    property real playerPresence: 1
+    readonly property real playerReveal: Math.min(helloRevealProgress, playerPresence)
+    NumberAnimation {
+        id: playerLeave
+        target: mainWindow; property: "playerPresence"; to: 0; duration: 420
+        easing.type: Easing.BezierSpline; easing.bezierCurve: [0.22, 1, 0.36, 1, 1, 1]
+    }
+    SequentialAnimation {
+        id: playerReturn
+        PauseAnimation { duration: 140 }
+        NumberAnimation {
+            target: mainWindow; property: "playerPresence"; to: 1; duration: 900
+            easing.type: Easing.BezierSpline; easing.bezierCurve: [0.16, 1, 0.3, 1, 1, 1]
+        }
+    }
+    // A sync link was opened. Whoever made it could follow along, so it never joins unasked.
+    Connections {
+        target: deviceSync
+        function onLinkOpened(code, server) {
+            appAlertView.confirm("Sync with this device?",
+                "Devices with this code can see your song and use your player."
+                    + (server.length > 0 ? " It uses the server " + server.replace("https://", "") + "." : ""),
+                {
+                    confirmText: "Sync",
+                    cancelText: "Cancel",
+                    onConfirm: function () { deviceSync.joinAt(code, server) }
+                })
+        }
+    }
+    function openAmbient() {
+        if (miniPlayer || helloMounted || anySheetOpen)
+            return
+        ambientOpen = true
+    }
+    function closeAmbient() {
+        if (!ambientOpen)
+            return
+        ambientOpen = false
+        wakeIosControls()
+    }
+    onAmbientAllowedChanged: ambientTimer.rearm()
+    onAmbientOpenChanged: {
+        playerLeave.stop()
+        playerReturn.stop()
+        if (ambientOpen) playerLeave.start()
+        else playerReturn.start()
+        windowController.setKeepAwake(ambientOpen)
+        ambientTimer.rearm()
+    }
+    // A new song or a sheet from elsewhere must not leave it open over a hidden window.
+    onMiniPlayerChanged: if (miniPlayer) ambientOpen = false
+    Timer {
+        id: ambientTimer
+        readonly property bool wanted: appSettings.ambientMinutes > 0 && mainWindow.ambientAllowed
+            && !mainWindow.ambientOpen && playerBackend.playing
+        interval: Math.max(1, appSettings.ambientMinutes) * 60000
+        onWantedChanged: rearm()
+        onIntervalChanged: rearm()
+        onTriggered: if (wanted && !pressWatcher.active) mainWindow.openAmbient()
+        function rearm() {
+            if (wanted) restart()
+            else stop()
         }
     }
 
@@ -766,7 +910,7 @@ Window {
         fontFamily: mainWindow.resolvedFontFamily(appSettings.fontFamily)
     }
 
-    Rectangle {
+    SmoothRect {
         id: windowMask
         anchors.fill: parent
         radius: mainWindow.windowCornerRadius
@@ -782,9 +926,8 @@ Window {
         objectName: "windowKeyboardRoot"
         anchors.fill: parent
         focus: true
-        radius: mainWindow.windowCornerRadius
+        // Its corners come from windowMask.
         color: "#000000"
-        antialiasing: true
         layer.enabled: !mainWindow.flush
         layer.smooth: true
         layer.effect: MultiEffect {
@@ -800,6 +943,23 @@ Window {
             const direction = event.key === Qt.Key_Up || event.key === Qt.Key_Down
                 || event.key === Qt.Key_Left || event.key === Qt.Key_Right
             const onPlayer = !mainWindow.anySheetOpen && !appAlertView.visible && !appMenuView.visible
+
+            // In ambient mode Space still plays and pauses; anything else closes it.
+            if (mainWindow.ambientOpen && event.key !== Qt.Key_MediaTogglePlayPause && event.key !== Qt.Key_MediaPlay
+                    && event.key !== Qt.Key_MediaPause && event.key !== Qt.Key_MediaPrevious
+                    && event.key !== Qt.Key_MediaNext) {
+                event.accepted = true
+                if (event.isAutoRepeat)
+                    return
+                if (event.key === Qt.Key_Space) {
+                    if (playerBackend.controlsAvailable) playerBackend.togglePlay()
+                } else if (event.key !== Qt.Key_Shift && event.key !== Qt.Key_Control
+                        && event.key !== Qt.Key_Alt && event.key !== Qt.Key_Meta) {
+                    mainWindow.backHandled = event.key === Qt.Key_Back
+                    mainWindow.closeAmbient()
+                }
+                return
+            }
 
             // Hardware media keys on TV / Bluetooth remotes
             if (event.key === Qt.Key_MediaTogglePlayPause && !event.isAutoRepeat) {
@@ -828,10 +988,28 @@ Window {
                 return
             }
 
+            // Picking a line keeps the remote until it is played or left.
+            const back = event.key === Qt.Key_Escape || event.key === Qt.Key_Back
+            if (onPlayer && lyricsColumn.browsing && (accept || direction || back)) {
+                mainWindow.remoteFocusVisible = true
+                if (back)
+                    mainWindow.backHandled = event.key === Qt.Key_Back
+                mainWindow.navigateLyrics(event.key, accept, event.isAutoRepeat)
+                event.accepted = true
+                return
+            }
+
             // Inactive TV remote shortcuts:
+            // - Up goes into the lyrics (tvOS layout).
             // - Left / Right skip previous / next track WITHOUT waking controls from inactive.
             // - Center button toggles play/pause, wakes controls, and focuses the playback slider.
             if (mainWindow.remoteNavigation && onPlayer && wasIdle) {
+                if (event.key === Qt.Key_Up && !event.isAutoRepeat && mainWindow.startBrowsing(-1)) {
+                    mainWindow.remoteFocusVisible = true
+                    ambientTimer.rearm()
+                    event.accepted = true
+                    return
+                }
                 if (event.key === Qt.Key_Left || event.key === Qt.Key_Right) {
                     if (!event.isAutoRepeat && playerBackend.controlsAvailable) {
                         if (event.key === Qt.Key_Left) playerBackend.previous()
@@ -863,7 +1041,7 @@ Window {
                     event.accepted = true
                     return
                 }
-                if (mainWindow.dismissTopOverlay()) {
+                if (mainWindow.dismissTopOverlay() || mainWindow.leaveSingLevel()) {
                     mainWindow.backHandled = event.key === Qt.Key_Back
                     event.accepted = true
                     return
@@ -944,7 +1122,7 @@ Window {
             scale: mainWindow.uiScale
             transformOrigin: Item.TopLeft
 
-            Rectangle {
+            SmoothRect {
                 id: pageMask
                 anchors.fill: parent
                 radius: mainWindow.displayCornerRadius > 0
@@ -964,7 +1142,9 @@ Window {
                 Item {
                     id: sceneRoot
                     anchors.fill: parent
-                    enabled: !mainWindow.anySheetOpen
+                    enabled: !mainWindow.anySheetOpen && !mainWindow.ambientOpen
+                    // Nothing to draw under a scene that covers it.
+                    visible: !ambientView.covers
                     layer.enabled: mainWindow.sheetProgress > 0.001 || mainWindow.tvSettingsOpen
                     layer.smooth: true
                     layer.effect: MultiEffect {
@@ -1001,6 +1181,7 @@ Window {
                             objectName: "backdrop"
                             anchors.fill: parent
                             uiStyle: mainWindow.effectiveUiStyle
+                            controlsShown: !mainWindow.tvosControlsIdle
                             forcePortrait: mainWindow.effectiveUiStyle === "ios"
                             nowPlaying: playerBackend
                             lyricsVisible: mainWindow.lyricsVisible
@@ -1047,7 +1228,7 @@ Window {
                         }
                     }
 
-                    component RemoteRing: Rectangle {
+                    component RemoteRing: SmoothRect {
                         property bool active: false
                         anchors.fill: parent
                         anchors.margins: -4
@@ -1072,13 +1253,14 @@ Window {
                         anchors.topMargin: 4
                         anchors.bottomMargin: 4
                         active: mainWindow.showPlayerRemoteFocus && mainWindow.remotePlayerTarget === "progress"
+                            && mainWindow.effectiveUiStyle !== "tvos"
                     }
 
                     PlayerColumn {
                         id: playerColumn
                         explicit: mainWindow.explicitSong
-                        layer.enabled: mainWindow.helloRevealProgress < 1
-                        layer.effect: HelloRevealEffect { progress: mainWindow.helloRevealProgress }
+                        layer.enabled: mainWindow.playerReveal < 1
+                        layer.effect: HelloRevealEffect { progress: mainWindow.playerReveal }
                         objectName: "playerColumn"
                         anchors.fill: parent
                         nowPlaying: playerBackend
@@ -1092,10 +1274,13 @@ Window {
                         tvosControlsIdle: mainWindow.tvosControlsIdle
                         immersiveIdle: mainWindow.immersiveIdle
                         menuFocused: mainWindow.showPlayerRemoteFocus && mainWindow.remotePlayerTarget === "menu"
+                        progressFocused: mainWindow.showPlayerRemoteFocus && mainWindow.remotePlayerTarget === "progress"
+                            && mainWindow.effectiveUiStyle === "tvos"
                         menuView: appMenuView
                         onOpenSettings: settingsSheet.present()
                         onOpenLyrics: lyricsSheet.present()
                         onOpenSources: mainWindow.showSourcesInMenu()
+                        onOpenAmbient: mainWindow.openAmbient()
                         onToggleLyrics: {
                             mainWindow.toggleLyrics()
                             mainWindow.wakeIosControls()
@@ -1105,8 +1290,8 @@ Window {
 
                     LyricsColumn {
                         id: lyricsColumn
-                        layer.enabled: mainWindow.helloRevealProgress < 1
-                        layer.effect: HelloRevealEffect { progress: mainWindow.helloRevealProgress }
+                        layer.enabled: mainWindow.playerReveal < 1
+                        layer.effect: HelloRevealEffect { progress: mainWindow.playerReveal }
                         objectName: "lyricsColumn"
                         readonly property real iosCluster: Math.min(mainWindow.uiWidth, 460)
                         readonly property real iosInset: mainWindow.uiWidth * 0.085
@@ -1172,6 +1357,7 @@ Window {
                                 console.log("[anim] lyricsVisible -> " + mainWindow.lyricsVisible)
                                 lyricsShowAnim.stop()
                                 lyricsHideAnim.stop()
+                                lyricsColumn.endBrowse()
                                 if (mainWindow.lyricsVisible)
                                     lyricsShowAnim.start()
                                 else
@@ -1228,8 +1414,8 @@ Window {
 
                     LyricsPill {
                         id: lyricsPill
-                        layer.enabled: mainWindow.helloRevealProgress < 1
-                        layer.effect: HelloRevealEffect { progress: mainWindow.helloRevealProgress }
+                        layer.enabled: mainWindow.playerReveal < 1
+                        layer.effect: HelloRevealEffect { progress: mainWindow.playerReveal }
                         opacity: mainWindow.tvosControlsIdle || mainWindow.immersiveIdle ? 0.0 : 1.0
                         Behavior on opacity { NumberAnimation { duration: mainWindow.immersiveIdle ? 700 : 300; easing.type: Easing.InOutQuad } }
                         visible: mainWindow.effectiveUiStyle !== "ios" && mainWindow.effectiveUiStyle !== "phone_landscape" && opacity > 0.001
@@ -1240,7 +1426,7 @@ Window {
                             return parent.width - width - 8
                         }
                         y: {
-                            if (uiStyle === "tvos") return Math.round(parent.height * 0.962 - height)
+                            if (uiStyle === "tvos") return Math.round(parent.height * 0.9695 - height)
                             return parent.height - height - 8
                         }
                         backdropSource: scenery
@@ -1259,11 +1445,29 @@ Window {
                         z: 16
                     }
 
+                    TvInfoButton {
+                        layer.enabled: mainWindow.playerReveal < 1
+                        layer.effect: HelloRevealEffect { progress: mainWindow.playerReveal }
+                        opacity: mainWindow.tvosControlsIdle || mainWindow.immersiveIdle ? 0.0 : 1.0
+                        Behavior on opacity { NumberAnimation { duration: 300; easing.type: Easing.InOutQuad } }
+                        visible: mainWindow.effectiveUiStyle === "tvos" && opacity > 0.001
+                        enabled: !mainWindow.tvosControlsIdle && !mainWindow.immersiveIdle
+                        height: playerColumn.tvControlSize
+                        x: Math.round(parent.width * 0.042)
+                        y: lyricsPill.y
+                        backdropSource: scenery
+                        liquidGlass: mainWindow.liquidGlass
+                        focused: mainWindow.showPlayerRemoteFocus && mainWindow.remotePlayerTarget === "info"
+                        theme: appTheme
+                        onClicked: lyricsSheet.present()
+                        z: 16
+                    }
+
                     // iPad: under the volume bar. It stays there when the player moves to the middle.
                     AirplayButton {
                         id: ipadAirplay
-                        layer.enabled: mainWindow.helloRevealProgress < 1
-                        layer.effect: HelloRevealEffect { progress: mainWindow.helloRevealProgress }
+                        layer.enabled: mainWindow.playerReveal < 1
+                        layer.effect: HelloRevealEffect { progress: mainWindow.playerReveal }
                         opacity: mainWindow.airplayIdle ? 0.0 : 1.0
                         Behavior on opacity { NumberAnimation { duration: mainWindow.airplayIdle ? 700 : 300; easing.type: Easing.InOutQuad } }
                         visible: mainWindow.effectiveUiStyle === "ipados" && sourcesSupported && !mainWindow.helloActive && opacity > 0.001
@@ -1280,11 +1484,12 @@ Window {
                     SingControl {
                         id: singControl
                         readonly property string uiStyle: mainWindow.effectiveUiStyle
-                        readonly property bool shown: singMode.available && appSettings.singButton && uiStyle !== "tvos"
+                        readonly property bool shown: singMode.available && appSettings.singButton
+                            && !mainWindow.tvosControlsIdle
                             && !mainWindow.helloActive && !(uiStyle === "ios" && mainWindow.iosControlsIdle)
                             && !mainWindow.immersiveIdle
                             && (mainWindow.lyricsVisible || singMode.enabled)
-                        opacity: shown ? 1.0 : 0.0
+                        opacity: shown && !mainWindow.ambientOpen ? 1.0 : 0.0
                         Behavior on opacity { NumberAnimation { duration: 300; easing.type: Easing.InOutQuad } }
                         visible: opacity > 0.001
                         enabled: shown
@@ -1295,14 +1500,23 @@ Window {
                         vocalsOnly: singMode.vocalsOnly
                         ready: singModel.ready
                         download: singModel.downloading ? singModel.progress : -1
+                        focused: mainWindow.showPlayerRemoteFocus && mainWindow.remotePlayerTarget === "sing"
+                        adjusting: mainWindow.showPlayerRemoteFocus && mainWindow.remotePlayerTarget === "singLevel"
+                        // Turned off or hidden some other way: the remote moves on.
+                        onActiveChanged: if (!active && mainWindow.remotePlayerTarget === "singLevel")
+                            mainWindow.remotePlayerTarget = "sing"
+                        // On tvOS it sits beside the menu button, above the progress bar.
+                        readonly property Item tvMenu: playerColumn.remoteMenuButton
                         buttonSize: uiStyle === "ios" || uiStyle === "phone_landscape" ? 38 : lyricsPill.pillSize
                         anchorRight: uiStyle === "ios" ? playerColumn.iosInset + playerColumn.iosContentW
                             : uiStyle === "phone_landscape"
                                 // Beside the column, clear of the volume and the lyrics.
                                 ? Math.min(mainWindow.uiWidth - 10, playerColumn.phoneRightX + playerColumn.phoneRightW + 54)
+                            : uiStyle === "tvos" ? tvMenu.x - playerColumn.tvControlGap
                             : lyricsPill.x + lyricsPill.width
                         anchorBottom: uiStyle === "ios" ? playerColumn.remoteProgressBar.y - 24
                             : uiStyle === "phone_landscape" ? playerColumn.phoneActionsY - 28
+                            : uiStyle === "tvos" ? tvMenu.y + tvMenu.height
                             : lyricsPill.y - 8
                         onToggled: function (on) {
                             if (on && !singModel.ready) askForModel()
@@ -1396,8 +1610,8 @@ Window {
 
                     IosBottomBar {
                         id: iosBottomBar
-                        layer.enabled: mainWindow.helloRevealProgress < 1
-                        layer.effect: HelloRevealEffect { progress: mainWindow.helloRevealProgress }
+                        layer.enabled: mainWindow.playerReveal < 1
+                        layer.effect: HelloRevealEffect { progress: mainWindow.playerReveal }
                         visible: mainWindow.effectiveUiStyle === "ios" || mainWindow.effectiveUiStyle === "phone_landscape"
                         anchors.fill: parent
                         theme: appTheme
@@ -1429,8 +1643,8 @@ Window {
                         Behavior on opacity { NumberAnimation { duration: mainWindow.airplayIdle ? 700 : 300; easing.type: Easing.InOutQuad } }
                         visible: mainWindow.effectiveUiStyle === "macos" && !mainWindow.helloActive && opacity > 0.001
                         enabled: !mainWindow.airplayIdle
-                        layer.enabled: mainWindow.helloRevealProgress < 1
-                        layer.effect: HelloRevealEffect { progress: mainWindow.helloRevealProgress }
+                        layer.enabled: mainWindow.playerReveal < 1
+                        layer.effect: HelloRevealEffect { progress: mainWindow.playerReveal }
                         anchors.top: parent.top
                         anchors.right: parent.right
                         anchors.topMargin: 8
@@ -1469,7 +1683,7 @@ Window {
 
                     WindowChrome {
                         visible: !mainWindow.isAndroid
-                        opacity: mainWindow.immersiveIdle ? 0.0 : 1.0
+                        opacity: mainWindow.ambientOpen || mainWindow.immersiveIdle ? 0.0 : 1.0
                         Behavior on opacity { NumberAnimation { duration: mainWindow.immersiveIdle ? 700 : 300; easing.type: Easing.InOutQuad } }
                         anchors.fill: parent
                         window: mainWindow
@@ -1580,6 +1794,19 @@ Window {
                 pixelScale: mainWindow.uiScale
                 loudness: loudnessTap.active ? (loudnessTap.spectrumScale - 1) * 3 : 0
                 z: 90
+            }
+
+            AmbientView {
+                id: ambientView
+                objectName: "ambientView"
+                anchors.fill: parent
+                nowPlaying: playerBackend
+                theme: appTheme
+                open: mainWindow.ambientOpen
+                coverRect: playerColumn.coverRect
+                coverCornered: playerColumn.coverCornered
+                onCloseRequested: mainWindow.closeAmbient()
+                z: 92
             }
 
             MenuView {

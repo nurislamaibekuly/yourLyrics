@@ -15,7 +15,7 @@ Item {
     width: parent ? parent.width : 0
     implicitHeight: cardRect.y + cardRect.height + (noteText.visible ? noteText.implicitHeight : 0)
 
-    Text {
+    FadedText {
         id: titleText
         visible: root.title.length > 0
         x: 36
@@ -28,7 +28,7 @@ Item {
         elide: Text.ElideRight
     }
 
-    Rectangle {
+    SmoothRect {
         id: cardRect
         x: 18
         y: titleText.visible ? titleText.implicitHeight + 8 : 0
@@ -44,7 +44,7 @@ Item {
         }
     }
 
-    Text {
+    FadedText {
         id: noteText
         visible: root.note.length > 0
         anchors.top: cardRect.bottom

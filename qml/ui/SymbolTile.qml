@@ -1,7 +1,7 @@
 import QtQuick
 
 // A white symbol on a rounded coloured tile, like the icons in iOS Settings.
-Rectangle {
+SmoothRect {
     id: root
 
     // Name of an icon in assets/icons, without ".png".
@@ -13,10 +13,8 @@ Rectangle {
     height: 30
     radius: width * 0.27
     antialiasing: true
-    gradient: Gradient {
-        GradientStop { position: 0; color: Qt.lighter(root.tint, 1.16) }
-        GradientStop { position: 1; color: root.tint }
-    }
+    color: Qt.lighter(root.tint, 1.16)
+    color1: root.tint
 
     Image {
         anchors.centerIn: parent

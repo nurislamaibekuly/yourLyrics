@@ -11,6 +11,9 @@ Item {
     property real visualHeight: 6
     property bool brightFill: false
     property bool wide: false
+    // tvOS: a dim glass track with a tick at the playhead, brighter while focused.
+    property bool ticked: false
+    property bool focused: false
     property bool dragging: false
     property real dragFraction: 0
 
@@ -34,7 +37,7 @@ Item {
     readonly property bool isAndroid: Qt.platform.os === "android"
     // Portrait only: elastic capsule slider instead of the hover bar
     property bool elastic: false
-    readonly property bool active: (!elastic && mouseArea.containsMouse) || root.dragging
+    readonly property bool active: (!elastic && mouseArea.containsMouse) || root.dragging || root.focused
     readonly property real targetProgress: root.dragging ? root.dragFraction : Math.max(0, Math.min(1, root.progress))
     readonly property bool elasticActive: elastic && elasticSlider.isActive
     // Outward shift for the time labels under the bar (0 at rest)
@@ -77,12 +80,12 @@ Item {
         height: Math.ceil(root.visualHeight * 2) + 2
 
         property vector2d size: Qt.vector2d(width, height)
-        property real barHeight: root.active ? root.visualHeight * 2 : root.visualHeight
+        property real barHeight: root.active ? root.visualHeight * (root.ticked ? 1.4 : 2) : root.visualHeight
         property real progress: root.targetProgress
-        property real trackAlpha: root.brightFill
+        property real trackAlpha: root.ticked ? (root.active ? 0.2 : 0.1) : root.brightFill
             ? (root.active ? 0.32 : 0.22)
             : (root.active ? 0.34 : 0.2423)
-        property real fillAlpha: root.brightFill
+        property real fillAlpha: root.ticked ? (root.active ? 0.5 : 0.06) : root.brightFill
             ? (root.active ? 0.95 : 0.86)
             : (root.active ? 0.45 : 0.3275)
 
@@ -108,6 +111,19 @@ Item {
         Behavior on fillAlpha {
             NumberAnimation { duration: 600; easing.type: Easing.InOutQuad }
         }
+    }
+
+    Rectangle {
+        visible: root.ticked
+        x: Math.max(0, Math.min(root.width - width, bar.progress * root.width - width / 2))
+        anchors.verticalCenter: parent.verticalCenter
+        width: Math.max(2, root.visualHeight * 0.2)
+        height: bar.barHeight
+        radius: width / 2
+        color: "#ffffff"
+        opacity: root.active ? 0.95 : 0.5
+        antialiasing: true
+        Behavior on opacity { NumberAnimation { duration: 220 } }
     }
 
     MouseArea {

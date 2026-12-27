@@ -4,6 +4,7 @@ import QtQuick.Window
 import QtCore
 import QtQuick.Effects
 import YourLyrics 1.0
+import "../ui"
 import "../player"
 import "../lyrics"
 
@@ -111,6 +112,7 @@ Window {
         id: miniEngine
         lineBlur: appSettings.lineBlur
         iosMotion: appSettings.iosLyrics
+        tvMotion: appSettings.tvLyrics
         lineScale: appSettings.lineScale
         enhancedLineContrast: appSettings.enhancedLineContrast
         lineFadeTransition: appSettings.lineFadeTransition
@@ -118,7 +120,7 @@ Window {
         accelerateFill: appSettings.accelerateFill
     }
 
-    Rectangle {
+    SmoothRect {
         id: cornerMask
         anchors.fill: parent
         radius: mini.theme.windowRadius

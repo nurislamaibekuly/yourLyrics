@@ -21,6 +21,12 @@ Item {
     property real download: -1
     // Off until there is nothing left to download.
     property bool ready: true
+    property bool focused: false
+    // The remote is changing the level: opens up like a drag does.
+    property bool adjusting: false
+    readonly property bool enlarged: dragging || adjusting
+    property real focusProgress: focused ? 1.0 : 0.0
+    Behavior on focusProgress { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
     // Side of the round button; every other size follows it.
     property real buttonSize: 38
     // The bottom-right corner, in the parent.
@@ -35,8 +41,8 @@ Item {
     readonly property real clampedLevel: Springs.clamp(level, 0, 1)
     property bool dragging: false
 
-    readonly property real targetWidth: active && dragging ? 76 : 38
-    readonly property real targetHeight: active ? (dragging ? 172 : 88) : 38
+    readonly property real targetWidth: active && enlarged ? 76 : 38
+    readonly property real targetHeight: active ? (enlarged ? 172 : 88) : 38
     property real shapeWidth: 38
     property real shapeHeight: 38
     property var widthSpring: null
@@ -48,6 +54,13 @@ Item {
     height: shapeHeight * unit
     x: anchorRight - width
     y: anchorBottom - height
+
+    // At the top the song is as it is, so Sing mode has nothing to do.
+    function settleLevel() {
+        if (clampedLevel < 0.995) return
+        toggled(false)
+        levelReset()
+    }
 
     function morph() {
         const aim = function (spring, from, to) {
@@ -198,12 +211,26 @@ Item {
         Sparkle { points: 0.30; dx: 0.44; dy: 0.14; glow: root.twinkle }
     }
 
+    // Apple TV focus fill.
+    Rectangle {
+        anchors.fill: parent
+        radius: Math.min(width, height) / 2
+        color: "#f2f2f5"
+        opacity: root.focusProgress * (root.active ? 0.35 : 1.0)
+        visible: opacity > 0.001
+        antialiasing: true
+    }
+
     // White on the glass, down to the top of the fill.
     Item {
         width: root.width
         height: root.height - (fill.visible ? fill.height : 0)
         clip: fill.visible
-        Microphone { y: restY; opacity: 0.95 }
+        Microphone {
+            y: restY
+            opacity: 0.95
+            tint: root.active ? "#ffffff" : Qt.tint("#ffffff", Qt.rgba(0.07, 0.07, 0.08, root.focusProgress))
+        }
     }
 
     // The vocal level: the bottom part of a full capsule, so its ends stay round.
@@ -277,11 +304,7 @@ Item {
             if (root.liquidGlass) platter.glass.endPress()
             if (root.dragging) {
                 root.dragging = false
-                // That is the song as it is, so Sing mode has nothing to do.
-                if (root.clampedLevel >= 0.995) {
-                    root.toggled(false)
-                    root.levelReset()
-                }
+                root.settleLevel()
             } else if (click) {
                 root.toggled(!root.active)
             }

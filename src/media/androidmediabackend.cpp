@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace {
 #ifdef Q_OS_ANDROID
@@ -131,6 +132,60 @@ void AndroidMediaBackend::pollBridge()
 #endif
 }
 
+void AndroidMediaBackend::follow(const QVariantMap &song)
+{
+    if (!m_following) {
+        m_following = true;
+        m_ownState.clear();
+        m_lastRevision = -1; // reads this device's own state once more, to keep it
+        m_followCover.clear();
+        emit controlsChanged();
+    }
+    const bool controls = m_controlsAvailable;
+    const bool permission = m_hasPermission;
+    m_applyingFollow = true;
+    applyStateJson(QString::fromUtf8(QJsonDocument(QJsonObject{
+        {QStringLiteral("hasMedia"), true},
+        {QStringLiteral("title"), song.value(QStringLiteral("title")).toString()},
+        {QStringLiteral("artist"), song.value(QStringLiteral("artist")).toString()},
+        {QStringLiteral("album"), song.value(QStringLiteral("album")).toString()},
+        {QStringLiteral("durationMs"), song.value(QStringLiteral("duration")).toDouble() * 1000.0},
+        {QStringLiteral("positionMs"), song.value(QStringLiteral("position")).toDouble() * 1000.0},
+        {QStringLiteral("playing"), song.value(QStringLiteral("playing")).toBool()},
+        {QStringLiteral("controlsAvailable"), controls},
+    }).toJson(QJsonDocument::Compact)));
+    m_applyingFollow = false;
+    m_hasPermission = permission;
+
+    // The cover comes a moment after the song.
+    const QByteArray cover = song.value(QStringLiteral("cover")).toByteArray();
+    if (cover.isEmpty() || !m_artworkProvider || (cover == m_followCover && !m_artworkUrl.isEmpty()))
+        return;
+    m_followCover = cover;
+    const QString url = m_artworkProvider->setArtworkBytes(cover);
+    if (url.isEmpty() || url == m_artworkUrl)
+        return;
+    const QString shown = artwork();
+    m_artworkUrl = url;
+    m_artworkHold.update(shown, songArtwork(), false);
+    emit trackChanged();
+}
+
+void AndroidMediaBackend::unfollow()
+{
+    if (!m_following)
+        return;
+    m_following = false;
+    m_lastArtworkRevision = -1;
+    m_lastArtworkUri.clear();
+    emit controlsChanged();
+    const QString own = std::exchange(m_ownState, {});
+    if (own.isEmpty())
+        publishIdle(m_hasPermission);
+    else
+        applyStateJson(own);
+}
+
 void AndroidMediaBackend::applyStateJson(const QString &json)
 {
     QJsonParseError err;
@@ -141,6 +196,19 @@ void AndroidMediaBackend::applyStateJson(const QString &json)
     const QJsonObject obj = doc.object();
     const bool hasPermission = obj.value(QStringLiteral("hasPermission")).toBool(true);
     const bool hasMedia = obj.value(QStringLiteral("hasMedia")).toBool(false);
+    if (m_following && !m_applyingFollow) {
+        m_hasPermission = hasPermission;
+        if (!hasPermission || !hasMedia || !obj.value(QStringLiteral("playing")).toBool(false)) {
+            m_ownState = json;
+            return;
+        }
+        // Something plays here now: this device takes over.
+        m_following = false;
+        m_ownState.clear();
+        m_lastArtworkRevision = -1;
+        m_lastArtworkUri.clear();
+        emit controlsChanged();
+    }
     m_hasPermission = hasPermission;
 
     if (!hasPermission || !hasMedia) {
@@ -527,6 +595,10 @@ double AndroidMediaBackend::livePosition() const
 
 void AndroidMediaBackend::togglePlay()
 {
+    if (m_following) {
+        emit remoteCommand(m_playing ? QStringLiteral("pause") : QStringLiteral("play"), 0);
+        return;
+    }
     if (!m_hasPermission) {
 #ifdef Q_OS_ANDROID
         QJniObject ctx = QNativeInterface::QAndroidApplication::context();
@@ -546,6 +618,10 @@ void AndroidMediaBackend::togglePlay()
 
 void AndroidMediaBackend::play()
 {
+    if (m_following) {
+        emit remoteCommand(QStringLiteral("play"), 0);
+        return;
+    }
     if (!m_hasPermission) {
         togglePlay();
         return;
@@ -567,6 +643,10 @@ void AndroidMediaBackend::play()
 
 void AndroidMediaBackend::pause()
 {
+    if (m_following) {
+        emit remoteCommand(QStringLiteral("pause"), 0);
+        return;
+    }
     if (!m_controlsAvailable || !m_hasPermission)
         return;
     if (m_playing) {
@@ -585,6 +665,10 @@ void AndroidMediaBackend::pause()
 
 void AndroidMediaBackend::next()
 {
+    if (m_following) {
+        emit remoteCommand(QStringLiteral("next"), 0);
+        return;
+    }
     if (!m_controlsAvailable || !m_hasPermission)
         return;
 #ifdef Q_OS_ANDROID
@@ -594,6 +678,10 @@ void AndroidMediaBackend::next()
 
 void AndroidMediaBackend::previous()
 {
+    if (m_following) {
+        emit remoteCommand(QStringLiteral("previous"), 0);
+        return;
+    }
     if (!m_controlsAvailable || !m_hasPermission)
         return;
 #ifdef Q_OS_ANDROID
@@ -603,7 +691,13 @@ void AndroidMediaBackend::previous()
 
 void AndroidMediaBackend::seek(double seconds)
 {
-    if (!std::isfinite(seconds) || !m_hasPermission)
+    if (!std::isfinite(seconds))
+        return;
+    if (m_following) {
+        emit remoteCommand(QStringLiteral("seek"), std::max(0.0, seconds));
+        return;
+    }
+    if (!m_hasPermission)
         return;
     const double clamped = m_duration > 0.0 ? std::clamp(seconds, 0.0, m_duration) : std::max(0.0, seconds);
     m_position = clamped;

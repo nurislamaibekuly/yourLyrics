@@ -300,7 +300,7 @@ Item {
         width: parent ? parent.width : 0
         height: Math.max(58, copyCol.implicitHeight + 22)
 
-        Rectangle {
+        SmoothRect {
             anchors.fill: parent
             anchors.margins: 4
             radius: 18
@@ -450,7 +450,7 @@ Item {
     }
 
     // One of a list of choices: a picture, a name and what it means.
-    component OptionCard: Rectangle {
+    component OptionCard: SmoothRect {
         id: optionCard
         property string label: ""
         property string detail: ""
@@ -831,7 +831,7 @@ Item {
                 enabled: root.liquidGlass
                 opacity: root.liquidGlass ? 1.0 : 0.42
 
-                Rectangle {
+                SmoothRect {
                     id: glassSliderCapsule
                     anchors.left: parent.left
                     anchors.right: parent.right
@@ -1083,7 +1083,7 @@ Item {
 
                 Repeater {
                     model: root.fontOptions
-                    Rectangle {
+                    SmoothRect {
                         id: fontTile
                         required property var modelData
                         readonly property bool selected: root.fontId === modelData.value
@@ -1136,7 +1136,7 @@ Item {
                 onPicked: function (value) { root.lyricsWeight = value }
             }
 
-            Rectangle {
+            SmoothRect {
                 width: parent.width
                 height: movementRows.height
                 radius: 22
@@ -1165,7 +1165,7 @@ Item {
     // --- Artwork and background ---
     Component {
         id: artworkStep
-        Rectangle {
+        SmoothRect {
             height: artworkRows.height
             radius: 22
             color: root.cardColor

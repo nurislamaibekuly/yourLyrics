@@ -388,7 +388,8 @@ jobs:
             libfontconfig1-dev \
             libdbus-1-dev \
             libxcb1-dev \
-            libpulse-dev
+            libpulse-dev \
+            libudev-dev
 
       - name: Install Qt ${{ env.QT_VERSION }}
         uses: jurplel/install-qt-action@v4

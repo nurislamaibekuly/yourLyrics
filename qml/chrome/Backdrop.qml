@@ -13,12 +13,17 @@ Item {
     readonly property bool exciting: lyricsVisible && nowPlaying.lyrics.length > 0
     property bool forcePortrait: false
     property string uiStyle: "macos"
+    // tvOS has a backdrop of its own, and darkens it behind the controls.
+    readonly property bool tv: uiStyle === "tvos"
+    property bool controlsShown: true
     readonly property bool landscape: !forcePortrait && width >= height
     property real time: 0
-    property real pinch: (uiStyle === "tvos" || exciting || appSettings.backdropAlwaysWarp) ? 1 : 0
+    property real pinch: (exciting || appSettings.backdropAlwaysWarp) ? 1 : 0
     property real saturation: 2.4
     // Developer options can pin one of the five meshes; otherwise a random one per launch.
     readonly property int randomMesh: Math.floor(Math.random() * 5)
+    // The three meshes tvOS uses.
+    readonly property int tvMesh: [1, 3, 4].indexOf(meshIndex) >= 0 ? meshIndex : [1, 3, 4][meshIndex % 3]
     property int meshIndex: appSettings.backdropMesh >= 0 ? appSettings.backdropMesh : randomMesh
     readonly property string meshPrefix: "qrc:/amlbg/" + (landscape ? "landscape-" : "portrait-") + meshIndex
 
@@ -39,7 +44,7 @@ Item {
     property string requestedUrl: ""
     property bool hasInitialArtwork: false
     property real crossfadeProgress: 1.0
-    readonly property real crossfadeDuration: 1.35
+    readonly property real crossfadeDuration: tv ? 2.0 : 1.35
     // Even speed: the shader eases each spot as the new colours reach it.
     readonly property real crossfadeMix: crossfadeProgress
 
@@ -105,7 +110,6 @@ Item {
     }
 
     Behavior on pinch {
-        enabled: root.uiStyle !== "tvos"
         NumberAnimation { duration: 400; easing.type: Easing.BezierSpline; easing.bezierCurve: [0.42,0,0.58,1,1,1] }
     }
     Behavior on saturation { NumberAnimation { duration: 400 } }
@@ -121,7 +125,7 @@ Item {
         onTriggered: {
             const dt = Math.min(frameTime, 0.1)
             if (root.nowPlaying.playing || root.settling)
-                root.time += dt * (root.uiStyle === "tvos" ? 2.0 : 1.0)
+                root.time += dt
             if (root.crossfadeProgress < 1.0) {
                 root.crossfadeProgress = Math.min(1.0, root.crossfadeProgress + dt / root.crossfadeDuration)
                 if (root.crossfadeProgress >= 1.0 && root.requestedUrl !== root.desiredArtwork)
@@ -171,10 +175,25 @@ Item {
 
     readonly property real renderScale: Qt.platform.os === "android" ? 0.35 : 0.5
 
+    Loader {
+        anchors.fill: parent
+        active: root.tv
+        sourceComponent: TvBackdrop {
+            artwork: root.activeSlot === 0 ? artSlot0 : artSlot1
+            prevArtwork: root.prevSlot === 0 ? artSlot0 : artSlot1
+            crossfade: root.crossfadeMix
+            time: root.time
+            pulse: root.pulse
+            controlsShown: root.controlsShown
+            flat: screenPass.flat
+            mesh: "qrc:/amlbg/landscape-" + root.tvMesh + "-to.png"
+        }
+    }
+
     ShaderEffect {
         id: rotating
-        width: Math.max(1, Math.floor(root.width * Screen.devicePixelRatio * appSettings.uiScale * root.renderScale / 4))
-        height: Math.max(1, Math.floor(root.height * Screen.devicePixelRatio * appSettings.uiScale * root.renderScale / 4))
+        width: root.tv ? 1 : Math.max(1, Math.floor(root.width * Screen.devicePixelRatio * appSettings.uiScale * root.renderScale / 4))
+        height: root.tv ? 1 : Math.max(1, Math.floor(root.height * Screen.devicePixelRatio * appSettings.uiScale * root.renderScale / 4))
         visible: false
         blending: false
         property var artwork: root.activeSlot === 0 ? artSlot0 : artSlot1
@@ -238,6 +257,8 @@ Item {
     }
 
     ShaderEffect {
+        id: screenPass
+        visible: !root.tv
         anchors.fill: parent
         scale: 1.05
         blending: false
@@ -246,7 +267,7 @@ Item {
         property var meshTo: toMesh
         property vector2d itemSize: Qt.vector2d(width, height)
         property real pinchMix: root.pinch
-        property real warpMix: root.uiStyle === "tvos" ? 1.0 : (Math.sin(root.time / 3.5) + 1) * 0.5
+        property real warpMix: (Math.sin(root.time / 3.5) + 1) * 0.5
         property real contrast: root.pulse.contrastBoost
         property real saturation: root.saturation + root.pulse.saturationBoost
         mesh: GridMesh { resolution: root.landscape ? Qt.size(32, 32) : Qt.size(20, 20) }

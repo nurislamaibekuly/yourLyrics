@@ -661,7 +661,7 @@ SheetView {
             }
 
             // 1. Track Summary Card (.share-lyrics-summary)
-            Rectangle {
+            SmoothRect {
                 id: summaryGroup
                 opacity: root.clearOfFlyer(root.sheetCardY + root.contentTopOffset + y + height)
                 anchors.top: parent.top
@@ -683,13 +683,13 @@ SheetView {
                     anchors.leftMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
 
-                    Rectangle {
+                    SmoothRect {
                         anchors.fill: parent
                         radius: 10
                         color: "#2e787880"
                     }
 
-                    Rectangle {
+                    SmoothRect {
                         id: coverMask
                         anchors.fill: parent
                         radius: 10
@@ -725,7 +725,7 @@ SheetView {
                         }
                     }
 
-                    Rectangle {
+                    SmoothRect {
                         anchors.fill: parent
                         radius: 10
                         color: "transparent"
@@ -756,7 +756,7 @@ SheetView {
                         elide: Text.ElideRight
                     }
 
-                    Text {
+                    FadedText {
                         width: parent.width
                         visible: text.length > 0
                         text: root.shownArtist
@@ -802,7 +802,7 @@ SheetView {
                         elide: Text.ElideRight
                     }
 
-                    Text {
+                    FadedText {
                         id: charsText
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
@@ -816,7 +816,7 @@ SheetView {
                     }
                 }
 
-                Text {
+                FadedText {
                     width: parent.width
                     text: Qt.platform.os === "android"
                         ? "Tap lines to select."

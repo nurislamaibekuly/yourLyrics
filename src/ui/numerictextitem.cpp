@@ -194,7 +194,7 @@ QImage blurAlphaImage(const QImage &src, qreal sigma)
     return img;
 }
 
-constexpr double kMaxBlurPx = 4.0;
+constexpr double kMinBlurPx = 4.0;
 
 } // namespace
 
@@ -559,6 +559,9 @@ void NumericTextItem::releaseResources()
     m_atlasTextureDirty = true;
 }
 
+// Big digits need more blur to melt away the way small ones do.
+double NumericTextItem::maxBlur() const { return std::max(kMinBlurPx, m_fontSize * 0.18); }
+
 void NumericTextItem::rebuildAtlas()
 {
     m_atlasDirty = false;
@@ -581,9 +584,10 @@ void NumericTextItem::rebuildAtlas()
     m_digitAdvance = std::max<qreal>(4.0, maxDigitAdv);
 
     // Characters rasterized into the dual (crisp + blurred) glyph atlas.
-    static const QString kCharset = QStringLiteral("0123456789:-,./+ ");
+    // Big text is a clock: without the rest, the texture still fits on every phone.
+    const QString kCharset = m_fontSize > 40 ? QStringLiteral("0123456789:.") : QStringLiteral("0123456789:-,./+ ");
     const qreal dpr = m_dpr;
-    const int padCss = static_cast<int>(std::ceil(kMaxBlurPx * 2.2)) + 2; // room for blur(4px) halo
+    const int padCss = static_cast<int>(std::ceil(maxBlur() * 2.2)) + 2; // room for blur(4px) halo
     const int padPx = static_cast<int>(std::ceil(padCss * dpr));
     const int cellHPx = static_cast<int>(std::ceil(lineH * dpr)) + padPx * 2;
     const int gapPx = 2;
@@ -648,7 +652,7 @@ void NumericTextItem::rebuildAtlas()
     }
 
     // Pre-blur row 1 (sigma ~= 2.0 * dpr matches CSS filter: blur(4px))
-    const QImage blurRow = blurAlphaImage(sharpRow, 1.9 * dpr);
+    const QImage blurRow = blurAlphaImage(sharpRow, 1.9 * dpr * maxBlur() / kMinBlurPx);
 
     QImage combined(atlasW, atlasH, QImage::Format_ARGB32_Premultiplied);
     combined.fill(Qt::transparent);
@@ -766,7 +770,7 @@ void NumericTextItem::applyTransition(const QString &nextText, bool up, bool ani
 
     const double now = nowSec();
     const SpringParams sp = currentSpring();
-    const double travel = m_contentHeight * 0.62;
+    const double travel = m_contentHeight * m_travel;
     const double enterY = up ? travel : -travel;
     const double exitY = -enterY;
     const double staggerSec = m_staggerMs * 0.005;
@@ -812,12 +816,12 @@ void NumericTextItem::applyTransition(const QString &nextText, bool up, bool ani
         if (hasOld) {
             Glyph g = m_glyphs[oi];
             g.exiting = true;
-            g.go(g.cx.target, exitY, 0.4, 0.0, kMaxBlurPx, now, sp, delay);
+            g.go(g.cx.target, exitY, 0.4, 0.0, maxBlur(), now, sp, delay);
             m_exiting.append(g);
         }
         if (hasNew) {
             Glyph g;
-            g.init(nextText[ni], pos[ni], enterY, 0.4, 0.0, kMaxBlurPx);
+            g.init(nextText[ni], pos[ni], enterY, 0.4, 0.0, maxBlur());
             g.go(pos[ni], 0.0, 1.0, 1.0, 0.0, now, sp, delay);
             nextGlyphs[ni] = g;
         }
@@ -941,7 +945,10 @@ QSGNode *NumericTextItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData 
         const double y = g.cy.sampleValue(now);
         const double s = g.cs.sampleValue(now);
         const double blurPx = g.cb.sampleValue(now);
-        const float blurMix = static_cast<float>(std::clamp(blurPx / kMaxBlurPx, 0.0, 1.0));
+        float blurMix = static_cast<float>(std::clamp(blurPx / maxBlur(), 0.0, 1.0));
+        // Half blurred is a sharp digit inside its own glow, which shows when it's big.
+        if (m_fontSize > 40)
+            blurMix = 1.0f - std::pow(1.0f - blurMix, 4.0f);
 
         // Transform origin: 50% width, 55% height (matching CSS transform-origin: 50% 55%)
         const double ox = x + ag.advance * 0.5;

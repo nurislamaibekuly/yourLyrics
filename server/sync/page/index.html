@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#101012">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>yourLyrics</title>
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/page.js"></script>
+</head>
+<body class="loading">
+<canvas id="backdrop" aria-hidden="true"></canvas>
+<div id="dusk"></div>
+
+<!-- No wrapper around these: each blends with the backdrop, so none may sit in a layer of its own. -->
+<div id="cover" class="player"><div id="art"></div><canvas id="melt"></canvas></div>
+<h1 id="title" class="player label"><span class="strip"></span></h1>
+<p id="artist" class="player label"><span class="strip"></span></p>
+<div id="seek" class="player" role="slider" tabindex="0" aria-label="Position" aria-valuemin="0"><i class="track"></i><i class="fill"></i></div>
+<span id="elapsed" class="player time">0:00</span>
+<span id="remaining" class="player time">-0:00</span>
+<button id="previous" class="player key back" aria-label="Previous" disabled><span class="arrows"><img src="/icons/skip-arrow.svg" alt=""><img src="/icons/skip-arrow.svg" alt=""><img src="/icons/skip-arrow.svg" alt=""></span></button>
+<button id="toggle" class="player key" aria-label="Play" disabled><span class="symbols"><img src="/icons/play.svg" alt=""><img src="/icons/pause.svg" alt=""></span></button>
+<button id="next" class="player key" aria-label="Next" disabled><span class="arrows"><img src="/icons/skip-arrow.svg" alt=""><img src="/icons/skip-arrow.svg" alt=""><img src="/icons/skip-arrow.svg" alt=""></span></button>
+<p id="status" class="player" role="status"><img src="/icons/airplay.svg" alt=""><span></span></p>
+<a id="app" class="player" hidden>Open in yourLyrics</a>
+
+<form id="ask" hidden>
+  <img src="/icon.png" alt="">
+  <h1>Enter your sync code</h1>
+  <p>It's in yourLyrics, in Settings, under Devices.</p>
+  <input id="code" aria-label="Sync code" placeholder="XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="go" maxlength="20">
+  <button>Continue</button>
+  <p id="wrong" role="alert"></p>
+</form>
+<div id="veil"></div>
+</body>
+</html>

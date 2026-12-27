@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import YourLyrics 1.0
+import "../ui"
 
 // Word-by-word GPU lyrics view:
 // C++ LyricLineItem (Retina glyph atlas + single-draw-call Metal karaoke sweep,
@@ -110,7 +111,9 @@ Item {
         if (uiStyle === "ipados")
             return Math.max(18, Math.min(windowHeight * vh, width * 0.095))
         if (uiStyle === "tvos")
-            return Math.max(22, Math.min(windowHeight * vh * 1.25, width * 0.115))
+            // 76 pt beside a 523 pt cover, as on the Apple TV (the cover is PlayerColumn's tvArtSize).
+            return Math.max(22, Math.min(windowWidth * 0.2725, windowHeight * 0.49) * 76 / 523
+                                * appSettings.lyricsFontVh / 5.0)
         return Math.max(18,
             Math.min(windowHeight * vh,
                      windowWidth * (appSettings.lyricsFontVh * 1030.0 / 1376.0 / 100.0)))
@@ -118,14 +121,14 @@ Item {
     readonly property real effectiveLineHeight: {
         if (uiStyle === "ios" || uiStyle === "phone_landscape") return 1.18
         if (uiStyle === "ipados") return 1.0833
-        if (uiStyle === "tvos") return 1.16
+        if (uiStyle === "tvos") return 1.2
         return theme.lyricsLineHeight
     }
     readonly property real lineSpacing: {
         if (uiStyle === "ios") return Math.max(18, fontSize * 0.72) * appSettings.lyricsSpacing
         if (uiStyle === "phone_landscape") return Math.max(16, fontSize * 0.68) * appSettings.lyricsSpacing
         if (uiStyle === "ipados") return Math.max(24, fontSize * 0.85) * appSettings.lyricsSpacing
-        if (uiStyle === "tvos") return Math.max(54, fontSize * 1.15) * appSettings.lyricsSpacing
+        if (uiStyle === "tvos") return fontSize * 1.316 * appSettings.lyricsSpacing
         return Math.max(25, fontSize * 0.735) * appSettings.lyricsSpacing
     }
     // 0.0 = pin top edge of active line to anchorCenter (iOS portrait & iPadOS)
@@ -141,8 +144,9 @@ Item {
         }
         if (uiStyle === "ipados")
             return Math.max(0, windowHeight * 0.30 - y)
+        // As on the Apple TV: the current line is centred on the cover.
         if (uiStyle === "tvos")
-            return Math.max(0, windowHeight * 0.50 - y)
+            return Math.max(0, windowHeight * 0.437 - y)
         return Math.max(0, windowHeight * 0.3815 - y)
     }
     // The iOS 27 lyrics style keeps lines to 0.85 of the width on phone layouts too.
@@ -175,10 +179,11 @@ Item {
             return Qt.vector4d(topSolid, midBottom, controlsFade, fullFadeStart)
         }
         if (uiStyle === "tvos") {
-            const topSolid = Math.max(1, h * 0.12)
-            const midBottom = Math.max(topSolid + 20, h * 0.74)
-            const controlsFade = Math.max(midBottom + 20, h * 0.86)
-            const fullFadeStart = Math.max(controlsFade + 20, h * 0.90)
+            const topSolid = Math.max(1, h * 0.26)
+            // Gone before the buttons above the progress bar.
+            const midBottom = Math.max(topSolid + 20, h * 0.63)
+            const controlsFade = Math.max(midBottom + 20, h * 0.735)
+            const fullFadeStart = Math.max(controlsFade + 20, h * 0.86)
             return Qt.vector4d(topSolid, midBottom, controlsFade, fullFadeStart)
         }
         if (uiStyle === "phone_landscape") {
@@ -258,6 +263,41 @@ Item {
         }
     }
 
+    // Picking a line with the remote (tvOS layout).
+    readonly property bool browsing: root.engine.browseIndex >= 0
+
+    function browse(direction) {
+        scrollReturnTimer.stop()
+        const picked = root.engine.browse(direction)
+        if (picked)
+            browseReleaseTimer.restart()
+        return picked
+    }
+
+    function endBrowse() {
+        browseReleaseTimer.stop()
+        root.engine.endBrowse()
+    }
+
+    function playPickedLine() {
+        const line = root.lines ? root.lines[root.engine.browseIndex] : null
+        browseReleaseTimer.stop()
+        if (!line || !root.nowPlaying.controlsAvailable) {
+            root.engine.endBrowse()
+            return
+        }
+        playFrom(line)
+        if (!root.nowPlaying.playing)
+            root.nowPlaying.play()
+    }
+
+    function playFrom(line) {
+        const lyricTime = Number(line.time) || 0
+        root.engine.tapLine()
+        root.nowPlaying.seek(Math.max(0, lyricTime - appSettings.lyricsOffsetMs / 1000.0))
+        root.engine.updatePlayback(lyricTime, root.nowPlaying.playing, true)
+    }
+
     function scheduleLayout() {
         if (layoutDirty)
             return
@@ -272,8 +312,15 @@ Item {
     }
 
     onLinesChanged: loadCurrentLines()
+    // The tvOS 27 lyrics style: chosen, or automatic on the tvOS layout.
+    readonly property bool tvLook: appSettings.lyricsStyle === "tvos"
+        || (appSettings.lyricsStyle === "auto" && uiStyle === "tvos")
+    onTvLookChanged: {
+        root.engine.tvMotion = tvLook
+        root.engine.updatePlayback(root.lyricsPosition(), nowPlaying.playing, true)
+    }
     onUiStyleChanged: {
-        root.engine.lineDelay = (uiStyle === "tvos") ? 0.06 : 0.05
+        endBrowse()
         scheduleLayout()
     }
     onYChanged: scheduleLayout()
@@ -291,7 +338,7 @@ Item {
     onPronounceLatinWordsChanged: startAnnotationLayoutTrack()
 
     Component.onCompleted: {
-        root.engine.lineDelay = (uiStyle === "tvos") ? 0.06 : 0.05
+        root.engine.tvMotion = tvLook
         if (lines.length === 0)
             takeLines()
         loadCurrentLines()
@@ -340,6 +387,13 @@ Item {
         id: scrollReturnTimer
         interval: 3000
         onTriggered: root.engine.endManualScroll()
+    }
+
+    // As on the Apple TV: 3 s after the last press the next line change goes back.
+    Timer {
+        id: browseReleaseTimer
+        interval: 3000
+        onTriggered: root.engine.releaseBrowse()
     }
 
     // Runs at full display refresh rate (60/120Hz) whenever playing or springs are moving.
@@ -606,7 +660,7 @@ Item {
                     transform: Translate { y: (1 - lineItem.arrived) * root.fontSize * 1.8 }
 
                     // Hover plate (outside text blur & opacity, matching .lyrics-line-hover)
-                    Rectangle {
+                    SmoothRect {
                         visible: !lineItem.isCredit
                         x: -root.fontSize * 0.266667
                         y: -root.fontSize * 0.233333 - (lineItem.bgIsBefore ? lineItem.bgExtraHeight : 0)
@@ -662,6 +716,8 @@ Item {
                         LyricLineItem {
                             censor: appSettings.explicitFilter
                             iosMotion: appSettings.iosLyrics
+                            tvMotion: root.tvLook
+                            pointScale: root.windowHeight / 1080
                             id: wordLine
                             x: 0
                             y: 0
@@ -708,6 +764,8 @@ Item {
                                 sourceComponent: LyricLineItem {
                                     censor: appSettings.explicitFilter
                                     iosMotion: appSettings.iosLyrics
+                                    tvMotion: root.tvLook
+                                    pointScale: root.windowHeight / 1080
                                     readonly property bool subIsRtl: lineItem.swapped ? lineItem.rtlLine : lineItem.pronIsRtl
                                     width: lineItem.width + 32
                                     height: Math.max(1, contentHeight) + 32
@@ -854,6 +912,8 @@ Item {
                             LyricLineItem {
                                 censor: appSettings.explicitFilter
                                 iosMotion: appSettings.iosLyrics
+                                tvMotion: root.tvLook
+                                pointScale: root.windowHeight / 1080
                                 id: bgWordLine
                                 x: -16
                                 y: -16
@@ -957,10 +1017,7 @@ Item {
                             root.engine.setLinePressed(lineItem.index, false)
                             if (containsMouse && appSettings.tapToSeek) {
                                 scrollReturnTimer.stop()
-                                const lyricTime = Number(lineItem.modelData.time) || 0
-                                const audioTime = Math.max(0, lyricTime - appSettings.lyricsOffsetMs / 1000.0)
-                                root.nowPlaying.seek(audioTime)
-                                root.engine.updatePlayback(lyricTime, root.nowPlaying.playing, true)
+                                root.playFrom(lineItem.modelData)
                             }
                         }
                         onCanceled: {
@@ -980,6 +1037,38 @@ Item {
                     }
                 }
             }
+        }
+    }
+
+    // The picked line's time, just over the line. There are two, so one can fade out on
+    // the line it was on while the other appears on the next.
+    property int timeSlot: 0
+    property var timeLines: [-1, -1]
+    Connections {
+        target: root.engine
+        function onBrowseIndexChanged() {
+            const index = root.engine.browseIndex
+            if (index < 0)
+                return
+            const slot = 1 - root.timeSlot
+            const next = root.timeLines.slice()
+            next[slot] = index
+            root.timeLines = next
+            root.timeSlot = slot
+        }
+    }
+    Repeater {
+        model: 2
+        delegate: TvLyricTime {
+            required property int index
+            readonly property int line: root.timeLines[index]
+            readonly property Item row: line >= 0 && line < linesRepeater.count ? linesRepeater.itemAt(line) : null
+            theme: root.theme
+            point: root.windowHeight / 1080
+            seconds: row ? Number(row.modelData.time) || 0 : 0
+            shown: root.browsing && root.timeSlot === index && row !== null
+            x: row ? row.x + (row.rightAligned ? row.width - width : 0) : 0
+            y: row ? row.y - height - (row.bgIsBefore ? row.bgExtraHeight : 0) : 0
         }
     }
 }

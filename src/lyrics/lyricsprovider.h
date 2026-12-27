@@ -20,16 +20,17 @@
 //   3. LyricsFlow Catalog (with explicit/word-level edition fallback)
 //   4. Paxsenix (Apple Music TTML)
 //   5. Better Lyrics TTML
-//   6. Better Lyrics QQ (QRC)
-//   7. LiriQo
-//   8. AMLL TTML DB (catalog ID + raw-lyrics-index.jsonl fallback)
-//   9. LRCLIB (exact get + search fallback)
+//   6. lrc.red (search + TTML by ISRC)
+//   7. Better Lyrics QQ (QRC)
+//   8. LiriQo
+//   9. AMLL TTML DB (catalog ID + raw-lyrics-index.jsonl fallback)
+//  10. LRCLIB (exact get + search fallback)
 class LyricsProvider final : public QObject
 {
     Q_OBJECT
 
 public:
-    enum class Resolver { FlowCommunity, Unison, FlowCatalog, Paxsenix, BetterLyrics, BetterLyricsQq, Liriqo, Amll, LrcLib };
+    enum class Resolver { FlowCommunity, Unison, FlowCatalog, Paxsenix, BetterLyrics, LrcRed, BetterLyricsQq, Liriqo, Amll, LrcLib };
 
     struct Source {
         Resolver resolver;

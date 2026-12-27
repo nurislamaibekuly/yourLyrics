@@ -23,6 +23,9 @@ class LoudnessTap final : public QObject
     Q_PROPERTY(double spectrumScale READ spectrumScale NOTIFY reactiveChanged)
     Q_PROPERTY(double contrastBoost READ contrastBoost NOTIFY reactiveChanged)
     Q_PROPERTY(double saturationBoost READ saturationBoost NOTIFY reactiveChanged)
+    // Bass and mids, 0..1, for the tvOS backdrop.
+    Q_PROPERTY(double low READ low NOTIFY reactiveChanged)
+    Q_PROPERTY(double mid READ mid NOTIFY reactiveChanged)
     // Six levels for the little waveform, bass first. Only kept up to date while wanted.
     Q_PROPERTY(bool barsWanted MEMBER m_barsWanted NOTIFY barsChanged)
     Q_PROPERTY(bool barsHeard READ barsHeard NOTIFY barsChanged)
@@ -52,6 +55,8 @@ public:
     double contrastBoost() const { return m_contrastBoost; }
     double saturationBoost() const { return m_saturationBoost; }
     bool barsHeard() const { return m_barsHeard; }
+    double low() const { return m_low; }
+    double mid() const { return m_mid; }
 
     // Advance amlbg's SpectrumPower filter by dt seconds (called from Backdrop FrameAnimation).
     Q_INVOKABLE void step(double dt, bool exciting);
@@ -107,6 +112,8 @@ private:
     QTimer m_barsSilence;
 
     bool m_active = false;
+    double m_low = 0.0;
+    double m_mid = 0.0;
     double m_spectrumScale = 1.0;
     double m_contrastBoost = 1.0;
     double m_saturationBoost = 0.0;

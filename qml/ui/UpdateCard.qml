@@ -5,7 +5,7 @@ import QtQuick.Effects
 import QtQuick.Window
 
 // Reusable Software Update card used in both UpdateSheet and SettingsSheet (About).
-Rectangle {
+SmoothRect {
     id: card
 
     required property var theme
@@ -104,7 +104,7 @@ Rectangle {
                 height: 58
                 anchors.verticalCenter: parent.verticalCenter
 
-                Rectangle {
+                SmoothRect {
                     id: iconMask
                     anchors.fill: parent
                     radius: 14
@@ -138,7 +138,7 @@ Rectangle {
                     }
                 }
 
-                Rectangle {
+                SmoothRect {
                     anchors.fill: parent
                     radius: 14
                     color: "transparent"

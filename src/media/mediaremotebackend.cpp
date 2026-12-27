@@ -664,8 +664,68 @@ double MediaRemoteBackend::computeCurrentPosition(const QJsonObject &payload,
     return pos;
 }
 
+void MediaRemoteBackend::follow(const QVariantMap &song)
+{
+    if (!m_following) {
+        m_following = true;
+        m_awaitingPauseConfirm = false;
+        emit controlsChanged();
+    }
+    const bool playing = song.value(QStringLiteral("playing")).toBool();
+    const bool sameSong = song.value(QStringLiteral("title")).toString() == m_title
+        && song.value(QStringLiteral("artist")).toString() == m_artist;
+    const QByteArray cover = song.value(QStringLiteral("cover")).toByteArray();
+    QJsonObject payload{
+        {QStringLiteral("title"), song.value(QStringLiteral("title")).toString()},
+        {QStringLiteral("artist"), song.value(QStringLiteral("artist")).toString()},
+        {QStringLiteral("album"), song.value(QStringLiteral("album")).toString()},
+        {QStringLiteral("duration"), song.value(QStringLiteral("duration")).toDouble()},
+        {QStringLiteral("elapsedTime"), song.value(QStringLiteral("position")).toDouble()},
+        {QStringLiteral("playing"), playing},
+        {QStringLiteral("playbackRate"), playing ? 1.0 : 0.0},
+    };
+    // The cover comes a moment after the song.
+    if (!cover.isEmpty())
+        payload.insert(QStringLiteral("artworkData"), QString::fromLatin1(cover.toBase64()));
+    else if (sameSong && !m_lastArtworkBase64.isEmpty())
+        payload.insert(QStringLiteral("artworkData"), m_lastArtworkBase64);
+    // Exact, without the smoothing that a local player's samples need.
+    m_anchor = {};
+    m_applyingFollow = true;
+    publishPayload(payload, true, false);
+    m_applyingFollow = false;
+}
+
+void MediaRemoteBackend::unfollow()
+{
+    if (!m_following)
+        return;
+    m_following = false;
+    m_anchor = {};
+    emit controlsChanged();
+    const QJsonObject own = std::exchange(m_ownPayload, {});
+    if (own.isEmpty())
+        publishIdle();
+    else
+        publishPayload(own, true, false);
+}
+
 void MediaRemoteBackend::publishPayload(const QJsonObject &payload, bool hasElapsedSample, bool isDiff)
 {
+    if (m_following && !m_applyingFollow) {
+        if (!payload.value(QStringLiteral("playing")).toBool(false)) {
+            m_ownPayload = payload;
+            return;
+        }
+        // Something plays here now: this device takes over.
+        m_following = false;
+        m_anchor = {};
+        hasElapsedSample = true;
+        isDiff = false;
+        emit controlsChanged();
+    }
+    if (!m_applyingFollow)
+        m_ownPayload = payload;
     const double nowSec = static_cast<double>(QDateTime::currentMSecsSinceEpoch()) / 1000.0;
     const QString nextTitle = payload.value(QStringLiteral("title")).toString();
     const QString nextArtist = payload.value(QStringLiteral("artist")).toString();
@@ -913,6 +973,9 @@ void MediaRemoteBackend::songFilesChanged(const QString &kind, const QString &ti
 
 void MediaRemoteBackend::publishIdle()
 {
+    m_ownPayload = {};
+    if (m_following)
+        return;
     const QString shownArtwork = artwork();
     m_anchor = PlaybackAnchor{};
     m_lastArtworkBase64.clear();
@@ -970,6 +1033,10 @@ void MediaRemoteBackend::togglePlay()
 
 void MediaRemoteBackend::play()
 {
+    if (m_following) {
+        emit remoteCommand(QStringLiteral("play"), 0);
+        return;
+    }
     if (!m_controlsAvailable)
         return;
 #if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
@@ -991,6 +1058,10 @@ void MediaRemoteBackend::play()
 
 void MediaRemoteBackend::pause()
 {
+    if (m_following) {
+        emit remoteCommand(QStringLiteral("pause"), 0);
+        return;
+    }
     if (!m_controlsAvailable)
         return;
 #if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
@@ -1012,6 +1083,10 @@ void MediaRemoteBackend::pause()
 
 void MediaRemoteBackend::next()
 {
+    if (m_following) {
+        emit remoteCommand(QStringLiteral("next"), 0);
+        return;
+    }
     if (!m_controlsAvailable)
         return;
 #if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
@@ -1023,6 +1098,10 @@ void MediaRemoteBackend::next()
 
 void MediaRemoteBackend::previous()
 {
+    if (m_following) {
+        emit remoteCommand(QStringLiteral("previous"), 0);
+        return;
+    }
     if (!m_controlsAvailable)
         return;
 #if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
@@ -1057,6 +1136,10 @@ void MediaRemoteBackend::seek(double seconds)
 {
     if (!std::isfinite(seconds) || m_stopping)
         return;
+    if (m_following) {
+        emit remoteCommand(QStringLiteral("seek"), std::max(0.0, seconds));
+        return;
+    }
     const double clamped = m_duration > 0.0 ? std::clamp(seconds, 0.0, m_duration) : std::max(0.0, seconds);
 #if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     if (m_controlsAvailable)

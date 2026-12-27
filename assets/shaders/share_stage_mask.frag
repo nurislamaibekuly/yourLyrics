@@ -1,4 +1,5 @@
 #version 440
+#extension GL_GOOGLE_include_directive : enable
 
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
@@ -13,15 +14,12 @@ layout(std140, binding = 0) uniform buf {
 };
 
 layout(binding = 1) uniform sampler2D source;
+#include "continuous_corner.glsl"
 
 void main() {
     vec2 s = max(size, vec2(1.0));
     vec2 p = qt_TexCoord0 * s;
-    vec2 halfSize = s * 0.5;
-    float r = clamp(radius, 0.0, min(halfSize.x, halfSize.y));
-
-    vec2 q = abs(p - halfSize) - (halfSize - vec2(r));
-    float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+    float d = roundedDistance(p, s, radius);
     float aa = 0.65 / max(dpr, 1.0);
     float cornerAlpha = 1.0 - smoothstep(-aa, aa, d);
 

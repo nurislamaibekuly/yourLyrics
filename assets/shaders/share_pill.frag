@@ -1,4 +1,5 @@
 #version 440
+#extension GL_GOOGLE_include_directive : enable
 
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
@@ -18,20 +19,15 @@ layout(std140, binding = 0) uniform buf {
 };
 
 layout(binding = 1) uniform sampler2D backdropTex;
+#include "continuous_corner.glsl"
 
 void main() {
     vec2 size = max(pillRect.zw, vec2(1.0));
     vec2 p = qt_TexCoord0 * size;
-    vec2 halfSize = size * 0.5;
-    vec2 rel = p - halfSize;
 
     // Independent top & bottom corner radii for the share overlay
     // (20 px outer corners, 7 px inner joined corners).
-    float maxR = min(halfSize.x, halfSize.y);
-    float r = rel.y < 0.0 ? clamp(topRadius, 0.0, maxR) : clamp(bottomRadius, 0.0, maxR);
-
-    vec2 q = abs(rel) - (halfSize - vec2(r));
-    float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+    float d = roundedDistance(p, size, topRadius, bottomRadius);
     float aa = 0.65 / max(dpr, 1.0);
     float sdfAlpha = 1.0 - smoothstep(-aa, aa, d);
 

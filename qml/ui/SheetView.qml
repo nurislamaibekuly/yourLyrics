@@ -334,7 +334,7 @@ Item {
         }
 
         // Solid rounded sheet body (top corners rounded, bottom flat)
-        Rectangle {
+        SmoothRect {
             id: cardBg
             anchors.fill: parent
             topLeftRadius: root.sheetRadius
@@ -351,7 +351,7 @@ Item {
             }
 
             // Keep a readable header on renderers that cannot run the blur.
-            Rectangle {
+            SmoothRect {
                 visible: headerBlur.overlap > 0 && headerBar.visible && root.scrollable && !headerBlur.supported
                 opacity: headerBlur.overlap
                 anchors.top: parent.top
@@ -364,11 +364,10 @@ Item {
                 bottomRightRadius: 0
                 antialiasing: true
                 z: 3
-                gradient: Gradient {
-                    GradientStop { position: 0.0; color: root.bgColor }
-                    GradientStop { position: 0.5; color: Qt.rgba(root.bgColor.r, root.bgColor.g, root.bgColor.b, 0.72) }
-                    GradientStop { position: 1.0; color: Qt.rgba(root.bgColor.r, root.bgColor.g, root.bgColor.b, 0.0) }
-                }
+                stops: Qt.vector4d(0, 0.5, 1, 1)
+                color: root.bgColor
+                color1: Qt.rgba(root.bgColor.r, root.bgColor.g, root.bgColor.b, 0.72)
+                color2: Qt.rgba(root.bgColor.r, root.bgColor.g, root.bgColor.b, 0.0)
             }
 
             // Standard titled header (height 64px, centered title, 42x42 close button)
@@ -724,7 +723,7 @@ Item {
                 }
 
                 // Sheet-shaped mask so the sliding sub-page keeps the rounded top corners
-                Rectangle {
+                SmoothRect {
                     id: subPageMask
                     anchors.fill: parent
                     topLeftRadius: root.sheetRadius

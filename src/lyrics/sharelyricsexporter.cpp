@@ -295,6 +295,31 @@ void drawBackdrop(QPainter &painter, int width, int height,
     painter.fillRect(0, 0, width, height, vertical);
 }
 
+// A rectangle with continuous corners, like the ones in the app (continuous_corner.glsl).
+QPainterPath smoothRect(const QRectF &r, qreal radius)
+{
+    const qreal k = std::min(radius, std::min(r.width(), r.height()) / (2 * 1.52866483));
+    QPainterPath path;
+    // Each corner in turn, from the point where its curve starts: `along` runs with the
+    // side before it, `in` with the side after it.
+    const auto corner = [&](QPointF at, QPointF along, QPointF in, bool first) {
+        const auto point = [&](qreal back, qreal down) { return at - along * (back * k) + in * (down * k); };
+        if (first)
+            path.moveTo(point(1.52866483, 0));
+        else
+            path.lineTo(point(1.52866483, 0));
+        path.cubicTo(point(1.08849323, 0), point(0.86840689, 0), point(0.63149399, 0.07491100));
+        path.cubicTo(point(0.37282392, 0.16905899), point(0.16905899, 0.37282392), point(0.07491100, 0.63149399));
+        path.cubicTo(point(0, 0.86840689), point(0, 1.08849323), point(0, 1.52866483));
+    };
+    corner(r.topRight(), {1, 0}, {0, 1}, true);
+    corner(r.bottomRight(), {0, 1}, {-1, 0}, false);
+    corner(r.bottomLeft(), {-1, 0}, {0, -1}, false);
+    corner(r.topLeft(), {0, -1}, {1, 0}, false);
+    path.closeSubpath();
+    return path;
+}
+
 void drawRoundedDropShadow(QPainter &painter, const QRectF &rect, qreal cornerRadius,
                            const QColor &color, qreal blurPx, qreal offsetY)
 {
@@ -311,8 +336,7 @@ void drawRoundedDropShadow(QPainter &painter, const QRectF &rect, qreal cornerRa
         cp.setRenderHint(QPainter::Antialiasing, true);
         cp.setPen(Qt::NoPen);
         cp.setBrush(color);
-        cp.drawRoundedRect(QRectF(pad, pad, rect.width(), rect.height()),
-                           cornerRadius, cornerRadius);
+        cp.drawPath(smoothRect(QRectF(pad, pad, rect.width(), rect.height()), cornerRadius));
     }
 
     const QImage blurred = fastGaussianBlur(caster, sigma);
@@ -567,9 +591,7 @@ QImage ShareLyricsExporter::renderCard(const QImage &backdropSnapshot,
 
     // Opaque rounded caster + clipped cover artwork
     painter.save();
-    QPainterPath clipPath;
-    clipPath.addRoundedRect(artRect, kArtworkRadius, kArtworkRadius);
-    painter.setClipPath(clipPath);
+    painter.setClipPath(smoothRect(artRect, kArtworkRadius));
     if (!artwork.isNull()) {
         painter.fillRect(artRect, QColor(QStringLiteral("#141416")));
         const qreal scale = std::max(static_cast<qreal>(kArtworkSize) / artwork.width(),

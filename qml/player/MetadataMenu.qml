@@ -24,6 +24,7 @@ Item {
     signal openSettings()
     signal openLyrics()
     signal openSources()
+    signal openAmbient()
 
     width: buttonSize
     height: buttonSize
@@ -49,6 +50,10 @@ Item {
             {
                 label: "Lyrics & Artwork",
                 onSelect: function () { root.openLyrics() }
+            },
+            {
+                label: "Ambient mode",
+                onSelect: function () { root.openAmbient() }
             }
         ]
         if (root.nowPlaying && root.nowPlaying.sourcesSupported)

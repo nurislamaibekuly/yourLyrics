@@ -4,6 +4,8 @@
 #ifndef YOURLYRICS_BINARY_SHARED_ASSETS
 #include "app/sharedassets.h"
 #endif
+#include "devices/devicesync.h"
+#include "devices/lightshow.h"
 #include "lyrics/lyriclineitem.h"
 #include "lyrics/lyricsspringengine.h"
 #include "lyrics/sharelyricsexporter.h"
@@ -22,6 +24,10 @@
 #include "media/mediaremotebackend.h"
 #endif
 #include "ui/appiconprovider.h"
+#ifdef YOURLYRICS_HAVE_CONTROLLERS
+#include "ui/controllerinput.h"
+#endif
+#include "ui/ashcode.h"
 #include "ui/helloimageprovider.h"
 #include "ui/motioncurves.h"
 #include "ui/numerictextitem.h"
@@ -34,6 +40,7 @@
 #include <QDir>
 #include <QFile>
 #include <QEventLoop>
+#include <QDesktopServices>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QImage>
@@ -157,7 +164,7 @@ int main(int argc, char *argv[])
 #ifdef YOURLYRICS_INSIDER_VERSION
     QGuiApplication::setApplicationVersion(QStringLiteral(YOURLYRICS_INSIDER_VERSION));
 #else
-    QGuiApplication::setApplicationVersion(QStringLiteral("27.1.2"));
+    QGuiApplication::setApplicationVersion(QStringLiteral("27.2"));
 #endif
     QGuiApplication::setOrganizationName(QStringLiteral("yourLyrics"));
     QGuiApplication::setOrganizationDomain(QStringLiteral("yourlyrics.necois.fun"));
@@ -186,6 +193,7 @@ int main(int argc, char *argv[])
 
     qmlRegisterType<LyricLineItem>("YourLyrics", 1, 0, "LyricLineItem");
     qmlRegisterType<LyricsSpringEngine>("YourLyrics", 1, 0, "LyricsSpringEngine");
+    qmlRegisterType<AshCode>("YourLyrics", 1, 0, "AshCode");
     qmlRegisterType<NumericTextItem>("YourLyrics", 1, 0, "NumericTextItem");
 
     auto *artworkProvider = new ArtworkImageProvider();
@@ -285,6 +293,21 @@ int main(int argc, char *argv[])
         loudnessTap.setGain(appSettings.loudnessGain());
     });
 
+    LightShow lightShow;
+    const auto lightsFollow = [&lightShow, artworkProvider, backend]() {
+        lightShow.setCover(artworkProvider->currentImage());
+        lightShow.setPlaying(backend->playing());
+    };
+    using Backend = std::remove_pointer_t<decltype(backend)>;
+    QObject::connect(backend, &Backend::trackChanged, &lightShow, lightsFollow);
+    QObject::connect(backend, &Backend::playingChanged, &lightShow, lightsFollow);
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &lightShow, &LightShow::shutdown);
+    lightsFollow();
+    DeviceSync deviceSync;
+    deviceSync.attach(backend, [artworkProvider]() { return artworkProvider->currentImage(); });
+
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &deviceSync, &DeviceSync::shutdown);
+
     AnimatedArtProvider animatedArtProvider;
     WideArtProvider wideArtProvider;
     UpdateChecker updateChecker;
@@ -298,6 +321,8 @@ int main(int argc, char *argv[])
 
     engine.rootContext()->setContextProperty(QStringLiteral("appSettings"), &appSettings);
     engine.rootContext()->setContextProperty(QStringLiteral("playerBackend"), backend);
+    engine.rootContext()->setContextProperty(QStringLiteral("lightShow"), &lightShow);
+    engine.rootContext()->setContextProperty(QStringLiteral("deviceSync"), &deviceSync);
     engine.rootContext()->setContextProperty(QStringLiteral("motionCurves"), &motionCurves);
     engine.rootContext()->setContextProperty(QStringLiteral("windowController"), &windowController);
     engine.rootContext()->setContextProperty(QStringLiteral("wallpaperHost"), &wallpaperHost);
@@ -334,6 +359,10 @@ int main(int argc, char *argv[])
     engine.load(mainQmlUrl);
     if (engine.rootObjects().isEmpty())
         return -1;
+    QDesktopServices::setUrlHandler(QStringLiteral("yourlyrics"), &deviceSync, "openLink");
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &deviceSync, []() {
+        QDesktopServices::unsetUrlHandler(QStringLiteral("yourlyrics"));
+    });
 
 #ifdef Q_OS_ANDROID
     // Keep Vulkan scenegraph/graphics non-persistent on Android so swapchain
@@ -362,6 +391,7 @@ int main(int argc, char *argv[])
             }, Qt::SingleShotConnection);
         }
         AndroidMediaBackend *androidMediaPtr = androidMedia.get();
+        DeviceSync *deviceSyncPtr = &deviceSync;
         LoudnessTap *loudnessPtr = &loudnessTap;
         AppSettings *settingsPtr = &appSettings;
         auto backgrounded = std::make_shared<bool>(false);
@@ -370,7 +400,7 @@ int main(int argc, char *argv[])
                 settingsPtr->refreshDisplayCornerRadius();
         });
         QObject::connect(&app, &QGuiApplication::applicationStateChanged, window,
-            [window, androidMediaPtr, loudnessPtr, settingsPtr, hideAndroidStatusBar, backgrounded, useVulkan](Qt::ApplicationState state) {
+            [window, androidMediaPtr, deviceSyncPtr, loudnessPtr, settingsPtr, hideAndroidStatusBar, backgrounded, useVulkan](Qt::ApplicationState state) {
                 if (state == Qt::ApplicationSuspended || state == Qt::ApplicationHidden) {
                     if (*backgrounded)
                         return;
@@ -381,6 +411,7 @@ int main(int argc, char *argv[])
                     if (loudnessPtr)
                         loudnessPtr->stop();
                     if (androidMediaPtr)
+                        deviceSyncPtr->setBackgrounded(true);
                         androidMediaPtr->setBackgrounded(true);
                     // Send SurfaceAboutToBeDestroyed at most ONCE per background transition
                     // so Qt drops VkSwapchainKHR cleanly without double-destroying on
@@ -398,6 +429,7 @@ int main(int argc, char *argv[])
                         settingsPtr->refreshDisplayCornerRadius();
                     if (androidMediaPtr)
                         androidMediaPtr->setBackgrounded(false);
+                        deviceSyncPtr->setBackgrounded(false);
                     if (loudnessPtr) {
                         QTimer::singleShot(wasBackgrounded ? 300 : 0, loudnessPtr, [loudnessPtr]() {
                             if (QGuiApplication::applicationState() == Qt::ApplicationActive)
@@ -411,6 +443,10 @@ int main(int argc, char *argv[])
                 }
             });
     }
+#endif
+
+#ifdef YOURLYRICS_HAVE_CONTROLLERS
+    ControllerInput controllerInput(qobject_cast<QWindow *>(engine.rootObjects().value(0)));
 #endif
 
     // Development aid: render the shell to a PNG so the layout can be checked

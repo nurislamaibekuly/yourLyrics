@@ -84,7 +84,7 @@ public:
     double position() const { return m_position; }
     double duration() const { return m_duration; }
     bool playing() const { return m_playing; }
-    bool controlsAvailable() const { return m_controlsAvailable; }
+    bool controlsAvailable() const { return m_controlsAvailable || m_following; }
     double volume() const { return m_volume; }
 
     Q_INVOKABLE double livePosition() const;
@@ -97,6 +97,10 @@ public:
     Q_INVOKABLE void refresh();
     // Picks up the person's own lyrics or cover for the current song after they changed.
     void songFilesChanged(const QString &kind, const QString &title, const QString &artist);
+    // Shows another device's song (from DeviceSync) until this one plays something itself.
+    void follow(const QVariantMap &song);
+    void unfollow();
+    bool isFollowing() const { return m_following; }
     Q_INVOKABLE QVariantList lyricsSources() const;
     Q_INVOKABLE QVariantMap lyricsChoice() const;
     // Remembers a source and/or search terms for this song, then reloads.
@@ -112,6 +116,8 @@ signals:
     void playingChanged();
     void controlsChanged();
     void volumeChanged();
+    // A button pressed while following: for the device that plays.
+    void remoteCommand(const QString &name, double value);
 
 private:
     void pollBridge();
@@ -141,6 +147,10 @@ private:
     QPointer<QNetworkReply> m_artworkReply;
 
     qint64 m_lastRevision = -1;
+    bool m_following = false;
+    bool m_applyingFollow = false;
+    QString m_ownState; // what this device last said while following
+    QByteArray m_followCover;
     qint64 m_lastArtworkRevision = -1;
     QString m_lastArtworkUri;
     bool m_hasPermission = true;

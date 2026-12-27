@@ -10,6 +10,9 @@ class WindowController final : public QObject {
     Q_OBJECT
 public:
     using QObject::QObject;
+    ~WindowController() override { setKeepAwake(false); }
+    // Stops the screen from dimming or sleeping while on.
+    Q_INVOKABLE void setKeepAwake(bool awake);
     Q_INVOKABLE void applyStyle(QWindow *window, const QString &style);
     Q_INVOKABLE bool beginResize(QWindow *window, int edges, const QPointF &globalPosition);
     Q_INVOKABLE bool beginMove(QWindow *window, const QPointF &globalPosition);
@@ -36,5 +39,7 @@ private:
     QPointer<QWindow> m_dragWindow;
     QRect m_dragStart;
     QPoint m_dragOrigin;
+    bool m_awake = false;
+    quint32 m_awakeId = 0;
     Qt::Edges m_dragEdges;
 };

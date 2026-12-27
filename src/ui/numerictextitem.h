@@ -31,6 +31,8 @@ class NumericTextItem : public QQuickItem
     Q_PROPERTY(qreal stiffness READ stiffness WRITE setStiffness NOTIFY springChanged)
     Q_PROPERTY(qreal damping READ damping WRITE setDamping NOTIFY springChanged)
     Q_PROPERTY(qreal staggerMs READ staggerMs WRITE setStaggerMs NOTIFY springChanged)
+    // How far a rolling digit goes, as a share of the line height.
+    Q_PROPERTY(qreal travel MEMBER m_travel NOTIFY springChanged)
     Q_PROPERTY(qreal dpr READ dpr WRITE setDpr NOTIFY styleChanged)
     Q_PROPERTY(qreal contentWidth READ contentWidth NOTIFY layoutChanged)
     Q_PROPERTY(qreal contentHeight READ contentHeight NOTIFY layoutChanged)
@@ -161,6 +163,7 @@ private:
     double nowSec() const;
     SpringParams currentSpring() const;
     void rebuildAtlas();
+    double maxBlur() const;
     qreal charAdvance(QChar ch) const;
     QVector<qreal> computePositions(const QString &str, qreal &outTotal) const;
     void applyTransition(const QString &nextText, bool up, bool animate);
@@ -184,6 +187,7 @@ private:
     qreal m_stiffness = 210.0;
     qreal m_damping = 20.8;
     qreal m_staggerMs = 28.0;
+    qreal m_travel = 0.62;
     qreal m_dpr = 2.0;
 
     qreal m_contentWidth = 0.0;

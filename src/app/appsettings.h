@@ -39,6 +39,10 @@ class AppSettings : public QObject
     Q_PROPERTY(double loudnessGain READ loudnessGain WRITE setLoudnessGain NOTIFY loudnessGainChanged)
     Q_PROPERTY(bool animatedCovers READ animatedCovers WRITE setAnimatedCovers NOTIFY animatedCoversChanged)
     Q_PROPERTY(bool wideArtwork READ wideArtwork WRITE setWideArtwork NOTIFY wideArtworkChanged)
+    // Ambient mode: "drift", "vinyl" or "night", and the minutes without input before it
+    // opens by itself (0 = only from the menu).
+    Q_PROPERTY(QString ambientScene READ ambientScene WRITE setAmbientScene NOTIFY ambientSceneChanged)
+    Q_PROPERTY(int ambientMinutes READ ambientMinutes WRITE setAmbientMinutes NOTIFY ambientMinutesChanged)
     Q_PROPERTY(bool bleedArtwork READ bleedArtwork WRITE setBleedArtwork NOTIFY bleedArtworkChanged)
 
     // Developer options (unlocked by tapping the version in Settings)
@@ -55,10 +59,12 @@ class AppSettings : public QObject
 
     // Lyrics
     Q_PROPERTY(QVariantList lyricsProviders READ lyricsProviders NOTIFY lyricsProvidersChanged)
-    // How words move as they are sung: "macos", "ios", or "auto" to follow the layout.
+    // How words move as they are sung: "macos", "ios", "tvos", or "auto" to follow the layout.
     Q_PROPERTY(QString lyricsStyle READ lyricsStyle WRITE setLyricsStyle NOTIFY lyricsStyleChanged)
     // True when words move the iOS 27 way: chosen, or automatic on the iOS and iPadOS layouts.
     Q_PROPERTY(bool iosLyrics READ iosLyrics NOTIFY lyricsStyleChanged)
+    // The same for the tvOS 27 way.
+    Q_PROPERTY(bool tvLyrics READ tvLyrics NOTIFY lyricsStyleChanged)
     Q_PROPERTY(bool lineBlur READ lineBlur WRITE setLineBlur NOTIFY lineBlurChanged)
     Q_PROPERTY(bool lineScale READ lineScale WRITE setLineScale NOTIFY lineScaleChanged)
     Q_PROPERTY(bool lineFadeTransition READ lineFadeTransition WRITE setLineFadeTransition NOTIFY lineFadeTransitionChanged)
@@ -152,6 +158,11 @@ public:
     bool wideArtwork() const { return m_wideArtwork; }
     void setWideArtwork(bool enabled);
 
+    QString ambientScene() const { return m_ambientScene; }
+    void setAmbientScene(const QString &scene);
+    int ambientMinutes() const { return m_ambientMinutes; }
+    void setAmbientMinutes(int minutes);
+
     bool lineBlur() const { return m_lineBlur; }
     void setLineBlur(bool enabled);
 
@@ -177,13 +188,28 @@ public:
     void setSingButton(bool enabled);
     bool singVocalsOnly() const { return m_singVocalsOnly; }
     void setSingVocalsOnly(bool enabled);
-    QString lyricsStyle() const { return m_lyricsStyle; }
+    // The tvOS interface switches to tvOS 27, whatever is chosen for the others,
+    // until another style is picked while on it.
+    QString lyricsStyle() const
+    {
+        if (m_effectiveUiStyle == QLatin1String("tvos") && !m_pickedOnTv)
+            return QStringLiteral("tvos");
+        return m_lyricsStyle;
+    }
     bool iosLyrics() const
     {
-        if (m_lyricsStyle != QLatin1String("auto"))
-            return m_lyricsStyle == QLatin1String("ios");
+        const QString style = lyricsStyle();
+        if (style != QLatin1String("auto"))
+            return style == QLatin1String("ios");
         return m_effectiveUiStyle == QLatin1String("ios")
             || m_effectiveUiStyle == QLatin1String("ipados");
+    }
+    bool tvLyrics() const
+    {
+        const QString style = lyricsStyle();
+        if (style != QLatin1String("auto"))
+            return style == QLatin1String("tvos");
+        return m_effectiveUiStyle == QLatin1String("tvos");
     }
     void setLyricsStyle(const QString &style);
     bool tapToSeek() const { return m_tapToSeek; }
@@ -234,6 +260,8 @@ signals:
     void animatedCoversChanged();
     void bleedArtworkChanged();
     void wideArtworkChanged();
+    void ambientSceneChanged();
+    void ambientMinutesChanged();
     void lineBlurChanged();
     void lineScaleChanged();
     void lineFadeTransitionChanged();
@@ -289,6 +317,8 @@ private:
     bool m_animatedCovers = true;
     bool m_bleedArtwork = true;
     bool m_wideArtwork = true;
+    QString m_ambientScene = QStringLiteral("drift");
+    int m_ambientMinutes = 0;
 
     bool m_lineBlur = true;
     bool m_lineScale = false;
@@ -304,6 +334,7 @@ private:
     bool m_pronounceLatinWords = true;
 
     QString m_lyricsStyle = QStringLiteral("auto");
+    bool m_pickedOnTv = false;
     bool m_singButton = true;
     bool m_singVocalsOnly = false;
     bool m_developerMode = false;

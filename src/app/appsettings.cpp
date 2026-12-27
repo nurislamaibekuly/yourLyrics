@@ -103,6 +103,11 @@ int normalizeLyricsWeight(int weight)
     return best;
 }
 
+QString normalizeAmbientScene(const QString &scene)
+{
+    return scene == QLatin1String("vinyl") || scene == QLatin1String("night") ? scene : QStringLiteral("drift");
+}
+
 QString normalizeTextCase(const QString &value)
 {
     if (value == QLatin1String("uppercase") || value == QLatin1String("lowercase"))
@@ -138,6 +143,8 @@ AppSettings::AppSettings(QObject *parent)
     , m_animatedCovers(m_settings.value(QStringLiteral("artwork/animatedCovers"), true).toBool())
     , m_bleedArtwork(m_settings.value(QStringLiteral("artwork/bleedArtwork"), true).toBool())
     , m_wideArtwork(m_settings.value(QStringLiteral("artwork/wideArtwork"), true).toBool())
+    , m_ambientScene(normalizeAmbientScene(m_settings.value(QStringLiteral("ambient/scene")).toString()))
+    , m_ambientMinutes(std::clamp(m_settings.value(QStringLiteral("ambient/minutes"), 0).toInt(), 0, 60))
     , m_lineScale(m_settings.value(QStringLiteral("lyrics/lineScale"), false).toBool())
     , m_enhancedLineContrast(m_settings.value(QStringLiteral("lyrics/enhancedLineContrast"), true).toBool())
     , m_accelerateFill(m_settings.value(QStringLiteral("lyrics/accelerateFill"), true).toBool())
@@ -163,7 +170,8 @@ AppSettings::AppSettings(QObject *parent)
     }
     if (m_uiTheme != QStringLiteral("dark") && m_uiTheme != QStringLiteral("light"))
         m_uiTheme = QStringLiteral("dark");
-    if (m_lyricsStyle != QStringLiteral("macos") && m_lyricsStyle != QStringLiteral("ios"))
+    if (m_lyricsStyle != QStringLiteral("macos") && m_lyricsStyle != QStringLiteral("ios")
+        && m_lyricsStyle != QStringLiteral("tvos"))
         m_lyricsStyle = QStringLiteral("auto");
     loadStyleLyricsSettings(false);
     qInfo() << "[settings] loaded style=" << m_uiStyle
@@ -195,10 +203,13 @@ void AppSettings::setEffectiveUiStyle(const QString &style)
         return;
     const bool wasMobile = isMobileStyle();
     const bool wasIosLyrics = iosLyrics();
+    const bool wasTvLyrics = tvLyrics();
+    const QString wasStyle = lyricsStyle();
     m_effectiveUiStyle = style;
+    m_pickedOnTv = false;
     if (wasMobile != isMobileStyle())
         loadStyleLyricsSettings(true);
-    if (wasIosLyrics != iosLyrics())
+    if (wasIosLyrics != iosLyrics() || wasTvLyrics != tvLyrics() || wasStyle != lyricsStyle())
         emit lyricsStyleChanged();
 }
 
@@ -383,11 +394,14 @@ void AppSettings::setSingVocalsOnly(bool enabled)
 
 void AppSettings::setLyricsStyle(const QString &style)
 {
-    const QString value = (style == QLatin1String("ios") || style == QLatin1String("macos"))
+    const QString value = (style == QLatin1String("ios") || style == QLatin1String("macos")
+        || style == QLatin1String("tvos"))
         ? style : QStringLiteral("auto");
-    if (m_lyricsStyle == value)
+    const bool onTv = m_effectiveUiStyle == QLatin1String("tvos");
+    if (onTv ? (m_pickedOnTv && m_lyricsStyle == value) : m_lyricsStyle == value)
         return;
     m_lyricsStyle = value;
+    m_pickedOnTv = onTv;
     m_settings.setValue(QStringLiteral("lyrics/style"), m_lyricsStyle);
     emit lyricsStyleChanged();
 }
@@ -511,6 +525,26 @@ void AppSettings::setAnimatedCovers(bool enabled)
     m_animatedCovers = enabled;
     m_settings.setValue(QStringLiteral("artwork/animatedCovers"), m_animatedCovers);
     emit animatedCoversChanged();
+}
+
+void AppSettings::setAmbientScene(const QString &scene)
+{
+    const QString next = normalizeAmbientScene(scene);
+    if (m_ambientScene == next)
+        return;
+    m_ambientScene = next;
+    m_settings.setValue(QStringLiteral("ambient/scene"), m_ambientScene);
+    emit ambientSceneChanged();
+}
+
+void AppSettings::setAmbientMinutes(int minutes)
+{
+    minutes = std::clamp(minutes, 0, 60);
+    if (m_ambientMinutes == minutes)
+        return;
+    m_ambientMinutes = minutes;
+    m_settings.setValue(QStringLiteral("ambient/minutes"), m_ambientMinutes);
+    emit ambientMinutesChanged();
 }
 
 void AppSettings::setWideArtwork(bool enabled)
@@ -723,6 +757,8 @@ void AppSettings::resetDefaults()
     setAnimatedCovers(true);
     setBleedArtwork(true);
     setWideArtwork(true);
+    setAmbientScene(QStringLiteral("drift"));
+    setAmbientMinutes(0);
     m_settings.remove(QStringLiteral("lyrics/tvos/lineBlur"));
     m_settings.remove(QStringLiteral("lyrics/tvos/lineFadeTransition"));
     m_settings.remove(QStringLiteral("lyrics/tvos/fadeCompletedLines"));

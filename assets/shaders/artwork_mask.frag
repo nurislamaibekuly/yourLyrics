@@ -1,4 +1,5 @@
 #version 440
+#extension GL_GOOGLE_include_directive : enable
 
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
@@ -14,16 +15,12 @@ layout(std140, binding = 0) uniform buf {
 };
 
 layout(binding = 1) uniform sampler2D source;
+#include "continuous_corner.glsl"
 
 void main() {
     vec2 uv = qt_TexCoord0;
     vec2 p = uv * size;
-    vec2 halfSize = size * 0.5;
-    float r = clamp(radius, 0.0, min(halfSize.x, halfSize.y));
-
-    // Antialiased rounded-rectangle SDF
-    vec2 q = abs(p - halfSize) - (halfSize - vec2(r));
-    float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+    float d = roundedDistance(p, size, radius);
     float cornerAlpha = 1.0 - smoothstep(-0.75, 0.75, d);
 
     // One fade that dissolves the art into the backdrop toward the bottom and right.

@@ -7,7 +7,24 @@
 #include <memory>
 
 #ifdef Q_OS_MACOS
+#include <IOKit/pwr_mgt/IOPMLib.h>
 void refreshMacWindowShadow(QWindow *window); // wallpaperhost_mac.mm
+#endif
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
+#ifdef Q_OS_ANDROID
+#include <QCoreApplication>
+#include <QJniObject>
+#endif
+#ifdef Q_OS_LINUX
+#ifndef Q_OS_ANDROID
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
+#endif
 #endif
 
 namespace {
@@ -22,6 +39,63 @@ QRect fitToScreen(QRect rect, const QRect &area)
     rect.moveTop(std::clamp(rect.y(), area.top(), area.bottom() - rect.height() + 1));
     return rect;
 }
+}
+
+void WindowController::setKeepAwake(bool awake)
+{
+    if (awake == m_awake)
+        return;
+    m_awake = awake;
+#if defined(Q_OS_MACOS)
+    if (awake) {
+        IOPMAssertionID id = kIOPMNullAssertionID;
+        if (IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep, kIOPMAssertionLevelOn,
+                                        CFSTR("yourLyrics ambient mode"), &id) == kIOReturnSuccess)
+            m_awakeId = id;
+    } else if (m_awakeId) {
+        IOPMAssertionRelease(m_awakeId);
+        m_awakeId = 0;
+    }
+#elif defined(Q_OS_WIN)
+    SetThreadExecutionState(awake ? (ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED) : ES_CONTINUOUS);
+#elif defined(Q_OS_ANDROID)
+    QNativeInterface::QAndroidApplication::runOnAndroidMainThread([awake]() {
+        const QJniObject activity = QNativeInterface::QAndroidApplication::context();
+        const QJniObject window = activity.callObjectMethod("getWindow", "()Landroid/view/Window;");
+        constexpr jint kKeepScreenOn = 0x00000080;
+        if (window.isValid())
+            window.callMethod<void>(awake ? "addFlags" : "clearFlags", "(I)V", kKeepScreenOn);
+    });
+#elif defined(Q_OS_LINUX)
+    const auto call = [](const char *method) {
+        return QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.ScreenSaver"),
+            QStringLiteral("/org/freedesktop/ScreenSaver"), QStringLiteral("org.freedesktop.ScreenSaver"),
+            QString::fromLatin1(method));
+    };
+    if (awake) {
+        QDBusMessage message = call("Inhibit");
+        message << QStringLiteral("yourLyrics") << QStringLiteral("Ambient mode");
+        auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(message), this);
+        connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, call](QDBusPendingCallWatcher *done) {
+            const QDBusPendingReply<uint> reply = *done;
+            done->deleteLater();
+            if (reply.isError())
+                return;
+            if (m_awake) {
+                m_awakeId = reply.value();
+            } else {
+                QDBusMessage message = call("UnInhibit");
+                message << reply.value();
+                QDBusConnection::sessionBus().send(message);
+            }
+        });
+    } else if (m_awakeId) {
+        QDBusMessage message = call("UnInhibit");
+        message << uint(m_awakeId);
+        QDBusConnection::sessionBus().send(message);
+        m_awakeId = 0;
+    }
+#endif
 }
 
 void WindowController::applyStyle(QWindow *window, const QString &style)

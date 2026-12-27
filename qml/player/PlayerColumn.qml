@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Window
 import YourLyrics 1.0
 import "../solarium"
+import "../ui"
 import "PlaybackMotion.js" as Motion
 import "../solarium/SolariumSprings.js" as Springs
 
@@ -27,6 +28,7 @@ Item {
     // Immersive artwork without lyrics, and nobody touching anything: only the cover is left.
     property bool immersiveIdle: false
     property bool menuFocused: false
+    property bool progressFocused: false
     readonly property bool menuOpen: menuView ? menuView.isOpen : false
     property alias remoteMenuButton: metadataMenu
     property alias remoteProgressBar: progressBar
@@ -37,6 +39,7 @@ Item {
     signal openLyrics()
     signal toggleLyrics()
     signal openSources()
+    signal openAmbient()
 
     readonly property bool isIos: uiStyle === "ios"
     readonly property bool isPhoneLandscape: uiStyle === "phone_landscape"
@@ -161,8 +164,11 @@ Item {
     readonly property real tvArtistSize: Math.max(13, height * 0.025)
     readonly property real tvTitleGap: height * 0.016
     readonly property real tvGroupHeight: tvArtSize + tvTitleGap + (tvMetaCol.height > 0 ? tvMetaCol.height : (tvTitleSize * 1.35 + tvArtistSize * 1.35))
-    readonly property real tvArtTop: Math.max(24, (height - tvGroupHeight) / 2)
-    readonly property real tvControlSize: Math.max(32, height * 0.034)
+    // The cover steps up to make room while the controls are showing; the lyrics stay put.
+    readonly property real tvArtTop: Math.max(24, (height - tvGroupHeight) / 2 - height * (0.023 + 0.0385 * phoneControlsAlpha))
+    // 69 pt buttons on a 1080 pt screen, 24 pt apart.
+    readonly property real tvControlSize: Math.max(32, height * 0.064)
+    readonly property real tvControlGap: height * 0.022
 
     // Unified artwork geometry
     readonly property real artworkSize: {
@@ -192,7 +198,7 @@ Item {
         if (isIos) return 10 + (5 - 10) * iosCompactProgress
         if (isPhoneLandscape) return Math.max(10, Math.round(phoneArtSize * 0.042))
         if (isIpados) return 10
-        if (isTvos) return height * 0.01
+        if (isTvos) return height * 0.018
         return height * theme.artifactRadiusRatio
     }
 
@@ -248,12 +254,13 @@ Item {
         if (isIos) return height * 0.655
         if (isPhoneLandscape) return phoneHeaderBottom + phoneMidSpan * 0.19
         if (isIpados) return Math.max(ipadArtBottom + ipadArtSize * 0.226, artistY + artistSize * 1.28 + 10)
-        if (isTvos) return height * 0.853
+        if (isTvos) return height * 0.8385
         return Math.max(artistY + artistSize * 1.35 + 10, height * theme.progressTopRatio)
     }
-    readonly property real progressHeight: isIpados
+    readonly property real progressHeight: isTvos ? Math.max(5, height * 0.013)
+        : isIpados
         ? Math.max(5, ipadArtSize * 0.0135)
-        : (isIos || isPhoneLandscape || isTvos)
+        : (isIos || isPhoneLandscape)
             ? Math.max(4, height * 0.008)
             : Math.max(4, height * theme.progressHeightRatio)
 
@@ -264,6 +271,12 @@ Item {
         if (isTvos) return tvControlSize
         return Math.max(19, height * 0.025)
     }
+
+    // Where the cover is on screen, for scenes that open out of it.
+    readonly property rect coverRect: Qt.rect(artworkGroup.shownX, artworkGroup.shownY,
+                                              artworkGroup.shownSize, artworkGroup.shownSize)
+    // Immersive artwork beside the lyrics runs into the window's corner.
+    readonly property real coverCornered: bleedProgress * (1.0 - slideProgress)
 
     // Slide to center when lyrics are hidden (macOS, iPadOS, tvOS)
     property real slideProgress: 0
@@ -973,7 +986,7 @@ Item {
                 anchors.verticalCenter: tvTitleText.verticalCenter
             }
 
-            Text {
+            FadedText {
                 id: tvTitleText
                 width: Math.min(implicitWidth, Math.max(60, root.tvArtSize - eqBars.width - root.tvTitleSize * 0.4))
                 text: root.shownTitle
@@ -988,7 +1001,7 @@ Item {
             }
         }
 
-        Text {
+        FadedText {
             width: Math.min(implicitWidth, parent.width)
             x: Math.max(0, Math.min(parent.width - width,
                 tvTitleRow.x + tvTitleText.x + (tvTitleText.width - width) * 0.5))
@@ -1021,7 +1034,7 @@ Item {
             }
             if (root.isPhoneLandscape) return (root.phoneHeaderTop + root.phoneHeaderBottom) / 2 - height / 2
             if (root.isIpados) return root.titleY + (root.titleSize * 1.24 + root.artistSize) / 2 - height / 2
-            if (root.isTvos) return progressBar.y - Math.max(5, root.height * 0.008) - height
+            if (root.isTvos) return root.progressTopY - root.height * 0.0295 - height
             return (root.titleY + root.artistY + root.artistSize * 1.24) / 2 - height / 2
         }
         opacity: root.isTvos ? root.phoneControlsAlpha
@@ -1042,6 +1055,7 @@ Item {
         onOpenSettings: root.openSettings()
         onOpenLyrics: root.openLyrics()
         onOpenSources: root.openSources()
+        onOpenAmbient: root.openAmbient()
         z: 16
     }
 
@@ -1069,6 +1083,8 @@ Item {
         brightFill: false
         wide: root.isIpados
         elastic: root.isIos
+        ticked: root.isTvos
+        focused: root.progressFocused
         theme: root.theme
         progress: root.nowPlaying.duration > 0
                   ? root.nowPlaying.position / root.nowPlaying.duration : 0
@@ -1090,7 +1106,7 @@ Item {
         if (isIos) return progressTopY + 16
         if (isPhoneLandscape) return progressTopY + Math.max(14, phoneArtSize * 0.034)
         if (isIpados) return progressTopY + Math.max(12, ipadArtSize * 0.026)
-        if (isTvos) return height * 0.893 - timeSize * 0.8554
+        if (isTvos) return height * 0.8815 - timeSize * 0.8554
         return Math.max(progressTopY + progressHeight + 6, timeBaseline - timeSize * 0.8554)
     }
 

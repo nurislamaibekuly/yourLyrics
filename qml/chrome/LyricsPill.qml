@@ -36,7 +36,7 @@ Item {
     }
     readonly property real discInset: theme.clamp(6, 0.0085 * windowHeight, 8)
     readonly property real discDiameter: Math.max(16, pillSize - discInset)
-    implicitWidth: pillSize * (isTvos ? 2.9 : translationButtonVisible ? 2 : 1)
+    implicitWidth: pillSize * (isTvos ? 2.4 : translationButtonVisible ? 2 : 1)
     implicitHeight: pillSize
     width: implicitWidth
     height: implicitHeight
@@ -215,41 +215,33 @@ Item {
                 property real tint: 0.80
             }
 
-            // tvOS highlights the lyrics segment inside the glass capsule.
-            Item {
-                id: tvGlyphMask
-                anchors.fill: parent
-                visible: false
-                layer.enabled: root.isTvos
-                layer.smooth: true
+            // tvOS puts a soft disc behind the lyrics symbol inside the glass capsule.
+            Rectangle {
+                x: 2
+                y: 2
+                width: root.pillSize - 4
+                height: width
+                visible: root.isTvos && root.lyricsVisible && opacity > 0.001
+                opacity: 1.0 - lyricsButton.focusProgress
+                radius: height / 2
+                color: Qt.rgba(1, 1, 1, 0.42)
+                antialiasing: true
 
                 Image {
                     anchors.centerIn: parent
-                    width: root.pillSize * 0.57
+                    width: root.pillSize * 0.5
                     height: width
                     source: "qrc:/shared/icons/lyricson.svg"
                     fillMode: Image.PreserveAspectFit
                     smooth: true
                     asynchronous: false
-                }
-            }
-
-            Rectangle {
-                anchors.fill: parent
-                anchors.margins: 2
-                visible: root.isTvos && root.lyricsVisible && opacity > 0.001
-                opacity: 1.0 - lyricsButton.focusProgress
-                radius: height / 2
-                color: Qt.rgba(1, 1, 1, 0.72)
-                antialiasing: true
-                layer.enabled: root.isTvos
-                layer.smooth: true
-                layer.effect: MultiEffect {
-                    maskEnabled: true
-                    maskInverted: true
-                    maskSource: tvGlyphMask
-                    maskThresholdMin: 0.5
-                    maskSpreadAtMin: 1.0
+                    layer.enabled: root.isTvos
+                    layer.smooth: true
+                    layer.effect: MultiEffect {
+                        brightness: 1.0
+                        colorization: 1.0
+                        colorizationColor: "#ffffff"
+                    }
                 }
             }
 

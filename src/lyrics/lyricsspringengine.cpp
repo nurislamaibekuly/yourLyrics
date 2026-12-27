@@ -28,6 +28,13 @@ struct LineAlphaPalette {
 };
 constexpr LineAlphaPalette kMusicLineAlpha{1.0, 0.4, 0.5};
 constexpr LineAlphaPalette kEnhancedLineAlpha{0.85, 0.175, 0.3};
+// tvOS dims further: unsung words read about 45% and upcoming lines about 23%.
+constexpr LineAlphaPalette kTvLineAlpha{1.0, 0.26, 0.4};
+// The tvOS look has its own dimming, whatever the contrast setting says.
+constexpr const LineAlphaPalette &lineAlpha(bool tv, bool enhanced)
+{
+    return tv ? kTvLineAlpha : enhanced ? kEnhancedLineAlpha : kMusicLineAlpha;
+}
 constexpr double kScrollInactiveOpacity = 0.5;
 constexpr double kHoverOpacity = 0.35;
 constexpr double kActiveScale = 1.0;
@@ -101,6 +108,59 @@ void LyricsSpringEngine::setScrolling(bool s)
         return;
     m_scrolling = s;
     emit scrollingChanged();
+}
+
+void LyricsSpringEngine::setBrowseIndex(int index)
+{
+    m_browseReleased = false;
+    if (m_browseIndex == index)
+        return;
+    for (int i : {m_browseIndex, index}) {
+        if (i >= 0 && i < m_lines.size())
+            m_lines[i].picked.moveTo(i == index ? 1.0 : 0.0);
+    }
+    m_browseIndex = index;
+    emit browseIndexChanged();
+}
+
+bool LyricsSpringEngine::browse(int direction)
+{
+    if (m_anchorIndex < 0 || m_anchorIndex >= m_lines.size())
+        return false;
+    const auto selectable = [this](int i) { return !m_meta[i].isCredit && !m_meta[i].isBackground; };
+    int index = m_browseIndex >= 0 ? m_browseIndex : m_anchorIndex;
+    // Nothing to pick right here (the credits, say): the nearest line above.
+    while (index > 0 && !selectable(index))
+        --index;
+    if (!selectable(index))
+        return false;
+    const int step = direction < 0 ? -1 : direction > 0 ? 1 : 0;
+    for (int i = index + step; step != 0 && i >= 0 && i < m_lines.size(); i += step) {
+        if (selectable(i)) {
+            index = i;
+            break;
+        }
+    }
+    setBrowseIndex(index);
+    setScrolling(true);
+    const double pos = std::max(0.0, m_lastPosition);
+    syncCompletedLines(pos, true);
+    updateTargets(pos, false, false, false, false, true);
+    setRunning(true);
+    return true;
+}
+
+void LyricsSpringEngine::endBrowse()
+{
+    if (m_browseIndex < 0)
+        return;
+    setBrowseIndex(-1);
+    setScrolling(false);
+    m_scrollOffset = 0.0;
+    const double pos = std::max(0.0, m_lastPosition);
+    syncCompletedLines(pos, true);
+    updateTargets(pos, false, false, false, false, true);
+    setRunning(true);
 }
 
 bool LyricsSpringEngine::isRightAligned(int index) const
@@ -209,7 +269,7 @@ void LyricsSpringEngine::setLines(const QVariantList &lines)
         st.scale.configure(seekP);
         st.scale.jump(kInactiveScale);
 
-        const double initInactive = (m_enhancedLineContrast ? kEnhancedLineAlpha : kMusicLineAlpha).inactive;
+        const double initInactive = lineAlpha(m_tvMotion, m_enhancedLineContrast).inactive;
         st.opacity.precision = 0.0005;
         st.opacity.configure(opacityP);
         st.opacity.jump(initInactive);
@@ -260,6 +320,7 @@ void LyricsSpringEngine::setLines(const QVariantList &lines)
     m_interludeScale = 0.0;
     m_interludeOpacity = 0.0;
     emit interludeChanged();
+    setBrowseIndex(-1);
     setScrolling(false);
     setRunning(false);
 }
@@ -303,6 +364,10 @@ void LyricsSpringEngine::rebuildTimeline()
         const LineMeta &prev = m_meta[i - 1];
         if (!(prev.end > prev.time)) {
             m_effectiveStarts[i] = m_meta[i].time;
+            continue;
+        }
+        if (m_tvMotion) {
+            m_effectiveStarts[i] = tvChangeTime(i - 1);
             continue;
         }
         const double gap = m_meta[i].time - prev.end;
@@ -359,6 +424,14 @@ LyricsSpringEngine::AccelWindow LyricsSpringEngine::fillAccelerationWindowFor(in
     const LineMeta &next = m_meta[index + 1];
     if (!line.hasWords || next.isCredit)
         return {};
+    if (m_tvMotion) {
+        // The old line has finished filling by the time the next one takes over.
+        const double change = tvChangeTime(index);
+        const double from = std::max(line.time, change - kFillAccelDuration);
+        if (change >= next.time || change - from < 0.01)
+            return {};
+        return {true, from, change};
+    }
     const double vocalEnd = line.vocalEnd;
     const double lineEnd = std::max(vocalEnd, line.end > line.time ? line.end : m_sungEnds[index]);
     const double settleTime = lineSpringSettleTime((next.time - lineEnd) * 1000.0);
@@ -377,7 +450,7 @@ LyricsSpringEngine::AccelWindow LyricsSpringEngine::fillAccelerationWindowFor(in
 LyricsSpringEngine::SpringParams LyricsSpringEngine::dynamicLineSpring(
     int activeIndex, int interludeIndex, bool seek) const
 {
-    const SpringParams seekP{100.0, 18.0, 1.0};
+    const SpringParams seekP = m_tvMotion ? SpringParams{68.0, 14.0, 1.0} : SpringParams{100.0, 18.0, 1.0};
     if (seek || interludeIndex >= 0 || !m_hasWordTiming || activeIndex <= 0 || activeIndex >= m_meta.size())
         return seekP;
     const LineMeta &cur = m_meta[activeIndex];
@@ -677,8 +750,11 @@ void LyricsSpringEngine::updatePlayback(double position, bool playing, bool forc
         return;
 
     m_playing = playing;
+    m_tapScroll = m_tapPending;
+    m_tapPending = false;
     const bool seek = forceSeek || (m_lastPosition >= 0.0 && std::abs(position - m_lastPosition) > 1.0);
     if (seek && m_scrolling) {
+        setBrowseIndex(-1);
         setScrolling(false);
         m_scrollOffset = 0.0;
     }
@@ -720,6 +796,12 @@ void LyricsSpringEngine::updatePlayback(double position, bool playing, bool forc
 
     const bool firstInit = !m_initialized;
     if (changed) {
+        // A while after the last press, the next line takes the lyrics back.
+        if (m_browseIndex >= 0 && m_browseReleased && !firstInit) {
+            setBrowseIndex(-1);
+            setScrolling(false);
+            m_scrollOffset = 0.0;
+        }
         // When an overlapping partner was already singing and takes over the
         // scroll anchor, move immediately without stagger.
         const bool continuingOverlap = !seek && interlude < 0 && m_interludeIndex < 0
@@ -809,6 +891,7 @@ void LyricsSpringEngine::wheelScroll(qreal deltaY)
 {
     if (m_lines.isEmpty() || m_anchorIndex < 0 || m_anchorIndex >= m_lines.size())
         return;
+    setBrowseIndex(-1);
     const double anchorOff = m_lines[m_anchorIndex].baseOffset;
     const double upTo = anchorOff - m_lines.first().baseOffset;
     const double downTo = m_lines.last().baseOffset - anchorOff;
@@ -823,6 +906,7 @@ void LyricsSpringEngine::endManualScroll()
 {
     if (!m_scrolling)
         return;
+    setBrowseIndex(-1);
     setScrolling(false);
     m_scrollOffset = 0.0;
     if (m_anchorIndex >= 0 && m_anchorIndex < m_lines.size()) {
@@ -834,7 +918,7 @@ void LyricsSpringEngine::endManualScroll()
 
 double LyricsSpringEngine::targetBlurForLine(int index) const
 {
-    if (!m_lineBlur || m_scrolling || index < 0 || index >= m_lines.size())
+    if (!m_lineBlur || m_tvMotion || m_scrolling || index < 0 || index >= m_lines.size())
         return 0.0;
     const double maxBlur = m_iosMotion ? kIosMaxBlurPx : kMaxBlurPx;
     const int first = !m_activeIndices.isEmpty() ? m_activeIndices.first() : m_anchorIndex;
@@ -898,6 +982,31 @@ void LyricsSpringEngine::setIosMotion(bool ios)
             applyLine(i, st, pos, 0.0, true);
     }
     emit iosMotionChanged();
+}
+
+void LyricsSpringEngine::setTvMotion(bool tv)
+{
+    if (m_tvMotion == tv)
+        return;
+    m_tvMotion = tv;
+    if (!m_meta.isEmpty()) {
+        rebuildTimeline();
+        m_interludeIndex = -1;
+        m_initialized = false;
+    }
+    emit tvMotionChanged();
+}
+
+// When the line after `index` takes over: one settling time before it is sung, but at
+// most half a second before this one ends.
+double LyricsSpringEngine::tvChangeTime(int index) const
+{
+    const LineMeta &line = m_meta[index];
+    const LineMeta &next = m_meta[index + 1];
+    const double end = std::max(line.vocalEnd, line.end);
+    const double settle = line.hasWords ? lineSpringSettleTime((next.time - end) * 1000.0) : 0.89;
+    return std::clamp(std::max(next.time - settle, end - kMaxEndTimeOffset),
+                      std::min(line.time, next.time), next.time);
 }
 
 void LyricsSpringEngine::setLineScale(bool enabled)
@@ -987,8 +1096,8 @@ void LyricsSpringEngine::syncCompletedLines(double position, bool animate)
 
         const double opTarget = targetOpacityForLine(i);
         const double wopTarget = targetWordOpacityForLine(i);
-        const double darkStartAlpha = (m_enhancedLineContrast ? kEnhancedLineAlpha : kMusicLineAlpha).upcoming;
-        const bool startFromDark = comp;
+        const double darkStartAlpha = lineAlpha(m_tvMotion, m_enhancedLineContrast).upcoming;
+        const bool startFromDark = comp && !m_tvMotion;
         auto applyFade = [&](SpringValue &alpha, double &fromVal, double target) {
             if (std::abs(alpha.target - target) <= 0.0001)
                 return;
@@ -998,7 +1107,7 @@ void LyricsSpringEngine::syncCompletedLines(double position, bool animate)
             if (startFromDark && target <= 0.0001)
                 startVal = std::min(startVal, darkStartAlpha);
             fromVal = startVal;
-            alpha.configure(opacityP);
+            alpha.configure(m_tvMotion ? SpringParams{0.0, 0.0, 0.0} : opacityP);
             if (!animate || !m_lineFadeTransition) {
                 alpha.jump(target);
                 fromVal = target;
@@ -1053,7 +1162,7 @@ void LyricsSpringEngine::setLineDelay(double delay)
 
 double LyricsSpringEngine::targetOpacityForLine(int index) const
 {
-    const LineAlphaPalette &alpha = m_enhancedLineContrast ? kEnhancedLineAlpha : kMusicLineAlpha;
+    const LineAlphaPalette &alpha = lineAlpha(m_tvMotion, m_enhancedLineContrast);
     if (index < 0 || index >= m_meta.size())
         return alpha.inactive;
     const bool active = isLineActive(index);
@@ -1065,12 +1174,15 @@ double LyricsSpringEngine::targetOpacityForLine(int index) const
         return active ? alpha.active : 0.55;
     if ((index < m_lines.size() && m_lines[index].completed) || isLineCompleted(index, m_lastPosition))
         return 0.0;
+    // On the Apple TV a line that has been sung fades away as it leaves.
+    if (m_tvMotion && !active && index < (m_activeIndices.isEmpty() ? m_anchorIndex : m_activeIndices.first()))
+        return 0.0;
     return active ? alpha.active : alpha.inactive;
 }
 
 double LyricsSpringEngine::targetWordOpacityForLine(int index) const
 {
-    const LineAlphaPalette &alpha = m_enhancedLineContrast ? kEnhancedLineAlpha : kMusicLineAlpha;
+    const LineAlphaPalette &alpha = lineAlpha(m_tvMotion, m_enhancedLineContrast);
     const double op = targetOpacityForLine(index);
     if (index >= 0 && index < m_meta.size() && m_meta[index].hasWords && isLineActive(index))
         return std::min(op, alpha.upcoming);
@@ -1084,7 +1196,7 @@ double LyricsSpringEngine::targetScaleForLine(int index) const
     const bool active = isLineActive(index);
     if (m_meta[index].isBackground)
         return active ? 0.7 : 0.63;
-    return active ? kActiveScale : kInactiveScale;
+    return active || m_tvMotion ? kActiveScale : kInactiveScale;
 }
 
 void LyricsSpringEngine::updateTargets(double position,
@@ -1122,8 +1234,10 @@ void LyricsSpringEngine::updateTargets(double position,
     }
 
     // Anchor alignment: 0 for iOS/iPadOS top-edge pinning, 0.5 for center pinning.
+    // tvOS centres the line together with the gap under it.
+    const double centred = anchorHeight + (m_tvMotion ? m_lineSpacing : 0.0);
     const double alignedAnchor = (m_anchorAlignment > 0.0)
-        ? std::max(0.0, m_anchorCenter - anchorHeight * m_anchorAlignment)
+        ? std::max(0.0, m_anchorCenter - centred * m_anchorAlignment)
         : m_anchorCenter;
     const double base = alignedAnchor - anchorBase
         - m_lines[m_anchorIndex].backgroundTargetHeight;
@@ -1135,16 +1249,33 @@ void LyricsSpringEngine::updateTargets(double position,
         m_scrollOffset = currentTarget - base;
     }
 
+    // The line picked with the remote sits where the current one would.
+    if (m_browseIndex >= 0 && m_browseIndex < count) {
+        const LineState &picked = m_lines[m_browseIndex];
+        const double pickedAnchor = (m_anchorAlignment > 0.0)
+            ? std::max(0.0, m_anchorCenter - (picked.height + (m_tvMotion ? m_lineSpacing : 0.0)) * m_anchorAlignment)
+            : m_anchorCenter;
+        m_scrollOffset = pickedAnchor - picked.baseOffset - picked.backgroundTargetHeight - base
+            - ((interludeBefore >= 0 && m_browseIndex >= interludeBefore) ? interludeExtraH : 0.0);
+    }
+
     const double target = base + m_scrollOffset;
     const double prevTarget = m_lines[0].y.hasQueued
         ? m_lines[0].y.queuedTarget
         : m_lines[0].y.target;
 
+    // tvOS only scrolls to a line that is already on screen; otherwise it just appears.
+    if (m_tvMotion && seek && !initial) {
+        const LineState &to = m_lines[m_anchorIndex];
+        const double top = to.baseOffset + to.y.value;
+        initial = top + to.height < 0.0 || top > m_viewHeight;
+    }
+
     const SpringParams baseParams = dynamicLineSpring(m_anchorIndex, m_interludeIndex, seek);
 
     double urgentTimeLeft = 1e9;
     bool urgentMovement = false;
-    if (!seek && !initial && !scrollingMode && !preserveDelay && m_interludeIndex < 0) {
+    if (!m_tvMotion && !seek && !initial && !scrollingMode && !preserveDelay && m_interludeIndex < 0) {
         const int urgentIdx = m_activeIndex >= 0 ? m_activeIndex : m_anchorIndex;
         if (urgentIdx >= 0 && urgentIdx < m_meta.size()) {
             const LineMeta &um = m_meta[urgentIdx];
@@ -1165,7 +1296,10 @@ void LyricsSpringEngine::updateTargets(double position,
     constexpr double opacityOmega = kSettleLog1Pct / 0.3;
     const SpringParams urgentOpacityP{opacityOmega * opacityOmega, 2.0 * opacityOmega, 1.0};
 
-    const SpringParams params = scrollingMode ? scrollP : dynamicParams;
+    const SpringParams tapP{130.0, 25.0, 1.0};
+    const SpringParams params = scrollingMode ? scrollP : (m_tvMotion && m_tapScroll ? tapP : dynamicParams);
+    // Scale and colour change over 0.28 s on a curve on tvOS, not on a spring.
+    const SpringParams selection{0.0, 0.0, 0.0};
     const bool hasCustomOpacity = seek || urgentTimeLeft < 0.4
         || dynamicParams.stiffness != baseParams.stiffness;
     const SpringParams opacityParams = seek ? seekP
@@ -1173,7 +1307,8 @@ void LyricsSpringEngine::updateTargets(double position,
 
     const bool stagger = allowStagger && !initial && !scrollingMode && !preserveDelay && !holdView
         && (dotsChanged || (!urgentMovement && m_interludeIndex < 0));
-    const bool reverseStagger = stagger && seek && (target > prevTarget + 1.0);
+    const bool reverseStagger = stagger && (seek || m_tvMotion) && (target > prevTarget + 1.0);
+    int turns = 0;
     double delay = 0.0;
     double dotsDelay = 0.0;
 
@@ -1190,6 +1325,7 @@ void LyricsSpringEngine::updateTargets(double position,
         const double opacityTarget = targetOpacityForLine(index);
         const double wordOpacityTarget = targetWordOpacityForLine(index);
         const double blurTarget = targetBlurForLine(index);
+        const double lineFrom = st.y.hasQueued ? st.y.queuedTarget : st.y.target;
 
         if (initial) {
             st.y.configure(params);
@@ -1208,7 +1344,7 @@ void LyricsSpringEngine::updateTargets(double position,
             if (!preserveDelay)
                 st.y.configure(params);
 
-            const bool skipCompletedStagger = m_fadeCompletedLines && !scrollingMode && index < m_anchorIndex-1;
+            const bool skipCompletedStagger = !m_tvMotion && m_fadeCompletedLines && !scrollingMode && index < m_anchorIndex-1;
             const double rowDelay = skipCompletedStagger ? 0.0 : delay;
             if (index == interludeBefore)
                 dotsDelay = rowDelay;
@@ -1221,14 +1357,15 @@ void LyricsSpringEngine::updateTargets(double position,
                     ? st.scale.queuedTarget
                     : st.scale.target;
                 if (std::abs(pendingScale - scaleTarget) > 0.001) {
-                    st.scale.configure(params);
+                    st.scale.configure(m_tvMotion ? selection : params);
                     st.scale.moveTo(scaleTarget, seek ? 0.0 : rowDelay);
                 }
             }
 
-            const double darkStartAlpha = (m_enhancedLineContrast ? kEnhancedLineAlpha : kMusicLineAlpha).upcoming;
-            // Finished lines always fade out from the dim colour
-            const bool startFromDark = st.completed;
+            const double darkStartAlpha = lineAlpha(m_tvMotion, m_enhancedLineContrast).upcoming;
+            // Finished lines fade out from the dim colour, but on tvOS from full brightness,
+            // so the line is still seen leaving.
+            const bool startFromDark = st.completed && !m_tvMotion;
             auto updateAlpha = [&](SpringValue &alpha, double &fromVal, double aTarget) {
                 if (std::abs(alpha.target - aTarget) <= 0.0001)
                     return;
@@ -1239,7 +1376,8 @@ void LyricsSpringEngine::updateTargets(double position,
                     startVal = std::min(startVal, darkStartAlpha);
                 fromVal = startVal;
                 if (!preserveDelay)
-                    alpha.configure((m_meta[index].hasWords && hasCustomOpacity) ? opacityParams : (seek ? seekP : opacityP));
+                    alpha.configure(m_tvMotion ? selection
+                        : (m_meta[index].hasWords && hasCustomOpacity) ? opacityParams : (seek ? seekP : opacityP));
                 if (!m_lineFadeTransition) {
                     alpha.jump(aTarget);
                     fromVal = aTarget;
@@ -1255,7 +1393,15 @@ void LyricsSpringEngine::updateTargets(double position,
             st.blur.moveTo(blurTarget);
         }
 
-        if (stagger && takesTurn && !(m_fadeCompletedLines && !scrollingMode && index < m_anchorIndex-1)) {
+        if (stagger && takesTurn && m_tvMotion) {
+            // Lines on screen before or after the scroll count from the edge they move
+            // towards, sung ones included. The first two leave together, so the line that was
+            // just sung leads the new one whenever another line is above it.
+            const double top = st.baseOffset + st.backgroundTargetHeight;
+            if (top + std::max(lineFrom, lineTarget) + st.height > 0.0
+                && top + std::min(lineFrom, lineTarget) < m_viewHeight)
+                delay = m_lineDelay * (reverseStagger ? 0.5 : 1.0) * std::max(++turns - 1, 0);
+        } else if (stagger && takesTurn && !(m_fadeCompletedLines && !scrollingMode && index < m_anchorIndex-1)) {
             const double lineTop = st.baseOffset + lineTarget + st.backgroundTargetHeight;
             if (reverseStagger) {
                 if (lineTop <= m_viewHeight)
@@ -1403,6 +1549,11 @@ void LyricsSpringEngine::applyLine(int index, LineState &st, double position, do
         dim += std::max(0.0, kHoverOpacity - dim) * hover;
     }
 
+    if (st.picked.value > 0.0) {
+        bright += (1.0 - bright) * st.picked.value;
+        dim += (1.0 - dim) * st.picked.value;
+    }
+
     const double hoverOp = clamp01(st.hover.value);
     const double bgPad = st.bg.exists ? (st.bg.height + 32.0) : 0.0;
     const double cullPad = 64.0 + bgPad;
@@ -1499,8 +1650,10 @@ void LyricsSpringEngine::step(double position, bool playing)
     // First update playback state (handles line transitions, word sweep, emphasis, interlude dots)
     updatePlayback(position, playing, false);
 
+    // Whole milliseconds lose up to a tenth of a frame at 120 Hz, so tvOS motion counts finer.
+    const double fineDt = m_clockValid ? m_clock.nsecsElapsed() / 1e9 : 0.0;
     const double dt = m_clockValid
-        ? (static_cast<double>(m_clock.restart()) / 1000.0)
+        ? (m_tvMotion ? (m_clock.restart(), fineDt) : static_cast<double>(m_clock.restart()) / 1000.0)
         : (1.0 / 60.0);
     m_clockValid = true;
 
@@ -1538,8 +1691,9 @@ void LyricsSpringEngine::step(double position, bool playing)
         const bool mP = st.press.update(dt);
         const bool mB = st.blur.update(dt);
         const bool mHB = st.hoverBlur.update(dt);
+        const bool mPick = st.picked.update(dt);
         applyLine(i, st, position, dt, false);
-        if (mY || mS || mO || mW || mH || mP || mB || mHB
+        if (mY || mS || mO || mW || mH || mP || mB || mHB || mPick
             || (st.lineRenderer && st.lineRenderer->hasSettlingMotion()))
             anyActive = true;
     }

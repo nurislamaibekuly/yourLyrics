@@ -24,11 +24,24 @@
     <string>${MACOSX_BUNDLE_SHORT_VERSION_STRING}</string>
     <key>CFBundleVersion</key>
     <string>${MACOSX_BUNDLE_BUNDLE_VERSION}</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>${MACOSX_BUNDLE_GUI_IDENTIFIER}</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>yourlyrics</string>
+            </array>
+        </dict>
+    </array>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSAudioCaptureUsageDescription</key>
     <string>yourLyrics pulses its backdrop with the now-playing app's audio, using the raw output of that app. Sing mode uses it to turn the singer down.</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>Sing mode turns the music app's own volume down while it plays, so screen recordings don't get the original song too.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>yourLyrics finds your Hue bridge on the home network, so the lights can take the cover's colours.</string>
 </dict>
 </plist>

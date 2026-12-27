@@ -22,6 +22,7 @@ class LyricsSpringEngine : public QObject
     Q_OBJECT
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
     Q_PROPERTY(bool scrolling READ scrolling NOTIFY scrollingChanged)
+    Q_PROPERTY(int browseIndex READ browseIndex NOTIFY browseIndexChanged)
     Q_PROPERTY(bool lineBlur READ lineBlur WRITE setLineBlur NOTIFY lineBlurChanged)
     // "iOS 27" blurs inactive lines up to a 10 px radius instead of 6.
     Q_PROPERTY(bool iosMotion READ iosMotion WRITE setIosMotion NOTIFY iosMotionChanged)
@@ -30,6 +31,7 @@ class LyricsSpringEngine : public QObject
     Q_PROPERTY(bool lineFadeTransition READ lineFadeTransition WRITE setLineFadeTransition NOTIFY lineFadeTransitionChanged)
     Q_PROPERTY(bool fadeCompletedLines READ fadeCompletedLines WRITE setFadeCompletedLines NOTIFY fadeCompletedLinesChanged)
     Q_PROPERTY(bool accelerateFill READ accelerateFill WRITE setAccelerateFill NOTIFY accelerateFillChanged)
+    Q_PROPERTY(bool tvMotion READ tvMotion WRITE setTvMotion NOTIFY tvMotionChanged)
     Q_PROPERTY(double lineDelay READ lineDelay WRITE setLineDelay NOTIFY lineDelayChanged)
     Q_PROPERTY(bool interludeActive READ interludeActive NOTIFY interludeChanged)
     Q_PROPERTY(qreal interludeY READ interludeY NOTIFY interludeChanged)
@@ -47,8 +49,14 @@ public:
 
     bool running() const { return m_running; }
     bool scrolling() const { return m_scrolling; }
+    // The line picked with the remote, or -1.
+    int browseIndex() const { return m_browseIndex; }
     bool lineBlur() const { return m_lineBlur; }
     bool iosMotion() const { return m_iosMotion; }
+    bool tvMotion() const { return m_tvMotion; }
+    void setTvMotion(bool tv);
+    // The next jump comes from a tapped line, which scrolls with a spring of its own.
+    Q_INVOKABLE void tapLine() { m_tapPending = true; }
     void setIosMotion(bool ios);
     bool lineScale() const { return m_lineScale; }
     bool enhancedLineContrast() const { return m_enhancedLineContrast; }
@@ -99,6 +107,11 @@ public:
     Q_INVOKABLE void setLinePressed(int index, bool pressed);
     Q_INVOKABLE void wheelScroll(qreal deltaY);
     Q_INVOKABLE void endManualScroll();
+    // Picks the current line (0), or the next or previous one, and scrolls to it.
+    Q_INVOKABLE bool browse(int direction);
+    // From here on the next line change goes back to following the song.
+    Q_INVOKABLE void releaseBrowse() { m_browseReleased = true; }
+    Q_INVOKABLE void endBrowse();
     Q_INVOKABLE void step(double position, bool playing);
     Q_INVOKABLE bool isRightAligned(int index) const;
     Q_INVOKABLE bool isRtlLine(int index) const;
@@ -106,6 +119,7 @@ public:
 signals:
     void runningChanged();
     void scrollingChanged();
+    void browseIndexChanged();
     void lineBlurChanged();
     void iosMotionChanged();
     void lineScaleChanged();
@@ -114,6 +128,7 @@ signals:
     void fadeCompletedLinesChanged();
     void accelerateFillChanged();
     void lineDelayChanged();
+    void tvMotionChanged();
     void interludeChanged();
 
 private:
@@ -196,6 +211,7 @@ private:
         SpringValue press;
         BlurValue blur;
         BlurValue hoverBlur;
+        BlurValue picked;
         BackgroundState bg;
 
         bool completed = false;
@@ -209,6 +225,7 @@ private:
     };
 
     void rebuildTimeline();
+    double tvChangeTime(int index) const;
     void syncBackgroundTargets(bool seek, bool initial);
     void syncBackgroundLayout(bool retarget);
     void renderBackgroundState(int index, LineState &st, double position, double dt, bool playing, bool force);
@@ -221,6 +238,7 @@ private:
     void applyLine(int index, LineState &st, double position, double dt, bool force);
     void setRunning(bool r);
     void setScrolling(bool s);
+    void setBrowseIndex(int index);
     double targetBlurForLine(int index) const;
     double targetOpacityForLine(int index) const;
     double targetWordOpacityForLine(int index) const;
@@ -229,6 +247,8 @@ private:
     bool isLineCompleted(int index, double position) const;
     void syncCompletedLines(double position, bool animate);
 
+    int m_browseIndex = -1;
+    bool m_browseReleased = false;
     QVector<LineMeta> m_meta;
     QVector<LineState> m_lines;
     QVector<double> m_boundaryEnds;
@@ -252,6 +272,9 @@ private:
     bool m_scrolling = false;
     bool m_lineBlur = true;
     bool m_iosMotion = false;
+    bool m_tvMotion = false;
+    bool m_tapPending = false;
+    bool m_tapScroll = false;
     bool m_lineScale = false;
     bool m_enhancedLineContrast = true;
     bool m_lineFadeTransition = true;

@@ -3,6 +3,7 @@
 // heaviest at the top edge, sharp at the bottom. Composites over the sheet
 // colour, adds a light tint under the title and clips the rounded corners.
 #version 440
+#extension GL_GOOGLE_include_directive : enable
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
 layout(std140, binding = 0) uniform buf {
@@ -17,6 +18,7 @@ layout(binding = 1) uniform sampler2D level0; // sharp
 layout(binding = 2) uniform sampler2D level1; // light blur
 layout(binding = 3) uniform sampler2D level2; // medium blur
 layout(binding = 4) uniform sampler2D level3; // heavy blur
+#include "continuous_corner.glsl"
 
 void main()
 {
@@ -40,12 +42,9 @@ void main()
     rgb = mix(rgb, bgColor.rgb, tint * (1.0 - smoothstep(0.0, 0.6, uv.y)));
 
     vec2 p = uv * itemSize;
-    float r = min(cornerRadius, itemSize.x * 0.5);
-    float coverage = 1.0;
-    if (p.y < r) {
-        vec2 nearest = vec2(clamp(p.x, r, itemSize.x - r), r);
-        coverage = clamp(0.5 - (length(p - nearest) - r), 0.0, 1.0);
-    }
+    // The sheet goes on below this strip, so the curve has all the room it needs.
+    float d = cornerDistance(vec2(min(p.x, itemSize.x - p.x), p.y), vec2(itemSize.x * 0.5, 10000.0), cornerRadius);
+    float coverage = clamp(0.5 - d, 0.0, 1.0);
 
     // The bottom is already the sharp copy; fade the last few pixels anyway.
     float alpha = 1.0 - smoothstep(0.92, 1.0, uv.y);

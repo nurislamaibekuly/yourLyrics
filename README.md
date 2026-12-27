@@ -33,7 +33,7 @@
 yourLyrics doesn't play music itself. It follows whatever player you already use (Spotify, Apple Music, a browser tab and so on), finds synced lyrics, and shows them word by word over a moving backdrop made from the album art.
 
 - **Works with your player.** Reads the system's now-playing info: MediaRemote on macOS, media sessions on Android, System Media Transport Controls on Windows (10 version 1809 or later), MPRIS on Linux. Play, pause, skip and seek from the app.
-- **Finds the lyrics.** Checks LyricsFlow, Unison / Better Lyrics, Paxsenix, LiriQo, the AMLL TTML DB and LRCLIB in turn, and caches results for 30 days. You can reorder or turn off providers in **Settings → Lyrics Providers**, or open your own `.lrc` / `.ttml` files.
+- **Finds the lyrics.** Checks LyricsFlow, Unison / Better Lyrics, Paxsenix, [lrc.red](https://lrc.red), LiriQo, the AMLL TTML DB and LRCLIB in turn, and caches results for 30 days. You can reorder or turn off providers in **Settings → Lyrics Providers**, or open your own `.lrc` / `.ttml` files.
 - **Fills each word as it's sung.** Duets, background vocals, right-to-left scripts, translations and pronunciation are supported. Instrumental breaks show animated dots.
 - **Moves with the music.** The blurred artwork backdrop slowly rotates and pulses with the audio. Animated album covers play where available.
 - **Fits the device.** macOS, iOS, iPadOS and tvOS-style layouts, picked automatically for desktops, phones, tablets and TVs, with Liquid Glass or frosted menus and sheets.
@@ -74,6 +74,17 @@ Windows build with those dependencies.
 cmake -S . -B build-mpris -DYOURLYRICS_BUILD_MPRIS_CHECK=ON
 cmake --build build-mpris --target yourLyricsMprisCheck
 ctest --test-dir build-mpris --output-on-failure -R MprisCheck
+```
+
+### Simulated controller test
+
+Runs the SDL controller input (used on Windows and Linux) against virtual controllers.
+Works on macOS too.
+
+```sh
+cmake -S . -B build-controller -DYOURLYRICS_BUILD_CONTROLLER_CHECK=ON
+cmake --build build-controller --target yourLyricsControllerCheck
+ctest --test-dir build-controller --output-on-failure -R ControllerCheck
 ```
 
 ### App builds

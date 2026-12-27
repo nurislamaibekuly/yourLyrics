@@ -18,8 +18,27 @@ double easeInOutBack(double v)
         : (std::pow(2.0 * t - 2.0, 2.0) * ((c2 + 1.0) * (t * 2.0 - 2.0) + c2) + 2.0) / 2.0;
 }
 
+// A spring without mass stands for tvOS's selection curve (0.17, 0, 0.83, 1) over 0.28 s.
+static double selectionCurve(double x)
+{
+    double low = 0.0, high = 1.0;
+    for (int i = 0; i < 20; ++i) {
+        const double t = (low + high) * 0.5, u = 1.0 - t;
+        const double at = 3.0 * u * u * t * 0.17 + 3.0 * u * t * t * 0.83 + t * t * t;
+        (at < x ? low : high) = t;
+    }
+    const double t = (low + high) * 0.5;
+    return t * t * (3.0 - 2.0 * t);
+}
+
 void SpringValue::resetSolver()
 {
+    if (mass <= 0.0) {
+        delta = target - value;
+        elapsed = 0.0;
+        underdamped = false;
+        return;
+    }
     const double d = target - value;
     const double vel = velocity;
     const double ratio = damping / (2.0 * std::sqrt(stiffness * mass));
@@ -102,6 +121,12 @@ void SpringValue::advance(double dt)
 {
     elapsed += dt;
     const double t = elapsed;
+    if (mass <= 0.0) {
+        const double x = clamp01(t / 0.28);
+        value = target - delta * (1.0 - (x < 1.0 ? selectionCurve(x) : 1.0));
+        velocity = x < 1.0 ? 1.0 : 0.0;
+        return;
+    }
     if (!underdamped) {
         const double env = std::exp(omega * t);
         value = target - (delta + t * leftover) * env;

@@ -188,11 +188,12 @@ Item {
         width: parent.width * 0.43
         height: parent.height
 
-        Rectangle {
+        SmoothRect {
             width: Math.min(192 * root.unit, parent.width * 0.58)
             height: width
             radius: width * 0.24
             color: "#21ffffff"
+            border.width: 1
             border.color: "#32ffffff"
             anchors.centerIn: parent
             anchors.verticalCenterOffset: -35 * root.unit
@@ -442,7 +443,7 @@ Item {
                 scale: 1 + 0.01 * rowItem.focusAmount * (1 - rowItem.pressAmount)
                 readonly property real cornerRadius: rowItem.isUpdateCard ? (22 * root.unit) : (height / 2)
 
-                Rectangle {
+                SmoothRect {
                     anchors.fill: parent
                     anchors.topMargin: 4 * root.unit * (1 - rowItem.pressAmount)
                     anchors.bottomMargin: -anchors.topMargin
@@ -452,14 +453,14 @@ Item {
                     antialiasing: true
                 }
 
-                Rectangle {
+                SmoothRect {
                     anchors.fill: parent
                     visible: !rowItem.heading
                     radius: surface.cornerRadius
                     color: rowMouse.containsMouse ? "#34ffffff" : "#1fffffff"
                     antialiasing: true
 
-                    Rectangle {
+                    SmoothRect {
                         anchors.fill: parent
                         radius: surface.cornerRadius
                         opacity: rowItem.focusAmount
@@ -489,7 +490,7 @@ Item {
                             height: 48 * root.unit
                             anchors.verticalCenter: parent.verticalCenter
 
-                            Rectangle {
+                            SmoothRect {
                                 id: tvAppIconMask
                                 anchors.fill: parent
                                 radius: 12 * root.unit
@@ -517,7 +518,7 @@ Item {
                                 }
                             }
 
-                            Rectangle {
+                            SmoothRect {
                                 anchors.fill: parent
                                 radius: 12 * root.unit
                                 color: "transparent"
@@ -542,7 +543,7 @@ Item {
                                 elide: Text.ElideRight
                             }
 
-                            Text {
+                            FadedText {
                                 width: parent.width
                                 text: rowItem.setting ? rowItem.setting.tvValue : ""
                                 color: "#ffffff"
@@ -561,7 +562,7 @@ Item {
 
                         Repeater {
                             model: (rowItem.setting && rowItem.setting.noteBlocks) ? rowItem.setting.noteBlocks : []
-                            delegate: Text {
+                            delegate: FadedText {
                                 required property var modelData
                                 width: parent ? parent.width : 0
                                 text: modelData.kind === "bullet" ? ("•  " + modelData.text) : modelData.text

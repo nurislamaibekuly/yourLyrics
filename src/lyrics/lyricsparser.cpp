@@ -992,6 +992,8 @@ QString LyricsParser::sourceProviderUrl(const QString &source)
         return QStringLiteral("https://betterlyrics.org");
     if (trimmed == QLatin1String("paxsenix"))
         return QStringLiteral("https://lyrics.paxsenix.org");
+    if (trimmed == QLatin1String("lrc.red"))
+        return QStringLiteral("https://lrc.red");
     if (trimmed == QLatin1String("lrclib"))
         return QStringLiteral("https://lrclib.net");
     if (trimmed == QLatin1String("amll-ttml-db"))

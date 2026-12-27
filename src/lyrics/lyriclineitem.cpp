@@ -11,6 +11,7 @@
 #include <QSGMaterial>
 #include <QSGMaterialShader>
 #include <QSGTexture>
+#include <QTextBoundaryFinder>
 
 #include <algorithm>
 #include <cmath>
@@ -31,6 +32,7 @@ const double kWordRiseFrequency = std::sqrt(14.0);
 constexpr double kIosLift = -2.0;
 constexpr double kIosGlowSigma = 2.5;
 constexpr double kIosFeather = 30.0;
+constexpr double kTvLift = -3.0;
 
 inline double clamp01(double v) { return std::clamp(v, 0.0, 1.0); }
 
@@ -183,6 +185,26 @@ int nonSpaceCodePoints(const QString &s)
             ++count;
     }
     return count;
+}
+
+// The letters as they are seen: marks, joined vowels and conjuncts stay with their base.
+QStringList visibleLetters(const QString &s)
+{
+    QStringList letters;
+    QTextBoundaryFinder finder(QTextBoundaryFinder::Grapheme, s);
+    qsizetype from = 0;
+    for (qsizetype to = finder.toNextBoundary(); to >= 0; to = finder.toNextBoundary()) {
+        letters.append(s.mid(from, to - from));
+        from = to;
+    }
+    return letters;
+}
+
+int visibleLetterCount(const QString &s)
+{
+    const QStringList letters = visibleLetters(s);
+    return std::count_if(letters.begin(), letters.end(),
+                         [](const QString &letter) { return !letter.trimmed().isEmpty(); });
 }
 
 // O(W * H) 3-pass sliding-window box blur (approximates Gaussian to <1%,
@@ -636,6 +658,24 @@ void LyricLineItem::setIosMotion(bool ios)
     markLayoutDirty();
 }
 
+void LyricLineItem::setTvMotion(bool tv)
+{
+    if (m_tvMotion == tv)
+        return;
+    m_tvMotion = tv;
+    markLayoutDirty();
+}
+
+void LyricLineItem::setPointScale(qreal scale)
+{
+    scale = std::max<qreal>(0.1, scale);
+    if (qFuzzyCompare(m_pointScale, scale))
+        return;
+    m_pointScale = scale;
+    if (m_tvMotion)
+        markLayoutDirty();
+}
+
 void LyricLineItem::setAnimateMotion(bool a)
 {
     if (m_animateMotion == a)
@@ -755,7 +795,7 @@ void LyricLineItem::buildSegmentsForRun(VisualRun &run, const QVector<WordData> 
         // The last word of a row also sweeps the feather past the text. Give
         // that overshoot extra time (at most 3x in all), so the edge reaches the
         // end of the word as it is sung instead of hurrying to get there.
-        if (isFinal && cp.endpoint > from && to > cp.endpoint)
+        if (!m_tvMotion && isFinal && cp.endpoint > from && to > cp.endpoint)
             dur *= std::min(3.0, (to - from) / (cp.endpoint - from));
         run.segments.append({cp.time, from, to, dur});
     }
@@ -844,6 +884,7 @@ void LyricLineItem::ensureLayout()
     const double rowHeight = m_fontSize * m_lineHeightFactor;
     m_baselineInRow = (rowHeight - (fm.ascent() + fm.descent())) * 0.5 + fm.ascent();
     m_fadeWidth = m_fillFeather > 0.0 ? m_fillFeather
+        : m_tvMotion ? kIosFeather * m_pointScale
         : m_iosMotion ? kIosFeather
         : m_fontSize * kWordFadeEm;
 
@@ -1184,7 +1225,7 @@ void LyricLineItem::ensureLayout()
             mergedText += words[wi].text;
             chunkStart = std::min(chunkStart, words[wi].start);
             chunkEnd = std::max(chunkEnd, words[wi].end);
-            charTotal += words[wi].trimmedLen;
+            charTotal += visibleLetterCount(words[wi].text);
         }
 
         // Trim trailing whitespace width when deciding wrap
@@ -1208,7 +1249,9 @@ void LyricLineItem::ensureLayout()
         const bool cjk = containsCjk(mergedText);
         const bool rtlChunk = containsRtl(mergedText);
         const double chunkDur = std::max(0.0, chunkEnd - chunkStart);
+        // Apple Music leaves Chinese and Japanese (and right-to-left) words alone, but not Korean.
         const bool emphasize = timed && !m_backgroundLine && !rtlChunk
+            && !(m_tvMotion && containsHanKana(mergedText))
             && charTotal >= 1 && charTotal <= 7 && chunkDur >= 1.0;
 
         EmphasisParams chunkParams;
@@ -1253,7 +1296,7 @@ void LyricLineItem::ensureLayout()
             run.wordOffsets.append(cursorX);
             run.wordWidths.append(wordAdv);
 
-            const bool cjkRise = timed && !emphasize && !w.rtl && containsCjk(drawText) && w.trimmedLen > 1;
+            const bool cjkRise = !m_tvMotion && timed && !emphasize && !w.rtl && containsCjk(drawText) && w.trimmedLen > 1;
 
             if (emphasize || cjkRise) {
                 EmphasisParams pieceParams = chunkParams;
@@ -1280,22 +1323,19 @@ void LyricLineItem::ensureLayout()
                     pieceParams.spanDuration = std::max(hold + resp * 2.0, 3.0);
                 }
 
-                // Split into individual codepoints. Kerning only shows in the advance of a
+                // Split into visible letters. Kerning only shows in the advance of a
                 // prefix once the second letter of a pair is there, so each letter is
                 // placed back from the end of its own prefix, not at the end of the last.
-                const auto ucs = drawText.toUcs4();
                 QString prefix;
                 double prevAdv = 0.0;
                 int localCharIdx = 0;
-                for (char32_t cp : ucs) {
-                    const QString ch = QString::fromUcs4(&cp, 1);
+                for (const QString &ch : visibleLetters(drawText)) {
                     prefix += ch;
                     const double nextAdv = fm.horizontalAdvance(prefix);
                     const double step = std::max(0.0, nextAdv - prevAdv);
-                    // Marks that sit on the letter before them have no width of their own.
-                    const double chW = step > 0.0 && !QChar::isMark(cp) ? fm.horizontalAdvance(ch) : step;
+                    const double chW = step > 0.0 ? fm.horizontalAdvance(ch) : step;
                     const double chX = nextAdv - chW;
-                    if (!QChar::isSpace(cp)) {
+                    if (!ch.trimmed().isEmpty()) {
                         const int globalCharIdx = charOffset + localCharIdx;
                         GlyphPiece p;
                         p.text = ch;
@@ -1311,6 +1351,7 @@ void LyricLineItem::ensureLayout()
                         p.wordStart = w.start;
                         p.charOffset = (globalCharIdx - (std::max(1, charTotal) - 1) * 0.5) * 0.5;
                         p.avgAdvance = avgAdvance > 0.0 ? avgAdvance : chW;
+                        p.fromMiddle = cursorX + chX - chunkCursorStart - visibleChunkWidth * 0.5;
                         p.delayMs = delayBase + (emphasize ? (globalCharIdx + 1) : globalCharIdx) * delayStep;
                         p.params = pieceParams;
                         p.censored = censoredWords[wi];
@@ -1609,7 +1650,8 @@ void LyricLineItem::ensureAtlas()
     // Shelf-pack all pieces (plus pre-blurred glow sprites) into one Retina atlas
     const double dpr = m_dpr;
     const int glyphPadPx = static_cast<int>(std::ceil(4.0 * dpr));
-    const double glowSigmaCss = m_iosMotion
+    const double glowSigmaCss = m_tvMotion ? kIosGlowSigma * m_pointScale
+        : m_iosMotion
         ? kIosGlowSigma
         : m_fontSize * 0.14; // matches CSS 0.28em shadow blur radius
     const int glowPadPx = static_cast<int>(std::ceil(glowSigmaCss * 2.8 * dpr));
@@ -1850,7 +1892,8 @@ double LyricLineItem::updatePlayback(double position,
         }
     }
     const double settleDecay = clampedDt > 0.0 ? std::exp(-clampedDt / 0.28) : 1.0;
-    const double liftPeak = m_iosMotion ? kIosLift : kWordRisePeak;
+    const double liftPeak = m_tvMotion ? kTvLift * m_pointScale
+        : m_iosMotion ? kIosLift : kWordRisePeak;
     // Word lift after its start, in points (negative is up).
     const auto riseOffset = [liftPeak](double elapsedMs) {
         return wordRiseOffset(elapsedMs, liftPeak);
@@ -1938,6 +1981,13 @@ double LyricLineItem::updatePlayback(double position,
                         : 1.0;
                     dy = liftPeak * (s11 + ep.liftExtra * pulse);
                     dx = p.charOffset * ep.scaleDelta * pulse * p.avgAdvance;
+                    if (m_tvMotion) {
+                        // Half the spread of scaling from the middle, and up by a
+                        // quarter of the height the word would gain.
+                        scale = 1.0 + ep.scaleDelta * pulse;
+                        dx = ep.scaleDelta * p.fromMiddle * 0.5 * pulse;
+                        dy = liftPeak * s0 - ep.scaleDelta * p.height * 0.25 * pulse;
+                    }
                 }
             }
         } else {
@@ -2054,7 +2104,7 @@ QSGNode *LyricLineItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
         auto emitQuad = [&](const GlyphPiece &p, const QRectF &localRect, const QRectF &uv, bool isGlow, float alpha) {
             // Transform origin: 50% width, 80% height (matching styles.css:2026 & 2043)
             const double ox = p.width * 0.5;
-            const double oy = p.height * 0.8;
+            const double oy = p.height * (m_tvMotion ? 1.0 : 0.8);
             const double s = p.scale;
             const double px = p.x + (p.expandedX - p.x) * pronProg;
             double py = p.y + (p.expandedY - p.y) * pronProg;

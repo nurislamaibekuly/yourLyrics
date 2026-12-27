@@ -1,4 +1,5 @@
 #version 440
+#extension GL_GOOGLE_include_directive : enable
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
 layout(std140, binding = 0) uniform buf {
@@ -44,10 +45,10 @@ vec3 around(vec2 n, float turned, float cooled) {
     return sum / total;
 }
 
+#include "continuous_corner.glsl"
+
 float edgeDistance(vec2 p) {
-    float r = min(corner, 0.5 * min(size.x, size.y));
-    vec2 q = abs(p - 0.5 * size) - 0.5 * size + r;
-    return r - length(max(q, 0.0)) - min(max(q.x, q.y), 0.0);
+    return -roundedDistance(p, size, corner);
 }
 
 void main() {

@@ -42,9 +42,12 @@ constexpr const char *kLyricsFlowRoot = "https://api.trylyricsflow.com";
 constexpr const char *kBetterLyricsRoot = "https://api.betterlyrics.org";
 constexpr const char *kUnisonRoot = "https://unison.betterlyrics.org";
 constexpr const char *kPaxsenixRoot = "https://lyrics.paxsenix.org";
+constexpr const char *kLrcRedRoot = "https://lrc.red";
 constexpr const char *kLiriqoRoot = "https://api.liriqo-alfarrizi.my.id/v1";
 constexpr const char *kAmllRoot = "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main";
-constexpr const char *kUserAgent = "yourLyrics (https://github.com/ligma-team/yourLyrics)";
+constexpr const char *kUserAgent = "yourLyrics (https://github.com/nurislamaibekuly/yourLyrics)";
+// lrc.red asks every app to name itself with a link and a contact address.
+constexpr const char *kLrcRedUserAgent = "yourLyrics (https://github.com/nurislamaibekuly/yourLyrics)";
 
 constexpr int kRequestTimeoutMs = 7000;
 constexpr double kMaxDurationDeltaSeconds = 5.0;
@@ -401,6 +404,11 @@ void writePersistedLyrics(const QString &key, const LyricsProvider::LyricsAsset 
 }
 
 // Worker-thread HTTP helper with immediate cancellation and 4 MiB response cap.
+const char *userAgentFor(const QUrl &url)
+{
+    return url.host() == QLatin1String("lrc.red") ? kLrcRedUserAgent : kUserAgent;
+}
+
 class WorkerHttp : public QObject
 {
     Q_OBJECT
@@ -435,7 +443,7 @@ public:
         // Qt on Android does not bundle OpenSSL by default, so route HTTPS/HTTP
         // requests through Android's native HttpURLConnection / BoringSSL stack.
         const QJniObject jUrl = QJniObject::fromString(url.toString(QUrl::FullyEncoded));
-        const QJniObject jUa = QJniObject::fromString(QString::fromLatin1(kUserAgent));
+        const QJniObject jUa = QJniObject::fromString(QString::fromLatin1(userAgentFor(url)));
         const QJniObject jAccept = QJniObject::fromString(QString::fromLatin1(accept));
         const QJniObject arrObj = QJniObject::callStaticObjectMethod(
             "com/nurislamaibekuly/yourlyrics/HttpBridge",
@@ -463,7 +471,7 @@ public:
 #endif
 
         QNetworkRequest req(url);
-        req.setRawHeader("User-Agent", kUserAgent);
+        req.setRawHeader("User-Agent", userAgentFor(url));
         req.setRawHeader("Accept", accept);
         req.setTransferTimeout(kRequestTimeoutMs);
 
@@ -1314,6 +1322,100 @@ std::optional<LyricsProvider::LyricsAsset> resolveBetterLyricsQq(
     return asset;
 }
 
+// --- lrc.red ---
+
+// Search wants plain names, so drop "(feat. ...)", "- 2011 Remaster" and the like.
+QString lrcRedSearchTitle(const QString &title)
+{
+    static const QRegularExpression extrasRe(
+        QStringLiteral("\\s*[\\(\\[][^\\)\\]]*[\\)\\]]|\\s+-\\s+.*$|\\s+(?:feat|ft)\\.?\\s.*$"),
+        QRegularExpression::CaseInsensitiveOption);
+    QString plain = title;
+    plain.remove(extrasRe);
+    plain = plain.simplified();
+    return plain.isEmpty() ? title : plain;
+}
+
+QString lrcRedBestIsrc(const QJsonArray &hits, const LyricsProvider::TrackQuery &track)
+{
+    static const QRegularExpression isrcRe(QStringLiteral("^[A-Z0-9]{12}$"));
+    const QString wantedVersion = alternateRecordingPhrase(track.title);
+    QString best;
+    double bestScore = 0.0;
+    for (const QJsonValue &v : hits) {
+        const QJsonObject hit = v.toObject();
+        const QString isrc = hit.value(QStringLiteral("isrc")).toString();
+        const QString title = cleanText(hit.value(QStringLiteral("title")).toString());
+        if (!isrcRe.match(isrc).hasMatch() || alternateRecordingPhrase(title) != wantedVersion)
+            continue;
+
+        const double titleScore = std::max(matchTitle(title, track.title),
+            matchTitle(lrcRedSearchTitle(title), lrcRedSearchTitle(track.title)));
+        const double artistScore = matchArtist(
+            cleanText(hit.value(QStringLiteral("artist")).toString()), track.artist);
+        if (titleScore < 3.0 || (!track.artist.isEmpty() && artistScore == 0.0))
+            continue;
+
+        double score = titleScore * 2.0 + artistScore * 2.0;
+        double duration = 0.0;
+        if (track.durationSeconds > 0.0
+            && jsonFiniteDouble(hit.value(QStringLiteral("duration")), duration) && duration > 0.0) {
+            const double delta = std::abs(duration - track.durationSeconds);
+            if (delta > kMaxDurationDeltaSeconds)
+                continue;
+            score -= delta;
+        }
+        score += 0.2 * albumNameScore(cleanText(hit.value(QStringLiteral("album")).toString()), track.album);
+        // Timing made by a model is only used when nobody timed the song by hand.
+        if (hit.value(QStringLiteral("byModel")).toBool())
+            score -= 3.0;
+        if (best.isEmpty() || score > bestScore) {
+            best = isrc;
+            bestScore = score;
+        }
+    }
+    return best;
+}
+
+std::optional<LyricsProvider::LyricsAsset> resolveLrcRedLyrics(
+    WorkerHttp &http,
+    const LyricsProvider::TrackQuery &track)
+{
+    if (track.title.isEmpty() || http.isCancelled())
+        return std::nullopt;
+
+    static const QRegularExpression artistSplitRe(QStringLiteral("\\s*[,;]\\s*|\\s+(?:feat|ft)\\.?\\s+"),
+        QRegularExpression::CaseInsensitiveOption);
+    const QString mainArtist = track.artist.section(artistSplitRe, 0, 0).trimmed();
+    QUrl url(QString::fromLatin1(kLrcRedRoot) + QStringLiteral("/search.json"));
+    QUrlQuery q;
+    // A literal + would be read as a space.
+    q.addQueryItem(QStringLiteral("q"), QString::fromLatin1(QUrl::toPercentEncoding(
+        (lrcRedSearchTitle(track.title) + QLatin1Char(' ') + mainArtist).trimmed())));
+    url.setQuery(q);
+
+    const auto search = http.getJson(url);
+    if (search.status != 200 || !search.body.isObject() || http.isCancelled())
+        return std::nullopt;
+    const QString isrc = lrcRedBestIsrc(
+        search.body.toObject().value(QStringLiteral("hits")).toArray(), track);
+    if (isrc.isEmpty())
+        return std::nullopt;
+
+    const auto raw = http.getRaw(QUrl(QString::fromLatin1(kLrcRedRoot) + QStringLiteral("/s/%1.ttml").arg(isrc)),
+        QByteArrayLiteral("application/ttml+xml"));
+    const QString text = QString::fromUtf8(raw.body).trimmed();
+    if (!raw.ok() || !looksLikeTtml(text))
+        return std::nullopt;
+
+    LyricsProvider::LyricsAsset asset;
+    asset.text = text;
+    asset.format = QStringLiteral("ttml");
+    asset.source = QStringLiteral("lrc.red");
+    asset.timed = LyricsParser::isTimedTtml(text);
+    return asset;
+}
+
 // --- LiriQo ---
 
 std::optional<std::pair<QString, QString>> extractLiriqoCandidate(const QJsonObject &cand)
@@ -1719,6 +1821,7 @@ const QList<LyricsProvider::Source> &LyricsProvider::sources()
         {Resolver::FlowCatalog, QStringLiteral("lyricsflow-catalog"), QStringLiteral("LyricsFlow Catalog")},
         {Resolver::Paxsenix, QStringLiteral("paxsenix"), QStringLiteral("Paxsenix")},
         {Resolver::BetterLyrics, QStringLiteral("better-lyrics"), QStringLiteral("Better Lyrics TTML")},
+        {Resolver::LrcRed, QStringLiteral("lrc-red"), QStringLiteral("lrc.red")},
         {Resolver::BetterLyricsQq, QStringLiteral("better-lyrics-qq"), QStringLiteral("Better Lyrics QQ")},
         {Resolver::Liriqo, QStringLiteral("liriqo"), QStringLiteral("LiriQo")},
         {Resolver::Amll, QStringLiteral("amll-ttml-db"), QStringLiteral("AMLL TTML DB")},
@@ -1999,6 +2102,9 @@ quint64 LyricsProvider::fetch(const TrackQuery &rawTrack)
                 break;
             case Resolver::BetterLyrics:
                 winner = acceptSynced(resolveBetterLyrics(http, track));
+                break;
+            case Resolver::LrcRed:
+                winner = acceptSynced(resolveLrcRedLyrics(http, track));
                 break;
             case Resolver::BetterLyricsQq:
                 winner = resolveBetterLyricsQq(http, track);

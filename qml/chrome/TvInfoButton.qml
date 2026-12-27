@@ -1,0 +1,62 @@
+import QtQuick
+import "../solarium"
+
+// The Info button at the bottom left of the tvOS layout.
+Item {
+    id: root
+
+    required property var theme
+    property Item backdropSource: null
+    property bool liquidGlass: true
+    property bool focused: false
+    signal clicked()
+
+    width: height * 1.72
+
+    property real focusProgress: focused ? 1.0 : 0.0
+    Behavior on focusProgress {
+        NumberAnimation {
+            duration: 220
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: [0.22, 1, 0.36, 1, 1, 1]
+        }
+    }
+    scale: 1.0 + 0.08 * focusProgress
+
+    GlassPillSurface {
+        anchors.fill: parent
+        backdropSource: root.backdropSource
+        liquidGlass: root.liquidGlass
+        pressScaleAmount: 0
+        pressTranslateAmount: 0
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        radius: height / 2
+        color: "#f2f2f5"
+        opacity: Math.max(root.focusProgress, mouse.pressed ? 0.18 : 0)
+        visible: opacity > 0.001
+        antialiasing: true
+    }
+
+    Text {
+        anchors.centerIn: parent
+        text: "Info"
+        color: Qt.tint("#ffffff", Qt.rgba(0.07, 0.07, 0.08, root.focusProgress))
+        font.family: root.theme.fontFamily
+        font.pixelSize: root.height * 0.38
+        font.weight: Font.DemiBold
+    }
+
+    MouseArea {
+        id: mouse
+        anchors.fill: parent
+        cursorShape: Qt.ArrowCursor
+        onClicked: root.clicked()
+    }
+
+    Accessible.role: Accessible.Button
+    Accessible.name: "Info"
+    Accessible.onPressAction: root.clicked()
+}
