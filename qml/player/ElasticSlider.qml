@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Window
 import "../solarium/SolariumSprings.js" as Springs
 
 // Elastic capsule slider: grows on press, follows the finger relatively, and
@@ -115,47 +116,34 @@ Item {
     }
 
     // ---- drawing ----
-    Item {
-        id: capsule
-        x: root._pad + root.maxStretch - root._lead
-        width: Math.max(0, root.width - 2 * (root._pad + root.maxStretch) + root._lead + root._trail)
-        height: root._h
+    // One shader draws the lot, so the springs only change numbers it reads: no
+    // shapes to rebuild and no offscreen textures to resize on the way.
+    ShaderEffect {
+        // Room for the spring's overshoot around the track.
+        readonly property real spare: 6
+        x: -spare
+        width: root.width + 2 * spare
+        height: root.activeHeight + 2 * spare
         anchors.verticalCenter: parent.verticalCenter
 
-        Rectangle {
-            anchors.fill: parent
-            radius: height / 2
-            color: root.maximumTrackColor
-            layer.enabled: root._plusLighter
-            layer.effect: ShaderEffect {
-                vertexShader: "qrc:/shaders/default_300es.vert.qsb"
-                fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
-            }
-        }
+        readonly property real start: root._pad + root.maxStretch - root._lead
+        readonly property real span: Math.max(0, root.width - 2 * (root._pad + root.maxStretch) + root._lead + root._trail)
+        property vector2d size: Qt.vector2d(width, height)
+        property vector4d capsule: Qt.vector4d(start + spare, span, root._h,
+            Math.min(span, Math.max(0, root._normalized(root.displayValue)
+                * (root.width - 2 * (root._pad + root.maxStretch)) - root._lead + root._trail)))
+        property color trackColor: root.maximumTrackColor
+        property color fillColor: Qt.rgba(
+            root.minimumTrackInactiveColor.r + (root.minimumTrackActiveColor.r - root.minimumTrackInactiveColor.r) * root._colorMix,
+            root.minimumTrackInactiveColor.g + (root.minimumTrackActiveColor.g - root.minimumTrackInactiveColor.g) * root._colorMix,
+            root.minimumTrackInactiveColor.b + (root.minimumTrackActiveColor.b - root.minimumTrackInactiveColor.b) * root._colorMix,
+            root.minimumTrackInactiveColor.a + (root.minimumTrackActiveColor.a - root.minimumTrackInactiveColor.a) * root._colorMix)
+        property real trackAdds: root._plusLighter ? 1 : 0
+        property real fillAdds: root._plusLighter && !root.isActive ? 1 : 0
+        property real pixel: 1 / Math.max(1, Screen.devicePixelRatio * appSettings.uiScale)
 
-        // Fill: the same capsule, masked to the leading fillWidth
-        Item {
-            clip: true
-            layer.enabled: root._plusLighter && !root.isActive
-            layer.effect: ShaderEffect {
-                vertexShader: "qrc:/shaders/default_300es.vert.qsb"
-                fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
-            }
-            width: Math.min(parent.width, Math.max(0,
-                root._normalized(root.displayValue) * (root.width - 2 * (root._pad + root.maxStretch))
-                - root._lead + root._trail))
-            height: parent.height
-            Rectangle {
-                width: capsule.width
-                height: capsule.height
-                radius: height / 2
-                color: Qt.rgba(
-                    root.minimumTrackInactiveColor.r + (root.minimumTrackActiveColor.r - root.minimumTrackInactiveColor.r) * root._colorMix,
-                    root.minimumTrackInactiveColor.g + (root.minimumTrackActiveColor.g - root.minimumTrackInactiveColor.g) * root._colorMix,
-                    root.minimumTrackInactiveColor.b + (root.minimumTrackActiveColor.b - root.minimumTrackInactiveColor.b) * root._colorMix,
-                    root.minimumTrackInactiveColor.a + (root.minimumTrackActiveColor.a - root.minimumTrackInactiveColor.a) * root._colorMix)
-            }
-        }
+        vertexShader: "qrc:/shaders/default_300es.vert.qsb"
+        fragmentShader: "qrc:/shaders/elastic_slider.frag.qsb"
     }
 
     // ---- input: relative drag, zero minimum distance ----

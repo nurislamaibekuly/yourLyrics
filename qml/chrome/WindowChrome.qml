@@ -10,8 +10,8 @@ Item {
     required property var appWindow
     required property var theme
     readonly property bool phoneChrome: appWindow.effectiveUiStyle === "ios" && appWindow.uiStyle !== "ipados" && !appWindow.flush
-    readonly property real trafficLightX: phoneChrome ? 30 : 19
-    readonly property real trafficLightY: phoneChrome ? 24 : 19
+    property real trafficLightX: phoneChrome ? 30 : 19
+    property real trafficLightY: phoneChrome ? 24 : 19
 
     // The whole top strip drags the frameless window. Mouse areas belonging to
     // the traffic lights and the volume pill sit above it.

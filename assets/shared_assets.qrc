@@ -6,6 +6,7 @@
     <file alias="fonts/SF-Pro-Display-Bold.otf">fonts/SF-Pro-Display-Bold.otf</file>
     <file alias="fonts/SF-Pro-Display-Heavy.otf">fonts/SF-Pro-Display-Heavy.otf</file>
     <file alias="fonts/SF-Arabic.ttf">fonts/SF-Arabic.ttf</file>
+    <file alias="fonts/SF-Arabic-Rounded.ttf">fonts/SF-Arabic-Rounded.ttf</file>
     <file alias="icons/icon_speaker.svg">icons/icon_speaker.svg</file>
     <file alias="fallback.png">fallback.png</file>
     <file alias="icon.png">icon.png</file>

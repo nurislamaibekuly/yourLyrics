@@ -14,7 +14,9 @@
 // really heard something.
 //
 // stdin:  a number per line, from 0 (no singer) over 1 (as recorded) to 2 (only
-//         the singer). End of input means the app is gone, and the helper quits.
+//         the singer), or an AutoMix command (auto_mix.h):
+//             mix 0|1      pause 0|1      flush      next blend|through|cut <elapsed>
+//         End of input means the app is gone, and the helper quits.
 // stdout: one JSON object per line:
 //     {"type":"status","state":"running","latency":0.143,"boost":1.0}
 //     {"type":"status","state":"idle"}                       player not running
@@ -28,6 +30,7 @@
 #import <CoreAudio/CoreAudio.h>
 #import <Foundation/Foundation.h>
 
+#include "auto_mix.h"
 #include "quiet_player.h"
 #include "vocal_filter.h"
 
@@ -36,6 +39,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
 
 namespace {
@@ -114,10 +118,35 @@ class SingMode {
 public:
     explicit SingMode(NSString *bundleId, double vocals) : m_bundleId(bundleId), m_quiet(bundleId)
     {
-        m_filter.setVocals(vocals);
+        setVocals(vocals);
     }
 
-    void setVocals(double level) { m_filter.setVocals(level); }
+    void setVocals(double level)
+    {
+        m_asRecorded.store(std::fabs(level - 1.0) < 0.0005);
+        m_filter.setVocals(level);
+    }
+
+    // One line from the app.
+    void command(const std::string &line)
+    {
+        char change[16] = {};
+        double elapsed = 0.0;
+        int on = 0;
+        if (std::sscanf(line.c_str(), "mix %d", &on) == 1) {
+            queue({Command::Mix, on != 0, {}, 0.0});
+        } else if (std::sscanf(line.c_str(), "pause %d", &on) == 1) {
+            queue({Command::Pause, on != 0, {}, 0.0});
+        } else if (line == "flush") {
+            queue({Command::Flush, false, {}, 0.0});
+        } else if (std::sscanf(line.c_str(), "next %15s %lf", change, &elapsed) == 2) {
+            const AutoMix::Change kind = std::strcmp(change, "blend") == 0 ? AutoMix::Change::Blend
+                : std::strcmp(change, "through") == 0 ? AutoMix::Change::Through : AutoMix::Change::Cut;
+            queue({Command::Next, false, kind, elapsed});
+        } else {
+            setVocals(std::atof(line.c_str()));
+        }
+    }
 
     // Called on the main queue a couple of times a second.
     void poll()
@@ -136,8 +165,13 @@ public:
             if (setup == m_setup && m_stalled < kStalledPolls && !m_broken.load(std::memory_order_relaxed)) {
                 if (ticks > 0)
                     m_failures = 0;
-                if (m_heard ? !m_quiet.needsUpdate() : !heardSomething())
+                if (m_heard ? !m_quiet.needsUpdate() : !heardSomething()) {
+                    // AutoMix moves the sound further behind, and the lyrics with it.
+                    if (m_heard && (std::fabs(latency() - m_reportedLatency) > 0.05
+                                    || m_mixStage.load() != m_reportedStage || m_takenOver.load() != m_reportedSongs))
+                        reportRunning();
                     return;
+                }
                 m_heard = true;
             }
             if (m_stalled >= kStalledPolls || m_broken.load(std::memory_order_relaxed))
@@ -160,10 +194,7 @@ public:
             report("listening", "{\"type\":\"status\",\"state\":\"listening\"}");
             return;
         }
-        char line[128];
-        std::snprintf(line, sizeof(line), "{\"type\":\"status\",\"state\":\"running\",\"latency\":%.4f,\"boost\":%.3f}",
-                      m_filter.latency() + m_deviceLatency, double(m_quiet.boost()));
-        report("", line);
+        reportRunning();
     }
 
     void quit(int code)
@@ -193,6 +224,59 @@ public:
     }
 
 private:
+    struct Command {
+        enum Kind { Mix, Pause, Flush, Next } kind;
+        bool on;
+        AutoMix::Change change;
+        double elapsed;
+    };
+
+    // Handed to the audio thread, which is the only one to touch AutoMix.
+    void queue(const Command &command)
+    {
+        const std::lock_guard<std::mutex> lock(m_commandLock);
+        m_commands.push_back(command);
+    }
+
+    void apply()
+    {
+        const std::unique_lock<std::mutex> lock(m_commandLock, std::try_to_lock);
+        if (!lock.owns_lock())
+            return;
+        for (const Command &c : m_commands) {
+            if (c.kind == Command::Mix) {
+                if (c.on && !m_mixing)
+                    m_mix.start(m_mixRate);
+                m_mixing = c.on;
+            } else if (c.kind == Command::Pause) {
+                m_mix.setPaused(c.on);
+            } else if (c.kind == Command::Flush) {
+                m_mix.flush();
+            } else {
+                m_mix.nextSong(c.change, c.elapsed);
+                ++m_songs;
+            }
+        }
+        m_commands.clear();
+    }
+
+    double latency() const
+    {
+        return (m_bypassed.load() ? 0.0 : m_filter.latency()) + m_deviceLatency + m_mixDelay.load();
+    }
+
+    void reportRunning()
+    {
+        m_reportedLatency = latency();
+        m_reportedStage = m_mixStage.load();
+        m_reportedSongs = m_takenOver.load();
+        char line[192];
+        std::snprintf(line, sizeof(line),
+                      "{\"type\":\"status\",\"state\":\"running\",\"latency\":%.4f,\"boost\":%.3f,\"mix\":\"%s\",\"songs\":%d}",
+                      m_reportedLatency, double(m_quiet.boost()), m_reportedStage ? "mixing" : "", m_reportedSongs);
+        report("", line);
+    }
+
     // While listening: has any sound arrived yet?
     bool heardSomething()
     {
@@ -279,6 +363,11 @@ private:
             UInt32 actual = kBufferFrames;
             read(m_device, bufferSize, actual);
             m_deviceLatency = 2.0 * actual / setup.rate;
+            // What AutoMix holds survives a rebuild, as long as it still fits.
+            if (setup.rate != m_mixRate) {
+                m_mixRate = setup.rate;
+                m_mix.start(setup.rate);
+            }
 
             step = "callback";
             AudioDeviceIOProcID proc = nullptr;
@@ -375,16 +464,40 @@ private:
         const float boost = m_loudFrames > 0 ? 1.0f : m_boost;
         m_boostNow = std::min(m_boostNow, boost);
         const float step = (boost - m_boostNow) / float(frames);
+        apply();
+        // With only AutoMix on there is no singer to take out.
+        const bool bypass = m_mixing && m_asRecorded.load();
+        m_bypassed.store(bypass);
         for (UInt32 i = 0; i < frames; ++i) {
             m_boostNow += step;
-            m_filter.input(0)[i] = samples[i * channels] * m_boostNow;
-            m_filter.input(1)[i] = samples[i * channels + (channels > 1 ? 1 : 0)] * m_boostNow;
+            m_block[i * 2] = samples[i * channels] * m_boostNow;
+            m_block[i * 2 + 1] = samples[i * channels + (channels > 1 ? 1 : 0)] * m_boostNow;
         }
         m_boostNow = boost;
-        if (!m_filter.process(frames)) {
-            m_broken.store(true, std::memory_order_relaxed);
-            return;
+        if (!bypass) {
+            for (UInt32 i = 0; i < frames; ++i) {
+                m_filter.input(0)[i] = m_block[i * 2];
+                m_filter.input(1)[i] = m_block[i * 2 + 1];
+            }
+            if (!m_filter.process(frames)) {
+                m_broken.store(true, std::memory_order_relaxed);
+                return;
+            }
+            for (UInt32 i = 0; i < frames; ++i) {
+                m_block[i * 2] = m_filter.output(0)[i];
+                m_block[i * 2 + 1] = m_filter.output(1)[i];
+            }
         }
+        const float *sound = m_block;
+        if (m_mixing) {
+            m_mix.process(m_block, m_mixed, frames);
+            sound = m_mixed;
+        }
+        m_mixDelay.store(m_mixing ? m_mix.songDelay() : 0.0);
+        // How many of the app's song changes can be heard by now.
+        if (!m_mixing || !m_mix.songPending())
+            m_takenOver.store(m_songs);
+        m_mixStage.store(m_mixing && m_mix.blending() ? 1 : 0);
 
         // Front left and right, whether they share a buffer or not.
         int channel = 0;
@@ -397,7 +510,7 @@ private:
                 float gain = m_gain;
                 for (UInt32 i = 0; out != nullptr && i < count; ++i) {
                     gain = std::min(1.0f, gain + kFadeStep);
-                    out[i * width + c] = m_filter.output(channel)[i] * gain;
+                    out[i * width + c] = sound[i * 2 + channel] * gain;
                 }
             }
         }
@@ -407,6 +520,22 @@ private:
     NSString *m_bundleId;
     QuietPlayer m_quiet;
     VocalFilter m_filter;
+    AutoMix m_mix; // the audio thread's, like the next four
+    bool m_mixing = false;
+    double m_mixRate = 0.0;
+    float m_block[kMaxFrames * 2] = {};
+    float m_mixed[kMaxFrames * 2] = {};
+    std::mutex m_commandLock;
+    std::vector<Command> m_commands;
+    std::atomic<bool> m_asRecorded{false};
+    std::atomic<bool> m_bypassed{false};
+    std::atomic<double> m_mixDelay{0.0};
+    double m_reportedLatency = 0.0;
+    std::atomic<int> m_mixStage{0};
+    int m_reportedStage = 0;
+    int m_songs = 0; // the audio thread's
+    std::atomic<int> m_takenOver{0};
+    int m_reportedSongs = 0;
     Setup m_setup;
     AudioObjectID m_tap = kAudioObjectUnknown;
     AudioObjectID m_device = kAudioObjectUnknown;
@@ -462,7 +591,7 @@ int main(int argc, const char *argv[])
             }
             pending.append(chunk, std::size_t(count));
             for (std::size_t end; (end = pending.find('\n')) != std::string::npos; pending.erase(0, end + 1))
-                sing.setVocals(std::atof(pending.substr(0, end).c_str()));
+                sing.command(pending.substr(0, end));
         });
         dispatch_resume(commands);
 

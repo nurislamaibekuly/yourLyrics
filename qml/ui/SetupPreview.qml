@@ -35,7 +35,7 @@ Item {
     // The colours of its cover, for the page behind it.
     readonly property Item colours: miniBackdrop
 
-    readonly property bool canBleed: uiStyle === "macos" || uiStyle === "ipados"
+    readonly property bool canBleed: uiStyle === "macos" || uiStyle === "macos_old" || uiStyle === "ipados" || uiStyle === "tvos"
     readonly property bool bleeding: bleedArtwork && canBleed
 
     // Each layout in its own pixels; everything below is a share of its width.
@@ -43,12 +43,14 @@ Item {
         macos: { w: 1200, h: 750, art: bleeding ? [0, 0, 600] : [135, 105, 350], title: bleeding ? [66, 512, 385] : [135, 484, 350],
                  bar: bleeding ? [66, 580, 385] : [135, 552, 350], keys: bleeding ? 622 : 594, lyrics: [582, 0, 540, 750], size: 20,
                  radius: 26, bezel: 0, artRadius: 12, controls: 1 },
+        macos_old: { w: 1200, h: 750, art: bleeding ? [0, 0, 585] : [144, 189, 372], title: [164, 612, 332], bar: [164, 600, 332], keys: 672,
+                     lyrics: [620, 0, 540, 750], size: 19, radius: 26, bezel: 0, artRadius: 12, controls: 1, centred: true, idle: true },
         ipados: { w: 1080, h: 790, art: bleeding ? [0, 0, 560] : [85, 120, 360], title: bleeding ? [60, 545, 390] : [85, 512, 360],
                   bar: bleeding ? [60, 615, 390] : [85, 582, 360], keys: bleeding ? 660 : 627, lyrics: [545, 0, 470, 790], size: 20,
                   radius: 44, bezel: 22, artRadius: 14, controls: 1 },
         ios: { w: 390, h: 824, art: [24, 58, 58], title: [94, 66, 220], bar: [24, 690, 342], keys: 728, lyrics: [24, 132, 342, 540],
                size: 16, radius: 52, bezel: 10, artRadius: 8, controls: 1 },
-        tvos: { w: 1600, h: 900, art: [190, 165, 480], title: [190, 676, 480], bar: [190, 772, 480], keys: 800, lyrics: [800, 0, 680, 900],
+        tvos: { w: 1600, h: 900, art: bleeding ? [0, 0, 702] : [190, 165, 480], title: [190, 676, 480], bar: [190, 772, 480], keys: 800, lyrics: [800, 0, 680, 900],
                 size: 30, radius: 18, bezel: 14, artRadius: 18, controls: 0 }
     })
     readonly property var layout: layouts[uiStyle] || layouts.macos
@@ -70,6 +72,8 @@ Item {
     property real barW: layout.bar[2] / layout.w
     property real keysY: layout.keys / layout.w
     property real controls: layout.controls
+    // macOS 15 shows the title where the buttons would be until the pointer moves.
+    property real keysShown: layout.idle ? 0 : 1
     property real bezel: layout.bezel / layout.w
     property real cornerRadius: layout.radius / layout.w
     property real stand: uiStyle === "tvos" ? 1 : 0
@@ -88,6 +92,7 @@ Item {
     Behavior on barW { Glide {} }
     Behavior on keysY { Glide {} }
     Behavior on controls { Glide {} }
+    Behavior on keysShown { Glide {} }
     Behavior on bezel { Glide {} }
     Behavior on cornerRadius { Glide {} }
     Behavior on stand { Glide {} }
@@ -229,6 +234,7 @@ Item {
                     scale: Math.max(screen.width / width, screen.height / height)
                     nowPlaying: song
                     theme: root.theme
+                    uiStyle: root.uiStyle === "macos_old" ? "macos_old" : "macos"
                     drivesLoudness: false
                     pulse: bass
                     visible: root.visible
@@ -292,6 +298,7 @@ Item {
                     Text {
                         width: parent.width
                         text: "Every Word"
+                        horizontalAlignment: root.layout.centred ? Text.AlignHCenter : Text.AlignLeft
                         color: "#ffffff"
                         font.family: root.theme.fontFamily
                         font.pixelSize: Math.max(1, parent.size)
@@ -301,6 +308,7 @@ Item {
                     Text {
                         width: parent.width
                         text: "yourLyrics"
+                        horizontalAlignment: root.layout.centred ? Text.AlignHCenter : Text.AlignLeft
                         color: "#80ffffff"
                         layer.enabled: true
                         layer.smooth: true
@@ -336,6 +344,7 @@ Item {
                     Row {
                         anchors.horizontalCenter: parent.horizontalCenter
                         y: (root.keysY - root.barY) * screen.k
+                        opacity: root.keysShown
                         spacing: controlBar.width * 0.12
                         Repeater {
                             model: ["skip-arrow", "pause", "skip-arrow"]

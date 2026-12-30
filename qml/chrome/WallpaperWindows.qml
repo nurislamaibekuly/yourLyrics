@@ -37,6 +37,7 @@ Instantiator {
             uiStyle: "macos"
             lyricsVisible: true
             drivesLoudness: false
+            restWhenPaused: true
         }
 
         Timer {

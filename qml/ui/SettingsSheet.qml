@@ -14,6 +14,7 @@ SheetView {
     required property var alertView
     property Item backdropSource: null
 
+    signal openRecapRequested()
     signal openUpdateSheetRequested()
 
     title: "Settings"
@@ -26,6 +27,7 @@ SheetView {
     readonly property var sections: {
         const list = [
             { title: "Appearance", rows: [layoutRow, themeRow, glassRow, scaleRow] },
+            { title: "Looks", rows: rowsOf(looksGroup) },
             { title: "Typography", rows: rowsOf(typeGroup, sizeGroup) },
             { title: "Window", rows: [pinRow, miniRow, showLyricsRow] },
             { title: "Backdrop", rows: rowsOf(backdropGroup) },
@@ -36,6 +38,7 @@ SheetView {
             { title: "Lyrics", rows: [styleRow, singRow, vocalsOnlyRow, singModelRow]
                 .concat(rowsOf(explicitGroup, effectsGroup, pronunciationGroup, timingGroup)) },
             { title: "Lyrics Providers", rows: rowsOf(providerGroup, providerResetGroup) },
+            { title: "Listening history", rows: rowsOf(historyGroup) },
             { title: "Cache", rows: rowsOf(cacheGroup) },
             { title: "About", rows: aboutSectionRows },
             { title: "Reset", rows: rowsOf(resetGroup) }
@@ -59,6 +62,7 @@ SheetView {
         "": rowsOf(quickGroup, lookGroup, wordsGroup, aroundGroup, appGroup, discordGroup),
         "appearance": rowsOf(appearanceGroup),
         "liquidGlass": rowsOf(glassToggleGroup),
+        "looks": rowsOf(looksGroup),
         "text": rowsOf(typeGroup, sizeGroup),
         "artwork": rowsOf(backdropGroup, ambientGroup, artworkGroup),
         "lights": rowsOf(deskLightGroup, roomLightGroup),
@@ -66,7 +70,7 @@ SheetView {
         "lyrics": rowsOf(lyricsGroup, effectsGroup, timingGroup, explicitGroup),
         "pronunciation": rowsOf(pronunciationGroup),
         "sources": rowsOf(providerGroup, providerResetGroup),
-        "storage": rowsOf(cacheGroup, resetGroup),
+        "storage": rowsOf(historyGroup, cacheGroup, resetGroup),
         "about": rowsOf(aboutGroup),
         "developer": rowsOf(developerGroup)
     })
@@ -190,6 +194,7 @@ SheetView {
         "": { title: "Settings", symbol: "sym-appearance", tint: "#8e8e93" },
         "appearance": { title: "Appearance", symbol: "sym-appearance", tint: "#5e5ce6" },
         "liquidGlass": { title: "Liquid Glass", symbol: "sym-glass", tint: "#32ade6" },
+        "looks": { title: "Looks", symbol: "sym-looks", tint: "#ff2d55" },
         "text": { title: "Text", symbol: "sym-text", tint: "#0a84ff" },
         "artwork": { title: "Backdrop & Artwork", symbol: "sym-artwork", tint: "#ff9500" },
         "lyrics": { title: "Lyrics", symbol: "sym-lyrics", tint: "#ff375f" },
@@ -397,6 +402,14 @@ SheetView {
         pressed: menuMouse.pressed
         onRemoteAction: openMenu()
 
+        // Left and right on a remote.
+        function stepOption(by) {
+            const at = options.findIndex(option => option.label === valueText)
+            const next = root.clamp(at + by, 0, options.length - 1)
+            if (next !== at && options.length > 0)
+                picked(options[next].value)
+        }
+
         Item {
             id: menuAnchor
             anchors.verticalCenter: parent.verticalCenter
@@ -436,6 +449,7 @@ SheetView {
                 return
             const items = options.map(opt => ({
                 label: opt.label,
+                checked: opt.label === mrow.valueText,
                 onSelect: function () { mrow.picked(opt.value) }
             }))
             root.menuView.openAt(menuAnchor, items, "bottom-end", valLabel)
@@ -449,7 +463,7 @@ SheetView {
         }
     }
 
-    // A few short choices side by side, under their label. `options` and `picked` are
+    // Up to four short choices side by side, under their label; more go in a MenuRow. `options` and `picked` are
     // the same as a MenuRow's, which is how the TV layout shows it.
     component ChoiceRow: SettingsRow {
         id: crow
@@ -500,7 +514,7 @@ SheetView {
             dark: root.isDark
             glassAppearance: appSettings.glassAppearance
             fontFamily: root.theme.fontFamily
-            fontSize: crow.options.length > 4 ? 14 : 15
+            fontSize: 15
             onPicked: function (value) { crow.picked(value) }
         }
     }
@@ -616,6 +630,11 @@ SheetView {
         property string placeholder: ""
         property bool capitals: false
         signal committed(string text)
+        signal editingEnded()
+        function edit() {
+            rowInput.forceActiveFocus()
+            rowInput.selectAll()
+        }
         tvValue: value
         onRemoteAction: rowInput.forceActiveFocus()
         onValueChanged: if (!rowInput.activeFocus) rowInput.text = value
@@ -653,6 +672,7 @@ SheetView {
                 if (text.trim() !== trow.value)
                     trow.committed(text.trim())
                 text = trow.value
+                trow.editingEnded()
             }
 
             FadedText {
@@ -824,7 +844,39 @@ SheetView {
     function styleLabel() {
         return appSettings.lyricsStyle === "ios" ? "iOS 27"
             : appSettings.lyricsStyle === "macos" ? "macOS 27"
+            : appSettings.lyricsStyle === "macos15" ? "macOS 15"
             : appSettings.lyricsStyle === "tvos" ? "tvOS 27" : "Automatic"
+    }
+
+    function lookLabel() {
+        const look = appSettings.looks.find(entry => entry.id === appSettings.currentLook)
+        return look ? look.name : ""
+    }
+
+    // Named after its layout, until it is renamed.
+    function saveLook() {
+        const id = appSettings.saveLook(uiStyleLabel(appSettings.uiStyle))
+        showStatus("Saved as " + appSettings.looks.find(entry => entry.id === id).name)
+    }
+
+    function lookPicked(what, look) {
+        if (what === "use") {
+            appSettings.applyLook(look.id)
+        } else if (what === "update") {
+            appSettings.updateLook(look.id)
+            showStatus(look.name + " updated")
+        } else if (what === "rename") {
+            renameRow.value = look.name
+            renameRow.look = look.id
+            renameRow.edit()
+        } else if (what === "delete") {
+            alertView.confirm("Delete " + look.name + "?", "Your settings stay the way they are now.", {
+                confirmText: "Delete Look",
+                cancelText: "Cancel",
+                destructive: true,
+                onConfirm: function () { appSettings.removeLook(look.id) }
+            })
+        }
     }
 
     readonly property int sourcesOn: appSettings.lyricsProviders.filter(p => p.enabled).length
@@ -835,6 +887,7 @@ SheetView {
         case "ios": return "iOS"
         case "ipados": return "iPadOS"
         case "tvos": return "tvOS"
+        case "macos_old": return "macOS (Old)"
         default: return "macOS"
         }
     }
@@ -1064,6 +1117,34 @@ SheetView {
                 onToggled: function (next) { appSettings.singVocalsOnly = next }
             }
 
+            SwitchRow {
+                label: "AutoMix (Experimental)"
+                keywords: "beta crossfade transition dj blend mix songs gapless"
+                symbol: "sf-music-note"
+                tint: "#ff9f0a"
+                height: 54
+                unsupported: !singMode.mixAvailable
+                checked: appSettings.autoMix
+                onToggled: function (next) {
+                    appSettings.autoMix = next
+                    if (!next)
+                        return
+                    // Two blends on top of each other would spoil both.
+                    const player = String(playerBackend.source).toLowerCase()
+                    const spotify = player.indexOf("spotify") >= 0
+                    const apple = player === "com.apple.music"
+                    root.alertView.open({
+                        title: "AutoMix Is Experimental",
+                        message: "Some songs may not blend well yet.\n\n" + (spotify
+                            ? "In Spotify, open Settings → Playback and turn off Crossfade and Automix. Otherwise songs get mixed twice."
+                            : apple
+                            ? "In Music, open Settings → Playback and turn off Crossfade or AutoMix. Otherwise songs get mixed twice."
+                            : "If your music app has Crossfade or its own AutoMix, turn it off in its playback settings. Otherwise songs get mixed twice."),
+                        actions: ["OK"]
+                    })
+                }
+            }
+
             // Windows and Linux download the voice model separately.
             ActionRow {
                 id: singModelRow
@@ -1116,6 +1197,7 @@ SheetView {
             id: lookGroup
 
             PageRow { page: "appearance"; valueText: root.sheetTheme === "light" ? "Light" : "Dark" }
+            PageRow { page: "looks"; valueText: root.lookLabel() }
             PageRow {
                 id: glassRow
                 page: "liquidGlass"
@@ -1143,6 +1225,14 @@ SheetView {
         Group {
             id: aroundGroup
 
+            ActionRow {
+                label: "Your week"
+                keywords: "recap most played songs listening history stats"
+                symbol: "sym-recap"
+                tint: "#af52de"
+                height: 54
+                onTriggered: root.openRecapRequested()
+            }
             PageRow { page: "lights"; valueText: lightShow.deskOn || lightShow.roomOn ? "On" : "Off" }
             PageRow { page: "devices"; valueText: deviceSync.code.length === 0 ? "Off" : deviceSync.others.length > 0 ? deviceSync.others.length + " connected" : "On" }
         }
@@ -1189,19 +1279,28 @@ SheetView {
 
             Group {
                 id: appearanceGroup
-                ChoiceRow {
+                MenuRow {
                     id: layoutRow
                     label: "Layout"
-                    keywords: "style ui macos ios ipados tvos"
+                    keywords: "style ui macos old sequoia ios ipados tvos"
                     valueText: root.uiStyleLabel(root.appWindow.uiStyle)
                     options: [
                         { label: "Auto", value: "auto" },
                         { label: "macOS", value: "macos" },
+                        { label: "macOS (Old)", value: "macos_old" },
                         { label: "iOS", value: "ios" },
                         { label: "iPadOS", value: "ipados" },
                         { label: "tvOS", value: "tvos" }
                     ]
                     onPicked: function (v) { root.appWindow.uiStyle = v }
+                }
+                MenuRow {
+                    id: scaleRow
+                    label: "Interface size"
+                    keywords: "ui scaling scale zoom"
+                    valueText: root.scaleLabel(appSettings.uiScale)
+                    options: root.uiScaleOptions
+                    onPicked: function (v) { appSettings.uiScale = v }
                 }
                 ChoiceRow {
                     id: themeRow
@@ -1214,13 +1313,48 @@ SheetView {
                     ]
                     onPicked: function (v) { root.appWindow.uiTheme = v }
                 }
-                ChoiceRow {
-                    id: scaleRow
-                    label: "Interface size"
-                    keywords: "ui scaling scale zoom"
-                    valueText: root.scaleLabel(appSettings.uiScale)
-                    options: root.uiScaleOptions
-                    onPicked: function (v) { appSettings.uiScale = v }
+            }
+        }
+
+        Page {
+            page: "looks"
+
+            Group {
+                id: looksGroup
+                note: "A look keeps the layout, lyrics style, text, glass and artwork together. You can also switch looks from the player's menu."
+                Repeater {
+                    model: appSettings.looks
+                    MenuRow {
+                        required property var modelData
+                        readonly property bool inUse: appSettings.currentLook === modelData.id
+                        label: modelData.name
+                        keywords: "preset"
+                        valueText: inUse ? "In use" : root.uiStyleLabel(modelData.uiStyle)
+                        options: {
+                            const list = inUse ? [] : [{ label: "Use this look", value: "use" }, { label: "Update to current", value: "update" }]
+                            if (!root.fullScreen)
+                                list.push({ label: "Rename", value: "rename" })
+                            list.push({ label: "Delete", value: "delete" })
+                            return list
+                        }
+                        // Left and right on a remote would pick from the list, which can delete.
+                        function stepOption(by) {}
+                        onPicked: function (v) { root.lookPicked(v, modelData) }
+                    }
+                }
+                TextRow {
+                    id: renameRow
+                    property string look: ""
+                    label: "Name"
+                    unsupported: look.length === 0
+                    onCommitted: function (text) { appSettings.renameLook(look, text) }
+                    onEditingEnded: look = ""
+                }
+                ActionRow {
+                    label: "Save this look"
+                    keywords: "preset theme"
+                    unsupported: appSettings.currentLook.length > 0
+                    onTriggered: root.saveLook()
                 }
             }
         }
@@ -1972,7 +2106,7 @@ SheetView {
 
             Group {
                 id: typeGroup
-                ChoiceRow {
+                MenuRow {
                     label: "Font"
                     keywords: "typeface"
                     valueText: root.fontLabel(appSettings.fontFamily)
@@ -2094,6 +2228,7 @@ SheetView {
             Group {
                 id: artworkGroup
                 title: "Artwork"
+                note: "Each layout remembers its own Immersive artwork and Wide photos."
                 SwitchRow {
                     label: "Animated covers"
                     keywords: "video motion"
@@ -2280,7 +2415,7 @@ SheetView {
                     tvValue: !usable ? "None for this song" : checked ? "On" : "Off"
                     onToggled: function (next) { if (usable) root.appWindow.lyricsWanted = next }
                 }
-                ChoiceRow {
+                MenuRow {
                     id: styleRow
                     label: "Lyrics style"
                     keywords: "ios macos tvos animation"
@@ -2288,6 +2423,7 @@ SheetView {
                     options: [
                         { label: "Automatic", value: "auto" },
                         { label: "macOS 27", value: "macos" },
+                        { label: "macOS 15", value: "macos15" },
                         { label: "iOS 27", value: "ios" },
                         { label: "tvOS 27", value: "tvos" }
                     ]
@@ -2298,10 +2434,22 @@ SheetView {
             Group {
                 id: effectsGroup
                 title: "Lines"
+                // The tvOS style decides these two itself, so they show what it does.
+                readonly property bool tvStyle: appSettings.lyricsStyle === "tvos"
+                note: tvStyle ? "The tvOS 27 style has no line blur and always fades out sung lines."
+                    : appSettings.oldMacLyrics ? "The macOS 15 style remembers its own blur, scale, fade and contrast switches." : ""
+                SwitchRow {
+                    label: "Line by line"
+                    keywords: "word karaoke sync sweep whole"
+                    checked: appSettings.lineByLine
+                    onToggled: function (next) { appSettings.lineByLine = next }
+                }
                 SwitchRow {
                     label: "Line blur"
-                    checked: appSettings.lineBlur
-                    onToggled: function (next) { appSettings.lineBlur = next }
+                    checked: !effectsGroup.tvStyle && appSettings.lineBlur
+                    enabled: !effectsGroup.tvStyle
+                    opacity: enabled ? 1 : 0.4
+                    onToggled: function (next) { if (!effectsGroup.tvStyle) appSettings.lineBlur = next }
                 }
                 SwitchRow {
                     label: "Line scale"
@@ -2320,13 +2468,18 @@ SheetView {
                 }
                 SwitchRow {
                     label: "Fade completed lines"
-                    checked: appSettings.fadeCompletedLines
-                    onToggled: function (next) { appSettings.fadeCompletedLines = next }
+                    checked: effectsGroup.tvStyle || appSettings.fadeCompletedLines
+                    enabled: !effectsGroup.tvStyle
+                    opacity: enabled ? 1 : 0.4
+                    onToggled: function (next) { if (!effectsGroup.tvStyle) appSettings.fadeCompletedLines = next }
                 }
                 SwitchRow {
+                    // There is no fill when lines light up whole.
                     label: "Accelerate karaoke fill"
-                    checked: appSettings.accelerateFill
-                    onToggled: function (next) { appSettings.accelerateFill = next }
+                    checked: appSettings.accelerateFill && !appSettings.lineByLine
+                    enabled: !appSettings.lineByLine
+                    opacity: enabled ? 1 : 0.4
+                    onToggled: function (next) { if (!appSettings.lineByLine) appSettings.accelerateFill = next }
                 }
             }
 
@@ -2526,6 +2679,35 @@ SheetView {
 
         Page {
             page: "storage"
+
+            Group {
+                id: historyGroup
+                title: "Listening history"
+                note: "The songs you play, for Your week. It stays on this device, for about a year."
+                SwitchRow {
+                    label: "Keep listening history"
+                    keywords: "recap privacy week"
+                    checked: playHistory.enabled
+                    onToggled: function (next) { playHistory.enabled = next }
+                }
+                ActionRow {
+                    label: "Clear listening history"
+                    keywords: "recap privacy delete"
+                    destructive: true
+                    onTriggered: root.alertView.confirm(
+                        "Clear listening history?",
+                        "Every song in Your week will be removed. This can't be undone.",
+                        {
+                            confirmText: "Clear History",
+                            cancelText: "Cancel",
+                            destructive: true,
+                            onConfirm: function () {
+                                playHistory.clear()
+                                root.showStatus("Listening history cleared")
+                            }
+                        })
+                }
+            }
 
             Group {
                 id: cacheGroup

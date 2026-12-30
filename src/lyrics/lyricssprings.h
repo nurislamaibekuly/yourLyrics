@@ -10,12 +10,10 @@ namespace LyricsSprings {
 constexpr double kSnapGapMs = 200.0;
 constexpr double kLongGapMs = 750.0;
 constexpr double kMaxFrameDelta = 1.0 / 30.0;
-constexpr double kUrgentSettleThreshold = 0.8;
-constexpr double kUrgentSettleOffset = 0.45;
-constexpr double kUrgentSettleMin = 0.2;
-constexpr double kUrgentSettleSlack = 0.05;
 constexpr double kSettleLog1Pct = 4.605170185988091;
 
+// No mass: a fixed curve instead of a spring. Mass 0 is tvOS's, mass -1 the one of Music on
+// macOS 15, where stiffness holds the seconds and damping how many lines it trails by.
 struct SpringParams {
     double stiffness;
     double damping;
@@ -70,8 +68,12 @@ inline double clamp01(double v) { return std::clamp(v, 0.0, 1.0); }
 
 double easeOutExpo(double v);
 double easeInOutBack(double v);
+// How Music on macOS 15 scrolls its lyrics: (0.31, 0.07, 0, 1), or ease in and out when brief.
+double oldMacCurve(double x, double duration);
 SpringParams lineSpringParams(double intervalMs);
 double lineSpringSettleTime(double intervalMs);
-SpringParams compressSpringParams(const SpringParams &params, double timeLeft);
+// The same bounce, sped up to settle within `duration`, as UIKit does for a spring
+// that is given a duration of its own.
+SpringParams fitSpringParams(const SpringParams &params, double duration);
 
 } // namespace LyricsSprings

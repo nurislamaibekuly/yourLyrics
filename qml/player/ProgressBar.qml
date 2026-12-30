@@ -9,7 +9,9 @@ Item {
     required property var theme
     property real progress: 0
     property real visualHeight: 6
-    property bool brightFill: false
+    // macOS 15: a thin bar that never grows, with a small grey knob while the buttons are up.
+    property bool classic: false
+    property real knobAlpha: 0
     property bool wide: false
     // tvOS: a dim glass track with a tick at the playhead, brighter while focused.
     property bool ticked: false
@@ -80,17 +82,15 @@ Item {
         height: Math.ceil(root.visualHeight * 2) + 2
 
         property vector2d size: Qt.vector2d(width, height)
-        property real barHeight: root.active ? root.visualHeight * (root.ticked ? 1.4 : 2) : root.visualHeight
+        property real barHeight: root.active && !root.classic ? root.visualHeight * (root.ticked ? 1.4 : 2) : root.visualHeight
         property real progress: root.targetProgress
-        property real trackAlpha: root.ticked ? (root.active ? 0.2 : 0.1) : root.brightFill
-            ? (root.active ? 0.32 : 0.22)
+        property real trackAlpha: root.ticked ? (root.active ? 0.2 : 0.1) : root.classic ? 0.15
             : (root.active ? 0.34 : 0.2423)
-        property real fillAlpha: root.ticked ? (root.active ? 0.5 : 0.06) : root.brightFill
-            ? (root.active ? 0.95 : 0.86)
+        property real fillAlpha: root.ticked ? (root.active ? 0.5 : 0.06) : root.classic ? 0.75
             : (root.active ? 0.45 : 0.3275)
 
         vertexShader: "qrc:/shaders/default_300es.vert.qsb"
-        fragmentShader: "qrc:/shaders/progress_bar.frag.qsb"
+        fragmentShader: root.classic ? "qrc:/shaders/oldmac_bar.frag.qsb" : "qrc:/shaders/progress_bar.frag.qsb"
 
         Behavior on barHeight {
             NumberAnimation {
@@ -124,6 +124,25 @@ Item {
         opacity: root.active ? 0.95 : 0.5
         antialiasing: true
         Behavior on opacity { NumberAnimation { duration: 220 } }
+    }
+
+    Rectangle {
+        visible: root.classic && opacity > 0.001
+        opacity: root.knobAlpha
+        x: Math.max(0, Math.min(root.width - width, bar.progress * root.width - width / 2))
+        anchors.verticalCenter: parent.verticalCenter
+        width: 4
+        height: 12
+        radius: 1.75
+        color: "#1d1d1d"
+        antialiasing: true
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 0.5
+            radius: 1.25
+            color: "#d6d6d6"
+            antialiasing: true
+        }
     }
 
     MouseArea {

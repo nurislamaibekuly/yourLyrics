@@ -18,17 +18,43 @@ double easeInOutBack(double v)
         : (std::pow(2.0 * t - 2.0, 2.0) * ((c2 + 1.0) * (t * 2.0 - 2.0) + c2) + 2.0) / 2.0;
 }
 
-// A spring without mass stands for tvOS's selection curve (0.17, 0, 0.83, 1) over 0.28 s.
-static double selectionCurve(double x)
+static double bezier(double x, double x1, double y1, double x2, double y2)
 {
+    if (x <= 0.0 || x >= 1.0)
+        return clamp01(x);
     double low = 0.0, high = 1.0;
     for (int i = 0; i < 20; ++i) {
         const double t = (low + high) * 0.5, u = 1.0 - t;
-        const double at = 3.0 * u * u * t * 0.17 + 3.0 * u * t * t * 0.83 + t * t * t;
+        const double at = 3.0 * u * u * t * x1 + 3.0 * u * t * t * x2 + t * t * t;
         (at < x ? low : high) = t;
     }
-    const double t = (low + high) * 0.5;
-    return t * t * (3.0 - 2.0 * t);
+    const double t = (low + high) * 0.5, u = 1.0 - t;
+    return 3.0 * u * u * t * y1 + 3.0 * u * t * t * y2 + t * t * t;
+}
+
+// A spring without mass stands for tvOS's selection curve (0.17, 0, 0.83, 1) over 0.28 s.
+static double selectionCurve(double x)
+{
+    return bezier(x, 0.17, 0.0, 0.83, 1.0);
+}
+
+double oldMacCurve(double x, double duration)
+{
+    return duration < 0.25 ? bezier(x, 0.42, 0.0, 0.58, 1.0) : bezier(x, 0.31, 0.07, 0.0, 1.0);
+}
+
+// Each line below the current one opens its gap a little and closes it again: a line starts
+// 0.07 s after the one above and runs ahead of itself by half as much. The gaps add up.
+static double oldMacTrail(double t, double duration, int lines)
+{
+    double sum = 0.0;
+    double ahead = 0.03;
+    for (int i = 1; i <= lines; ++i, ahead *= 0.5) {
+        const double x = (t - 0.07 * i) / duration;
+        if (x > 0.0 && x < 1.0)
+            sum += oldMacCurve(x + ahead, duration) - oldMacCurve(x, duration);
+    }
+    return sum;
 }
 
 void SpringValue::resetSolver()
@@ -86,7 +112,8 @@ void SpringValue::shiftBy(double d)
     target += d;
     if (hasQueued)
         queuedTarget += d;
-    resetSolver();
+    if (mass > 0.0) // a curve goes on from where it was
+        resetSolver();
 }
 
 void SpringValue::moveTo(double v, double delay)
@@ -121,6 +148,15 @@ void SpringValue::advance(double dt)
 {
     elapsed += dt;
     const double t = elapsed;
+    if (mass < 0.0) {
+        const double duration = std::max(0.001, stiffness);
+        const double trail = delta < 0.0 ? oldMacTrail(t, duration, static_cast<int>(damping)) : 0.0;
+        value = target - delta * (1.0 - oldMacCurve(t / duration, duration) + trail);
+        velocity = t < duration + 0.07 * damping ? 1.0 : 0.0;
+        if (velocity == 0.0)
+            value = target;
+        return;
+    }
     if (mass <= 0.0) {
         const double x = clamp01(t / 0.28);
         value = target - delta * (1.0 - (x < 1.0 ? selectionCurve(x) : 1.0));
@@ -154,7 +190,8 @@ bool SpringValue::update(double dt)
     if (!isActive())
         return false;
 
-    double step = std::min(std::max(dt, 0.0), kMaxFrameDelta);
+    // A curve keeps to the clock, so a late frame lands where it should have been.
+    double step = std::min(std::max(dt, 0.0), mass < 0.0 ? 0.25 : kMaxFrameDelta);
     if (step <= 0.0)
         return true;
 
@@ -273,21 +310,12 @@ double lineSpringSettleTime(double intervalMs)
         / (zeta * omega);
 }
 
-SpringParams compressSpringParams(const SpringParams &params, double timeLeft)
+SpringParams fitSpringParams(const SpringParams &params, double duration)
 {
-    if (!std::isfinite(timeLeft) || timeLeft >= kUrgentSettleThreshold)
-        return params;
-    const double mass = params.mass;
-    const double omega = std::sqrt(params.stiffness / mass);
-    const double zeta = std::clamp(params.damping / (2.0 * std::sqrt(params.stiffness * mass)), 0.1, 1.0);
-    const double settleTime = kSettleLog1Pct / (zeta * omega);
-    if (settleTime - timeLeft < -kUrgentSettleSlack)
-        return params;
-    const double duration = std::max(0.01, std::max(kUrgentSettleMin, timeLeft - kUrgentSettleOffset));
-    const double compressedOmega = kSettleLog1Pct / duration;
-    const double stiffness = mass * compressedOmega * compressedOmega;
-    const double damping = 2.0 * std::sqrt(stiffness * mass);
-    return {stiffness, damping, mass};
+    const double zeta = std::clamp(params.damping / (2.0 * std::sqrt(params.stiffness * params.mass)), 0.1, 0.999);
+    const double omega = std::log(1000.0 * zeta / std::sqrt(1.0 - zeta * zeta))
+        / (zeta * std::max(0.05, duration));
+    return {params.mass * omega * omega, 2.0 * zeta * omega * params.mass, params.mass};
 }
 
 } // namespace LyricsSprings

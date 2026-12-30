@@ -17,17 +17,18 @@ Item {
     property bool phoneLandscape: false
     property real barX: 0
     property real barWidth: windowWidth
-    property real artworkSize: 0
+    property real phoneUnit: 1
     property real barCenterY: windowHeight * 0.922
     property real progressTop: windowHeight * 0.72
     property real windowWidth: 430
     property real windowHeight: 932
     property string deviceLabel: isAndroid ? "Android" : "Mac"
 
-    opacity: (!phoneLandscape && controlsIdle) ? 0.0 : 1.0
-    Behavior on opacity {
-        NumberAnimation { duration: 300; easing.type: Easing.InOutQuad }
-    }
+    // How far the player's controls are showing, and how far they have dropped.
+    property real shown: 1
+    property real drop: 0
+    opacity: phoneLandscape ? 1.0 : shown
+    transform: Translate { y: root.drop }
     enabled: opacity > 0.01
 
     signal toggleLyrics()
@@ -44,10 +45,10 @@ Item {
         : Math.min(windowHeight * 0.922 - 20, windowHeight - 58)
     readonly property real labelY: Math.min(windowHeight * 0.958 - 8, windowHeight - 22)
     readonly property real lyricsIconSize: phoneLandscape
-        ? Math.max(32, artworkSize * 0.085)
+        ? Math.max(28, 32 * phoneUnit)
         : Math.min(36, iosCluster * 0.092)
     readonly property real auxIconSize: phoneLandscape
-        ? Math.max(20, artworkSize * 0.055)
+        ? Math.max(18, 20 * phoneUnit)
         : (iosCluster * 0.056)
 
     // Standalone TTML translation / pronunciation toggle above the progress bar
@@ -57,11 +58,12 @@ Item {
         id: iosTranslateButton
         visible: root.lyricsVisible && root.translationAvailable
         x: root.phoneLandscape
-            ? Math.round(root.barX)
+            // Apple has no such button here; ours joins the footer, clear of the lyrics.
+            ? Math.round(root.barX + root.barWidth * 0.25 + 8.5 * root.phoneUnit - width / 2)
             : Math.round(root.windowWidth * 0.085)
-        y: Math.round(root.progressTop - (root.phoneLandscape ? 44 : 52))
-        width: 38
-        height: 38
+        y: Math.round(root.phoneLandscape ? root.barCenterY - height / 2 : root.progressTop - 52)
+        width: root.phoneLandscape ? Math.round(38 * Math.max(1, root.phoneUnit)) : 38
+        height: width
 
         Image {
             anchors.centerIn: parent
@@ -82,6 +84,9 @@ Item {
 
         MouseArea {
             anchors.fill: parent
+            // At least 48 to the finger, however small the picture.
+            anchors.margins: -Math.max(0, (48 - parent.width) / 2)
+            hoverEnabled: true // or the line under it lights up
             onClicked: root.openTranslateMenu(iosTranslateButton)
         }
     }
@@ -90,7 +95,7 @@ Item {
     Item {
         id: lyricsButton
         x: root.phoneLandscape
-            ? Math.round(root.barX + root.barWidth / 6 - root.buttonSize / 2)
+            ? Math.round(root.barX + 17 * root.phoneUnit - root.buttonSize / 2)
             : Math.round(root.windowWidth * 0.5 - root.iosCluster * 0.286 - 20)
         y: Math.round(root.buttonY)
         width: root.buttonSize
@@ -159,6 +164,7 @@ Item {
 
         MouseArea {
             anchors.fill: parent
+            anchors.margins: -Math.max(0, (48 - parent.width) / 2)
             enabled: root.lyricsAvailable
             onClicked: root.toggleLyrics()
         }
@@ -204,7 +210,7 @@ Item {
     Item {
         id: queueButton
         x: root.phoneLandscape
-            ? Math.round(root.barX + root.barWidth * 5 / 6 - root.buttonSize / 2)
+            ? Math.round(root.barX + root.barWidth - 17 * root.phoneUnit - root.buttonSize / 2)
             : Math.round(root.windowWidth * 0.5 + root.iosCluster * 0.289 - 20)
         y: Math.round(root.buttonY)
         width: root.buttonSize

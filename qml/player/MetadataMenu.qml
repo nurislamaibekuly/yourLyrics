@@ -15,9 +15,13 @@ Item {
     property real iconSize: -1
     property bool transparentBackground: false
     property bool glassButton: false
+    // macOS 15: three small dots in plain see-through white.
+    property bool classic: false
     property bool focused: false
     property Item backdropSource: null
     property string menuPlacement: "bottom-end"
+    // More entries, for layouts without buttons of their own for them.
+    property var extraItems: []
     property real morphAlpha: 1.0
     readonly property bool open: menuView ? menuView.isOpen : false
 
@@ -37,32 +41,28 @@ Item {
     function buildMenuItems() {
         const items = [
             {
-                label: "Resync lyrics",
-                onSelect: function () {
-                    if (root.nowPlaying && typeof root.nowPlaying.refresh === "function")
-                        root.nowPlaying.refresh()
-                }
-            },
-            {
-                label: "Settings",
-                onSelect: function () { root.openSettings() }
-            },
-            {
                 label: "Lyrics & Artwork",
+                symbol: "qrc:/icons/sym-lyrics.png",
                 onSelect: function () { root.openLyrics() }
             },
             {
                 label: "Ambient mode",
+                symbol: "qrc:/icons/sf-sparkle.png",
                 onSelect: function () { root.openAmbient() }
             }
         ]
         if (root.nowPlaying && root.nowPlaying.sourcesSupported)
             items.push({
                 label: "Music app",
+                symbol: "qrc:/icons/sf-music-note.png",
                 stay: true,
                 onSelect: function () { root.openSources() }
             })
-        return items
+        return items.concat(extraItems, [{
+            label: "Settings",
+            symbol: "qrc:/icons/sym-gear.png",
+            onSelect: function () { root.openSettings() }
+        }])
     }
 
     readonly property bool hideBackground: root.transparentBackground || Boolean(root.appWindow && root.appWindow.liquidGlass)
@@ -114,6 +114,17 @@ Item {
             antialiasing: true
         }
 
+        Row {
+            visible: root.classic
+            anchors.centerIn: parent
+            spacing: 3
+            opacity: 0.55
+            Repeater {
+                model: 3
+                Rectangle { width: 3; height: 3; radius: 1.5; color: "#ffffff"; antialiasing: true }
+            }
+        }
+
         Image {
             anchors.centerIn: parent
             width: root.iconSize > 0 ? root.iconSize : root.buttonSize * 0.68
@@ -121,7 +132,7 @@ Item {
             source: "qrc:/shared/icons/dots.svg"
             fillMode: Image.PreserveAspectFit
             smooth: true
-            opacity: 0.92 * (1.0 - root.focusProgress)
+            opacity: root.classic ? 0 : 0.92 * (1.0 - root.focusProgress)
             visible: opacity > 0.001
             layer.enabled: true
             layer.smooth: true

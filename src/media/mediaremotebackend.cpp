@@ -2,6 +2,7 @@
 #include "artworkprovider.h"
 #include "mediasources.h"
 #include "songfiles.h"
+#include "systemvolume.h"
 #include "lyrics/lyricsparser.h"
 #if defined(Q_OS_WIN)
 #include "windowsmediasession.h"
@@ -156,6 +157,14 @@ MediaRemoteBackend::MediaRemoteBackend(ArtworkImageProvider *artworkProvider, QO
     , m_artworkProvider(artworkProvider)
     , m_lyricsProvider(this)
 {
+    m_systemVolume = new SystemVolume(this);
+    const auto syncVolume = [this]() {
+        if (m_systemVolume->available())
+            m_volume = m_systemVolume->value();
+        emit volumeChanged();
+    };
+    connect(m_systemVolume, &SystemVolume::changed, this, syncVolume);
+    syncVolume();
 #if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     m_desktopMedia = std::make_unique<DesktopMediaSession>();
     connect(m_desktopMedia.get(), &DesktopMediaSession::sourcesChanged, this, &MediaRemoteBackend::setSources);
@@ -744,6 +753,25 @@ void MediaRemoteBackend::publishPayload(const QJsonObject &payload, bool hasElap
     const bool newTrack = nextTitle != m_title || nextArtist != m_artist || nextAlbum != m_album
         || nextSource != m_source;
 
+    if (!m_applyingFollow) {
+        m_publishing = true;
+        emit playerChanged(nextTitle, nextArtist, nextAlbum, nextDur, nextPos, nextPlaying);
+        m_publishing = false;
+    }
+    if (m_held && newTrack && !m_following) {
+        m_heldPayload = payload;
+        // The old song is still heard, so it still pauses and resumes.
+        if (nextPlaying != m_playing) {
+            m_position = m_anchorPosition = rawPosition();
+            m_clock.restart();
+            m_playing = nextPlaying;
+            emit playingChanged();
+            emit positionChanged();
+        }
+        return;
+    }
+    m_heldPayload = {};
+
     QString nextArtwork = m_artworkUrl;
     const QString artB64 = payload.value(QStringLiteral("artworkData")).toString();
     if (artB64.isEmpty()) {
@@ -977,6 +1005,8 @@ void MediaRemoteBackend::publishIdle()
     if (m_following)
         return;
     const QString shownArtwork = artwork();
+    m_held = false;
+    m_heldPayload = {};
     m_anchor = PlaybackAnchor{};
     m_lastArtworkBase64.clear();
     if (m_artworkProvider)
@@ -1014,13 +1044,48 @@ void MediaRemoteBackend::publishIdle()
     emit positionChanged();
 }
 
-double MediaRemoteBackend::livePosition() const
+double MediaRemoteBackend::rawPosition() const
 {
     if (!m_playing || m_playbackRate <= 0.0)
         return m_anchorPosition;
     const double elapsed = static_cast<double>(m_clock.nsecsElapsed()) / 1e9;
     const double p = m_anchorPosition + elapsed * m_playbackRate;
-    return m_duration > 0.0 ? std::min(m_duration, p) : p;
+    // A held song plays on here after the player has left it.
+    return m_duration > 0.0 && !m_held ? std::min(m_duration, p) : p;
+}
+
+double MediaRemoteBackend::heardAt(double position) const
+{
+    const double heard = std::max(0.0, position - (m_following ? 0.0 : m_shownDelay));
+    return m_duration > 0.0 ? std::min(m_duration, heard) : heard;
+}
+
+void MediaRemoteBackend::setShownDelay(double seconds)
+{
+    if (qFuzzyCompare(m_shownDelay + 1.0, seconds + 1.0))
+        return;
+    m_shownDelay = seconds;
+    emit positionChanged();
+}
+
+void MediaRemoteBackend::setHeld(bool held)
+{
+    if (m_held == held)
+        return;
+    m_held = held;
+    if (held)
+        return;
+    const QJsonObject next = std::exchange(m_heldPayload, {});
+    // Let go from within an update, that update is the newer one.
+    if (!next.isEmpty() && !m_publishing)
+        publishPayload(next, true, false);
+}
+
+// For changes made here, which the player confirms only later.
+void MediaRemoteBackend::reportPlayer()
+{
+    if (!m_following)
+        emit playerChanged(m_title, m_artist, m_album, m_duration, rawPosition(), m_playing);
 }
 
 void MediaRemoteBackend::togglePlay()
@@ -1046,12 +1111,13 @@ void MediaRemoteBackend::play()
     // Optimistic UI update on the same frame; MediaRemote stream confirms shortly after.
     if (!m_playing) {
         m_awaitingPauseConfirm = false;
-        m_position = livePosition();
+        m_position = rawPosition();
         m_anchorPosition = m_position;
         m_playing = true;
         m_playbackRate = m_playbackRate > 0.0 ? m_playbackRate : 1.0;
         m_clock.restart();
         emit playingChanged();
+        reportPlayer();
     }
     sendCommand(QStringLiteral("0"));
 }
@@ -1069,7 +1135,7 @@ void MediaRemoteBackend::pause()
     return;
 #endif
     if (m_playing) {
-        m_position = livePosition();
+        m_position = rawPosition();
         m_anchorPosition = m_position;
         m_playing = false;
         m_playbackRate = 0.0;
@@ -1077,6 +1143,7 @@ void MediaRemoteBackend::pause()
         m_clock.restart();
         emit positionChanged();
         emit playingChanged();
+        reportPlayer();
     }
     sendCommand(QStringLiteral("1"));
 }
@@ -1140,6 +1207,7 @@ void MediaRemoteBackend::seek(double seconds)
         emit remoteCommand(QStringLiteral("seek"), std::max(0.0, seconds));
         return;
     }
+    setHeld(false); // seeking is in the song the player is on
     const double clamped = m_duration > 0.0 ? std::clamp(seconds, 0.0, m_duration) : std::max(0.0, seconds);
 #if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     if (m_controlsAvailable)
@@ -1154,6 +1222,7 @@ void MediaRemoteBackend::seek(double seconds)
         m_anchor.at = static_cast<double>(QDateTime::currentMSecsSinceEpoch()) / 1000.0;
     }
     emit positionChanged();
+    reportPlayer();
 
     m_pendingSeekMicros = static_cast<qint64>(std::llround(clamped * 1000000.0));
     m_hasPendingSeek = true;
@@ -1196,7 +1265,13 @@ void MediaRemoteBackend::setVolume(double fraction)
     if (qFuzzyCompare(m_volume + 1.0, clamped + 1.0))
         return;
     m_volume = clamped;
+    m_systemVolume->set(clamped);
     emit volumeChanged();
+}
+
+bool MediaRemoteBackend::volumeAvailable() const
+{
+    return m_systemVolume->available();
 }
 
 QString MediaRemoteBackend::formatTime(double seconds) const
@@ -1209,6 +1284,6 @@ void MediaRemoteBackend::tick()
 {
     if (!m_playing || m_playbackRate <= 0.0)
         return;
-    m_position = livePosition();
+    m_position = rawPosition();
     emit positionChanged();
 }

@@ -4,6 +4,7 @@ import QtQuick.Window
 import YourLyrics 1.0
 import "../chrome"
 import "../ui"
+import "../lyrics"
 import "../solarium/SolariumSprings.js" as Springs
 
 // Fills the window with a slow scene and one lyric line at a time. Opens from the menu or
@@ -15,6 +16,8 @@ Item {
     required property var theme
     property string scene: appSettings.ambientScene
     property bool open: false
+    property bool showPronunciation: false
+    property bool showTranslation: false
     // The player's cover, which the scene opens out of and closes back into.
     property rect coverRect: Qt.rect(width / 2, height / 2, 1, 1)
     property real coverCornered: 0
@@ -84,53 +87,28 @@ Item {
     readonly property string shownTitle: (songFiles.namesRevision, songFiles.shownTitle(nowPlaying.title, nowPlaying.artist))
     readonly property string shownArtist: (songFiles.namesRevision, songFiles.shownArtist(nowPlaying.title, nowPlaying.artist))
 
-    // --- Which line is up ---
-    property int lineIndex: -1
-    property int slot: 0
+    // --- Sung or not ---
     property bool resting: false // nothing is sung: show the time and the song
     readonly property var lines: nowPlaying.lyrics
-    onLinesChanged: showLine(-1)
-    onVisibleChanged: if (!visible) {
-        showLine(-1)
-        resting = false
-    }
+    onVisibleChanged: if (!visible) resting = false
 
-    function lineAt(position) {
-        let found = -1
+    // In a long gap the words leave and the song's name comes back. They return a moment
+    // before the next line, which has to rise into place first.
+    function sungAt(position) {
+        const lead = 1.3
+        let end = -Infinity
+        let next = Infinity
         for (let i = 0; i < lines.length; ++i) {
             const line = lines[i]
             if (line.isCredit || !(line.text || "").trim().length)
                 continue
-            if (line.time > position + 0.35)
-                break
-            found = i
-        }
-        if (found < 0)
-            return -1
-        // In a long gap the words leave and the song's name comes back.
-        const end = lines[found].end > lines[found].time ? lines[found].end : lines[found].time + 5
-        let next = Infinity
-        for (let j = found + 1; j < lines.length; ++j) {
-            if (!lines[j].isCredit && (lines[j].text || "").trim().length) {
-                next = lines[j].time
+            if (line.time > position + lead) {
+                next = line.time
                 break
             }
+            end = Math.max(end, line.end > line.time ? line.end : line.time + 5)
         }
-        return position > end + 1.2 && next - end > 5 && next - position > 0.35 ? -1 : found
-    }
-    function showLine(index) {
-        lineIndex = index
-        const leaving = slot === 0 ? lineA : lineB
-        if (index < 0) {
-            leaving.current = false
-            return
-        }
-        slot = 1 - slot
-        const coming = slot === 0 ? lineA : lineB
-        leaving.current = false
-        coming.presence = 0
-        coming.line = lines[index]
-        coming.current = true
+        return position <= end + 1.2 || next - end <= 5
     }
 
     property real clock: 0
@@ -144,12 +122,7 @@ Item {
             root.clock += step
             root.turn = (root.turn + step * root.spin * 0.72) % (2 * Math.PI)
             const position = root.nowPlaying.livePosition() + appSettings.lyricsOffsetMs / 1000
-            const index = root.wordsIn ? root.lineAt(position) : root.lineIndex
-            if (index !== root.lineIndex)
-                root.showLine(index)
-            root.resting = root.wordsIn && index < 0
-            lineA.advance(position, step)
-            lineB.advance(position, step)
+            root.resting = root.wordsIn && !root.sungAt(position)
         }
     }
 
@@ -347,21 +320,54 @@ Item {
         readonly property real lineSize: Math.max(24, root.unit * (root.upright ? 0.088 : root.centered ? 0.052 : 0.050)
                                                   * appSettings.lyricsFontVh / 5.0)
 
-        AmbientLine {
-            id: lineA
-            theme: root.theme
-            width: parent.width
-            y: Math.round(words.middle - textHeight / 2)
-            fontSize: words.lineSize
-            centered: root.centered
+        // The lyrics as beside the player, with only the lines around the current one showing.
+        LyricsSpringEngine {
+            id: ambientEngine
+            lineBlur: appSettings.lineBlur
+            iosMotion: appSettings.iosLyrics
+            lineScale: appSettings.lineScale
+            enhancedLineContrast: appSettings.enhancedLineContrast
+            lineFadeTransition: appSettings.lineFadeTransition
+            fadeCompletedLines: appSettings.fadeCompletedLines
+            accelerateFill: appSettings.accelerateFill
         }
-        AmbientLine {
-            id: lineB
-            theme: root.theme
-            width: parent.width
-            y: Math.round(words.middle - textHeight / 2)
-            fontSize: words.lineSize
-            centered: root.centered
+        Loader {
+            id: lyrics
+            readonly property real above: Math.round(words.lineSize * 3.8)
+            // The lines fill 0.85 of their view, so it reaches past the words' own width.
+            width: root.centered ? parent.width
+                : Math.min(parent.width / root.theme.lyricsWidthCoefficient, root.width - 2 * root.margin)
+            y: Math.round(words.middle) - above
+            height: Math.min(above + Math.round(words.lineSize * 5.2), words.height - y)
+            active: root.visible
+            asynchronous: true // the scene is opening meanwhile
+            enabled: false // any touch closes the scene
+            opacity: root.resting ? 0 : 1
+            visible: opacity > 0.001
+            Behavior on opacity {
+                id: lyricsFade
+                SequentialAnimation {
+                    // The time goes first; then there is room for the lines.
+                    PauseAnimation { duration: lyricsFade.targetValue > 0 ? 300 : 0 }
+                    NumberAnimation { duration: 600; easing.type: Easing.InOutQuad }
+                }
+            }
+            sourceComponent: LyricsColumn {
+                engine: ambientEngine
+                nowPlaying: root.nowPlaying
+                theme: root.theme
+                tvLook: appSettings.tvLyrics
+                oldMacLook: appSettings.oldMacLyrics
+                controlsIdle: true
+                centered: root.centered
+                showPronunciation: root.showPronunciation
+                showTranslation: root.showTranslation
+                windowWidth: root.width
+                windowHeight: root.height
+                fontSizeOverride: words.lineSize
+                anchorOverride: lyrics.above
+                maskStopsOverride: Qt.vector4d(words.lineSize * 2.2, words.lineSize * 5.4, height, height)
+            }
         }
 
         // The time and the song, while nothing is sung.
@@ -373,7 +379,13 @@ Item {
             spacing: Math.round(words.lineSize * 0.12)
             opacity: shown ? 1 : 0
             visible: opacity > 0.001
-            Behavior on opacity { NumberAnimation { duration: idle.shown ? 1100 : 350; easing.type: Easing.InOutQuad } }
+            Behavior on opacity {
+                id: idleFade
+                SequentialAnimation {
+                    PauseAnimation { duration: idleFade.targetValue > 0 ? 450 : 0 }
+                    NumberAnimation { duration: idleFade.targetValue > 0 ? 1100 : 350; easing.type: Easing.InOutQuad }
+                }
+            }
 
             component Label: FadedText {
                 width: parent.width
@@ -391,12 +403,18 @@ Item {
                 readonly property real size: Math.round(words.lineSize * 1.9)
                 x: root.centered ? Math.round((parent.width - width) / 2) : 0
 
+                FontMetrics {
+                    id: digitMetrics
+                    font.family: digits.fontFamily
+                    font.pixelSize: time.size
+                }
                 component Around: Text {
                     visible: text.length > 0
                     color: "#ffffff"
                     font.family: root.theme.fontFamily
                     font.pixelSize: time.size
-                    font.weight: Font.Bold
+                    font.weight: Font.DemiBold
+                    y: digitMetrics.ascent - baselineOffset // on the same line as the digits
                     // Lights up what is behind it, like the digits.
                     layer.enabled: visible
                     layer.smooth: true
@@ -415,7 +433,7 @@ Item {
                         enabled: digits.animate
                         NumberAnimation { duration: root.theme.toggleDuration; easing.type: Easing.OutCubic }
                     }
-                    NumericTextItem {
+                    ClockDigits {
                         id: digits
                         readonly property string next: time.parts[2]
                         function minutes(text) {
@@ -431,14 +449,8 @@ Item {
                         y: -verticalPad
                         // Room for any time. Bound to contentWidth it would lay out the old text again.
                         width: time.size * 5
-                        height: implicitHeight
-                        trailingAnchor: false
-                        plusLighter: true
                         animate: idle.visible
-                        color: "#ffffff"
-                        fontFamily: root.theme.fontFamily
                         fontSize: time.size
-                        fontWeight: Font.Bold
                         // The slider's spring, without its bounce, which is a jump at this size.
                         stiffness: 170
                         damping: 26

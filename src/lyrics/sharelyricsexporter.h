@@ -34,6 +34,10 @@ public:
                                const QString &fontFamily,
                                const QString &arabicFontFamily);
 
+    // The same for a card that is drawn already.
+    Q_INVOKABLE void copyCard(const QImage &card, const QString &defaultName);
+    Q_INVOKABLE void saveCard(const QImage &card, const QString &defaultName);
+
 signals:
     void copyFinished(bool ok);
     void saveFinished(bool ok, bool cancelled, const QString &message);

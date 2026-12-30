@@ -10,6 +10,7 @@
 #include <QStandardPaths>
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 #ifdef Q_OS_WIN
@@ -19,6 +20,14 @@
 SingMode::SingMode(QObject *parent)
     : QObject(parent)
 {
+    m_pause.setSingleShot(true);
+    m_pause.setInterval(400);
+    connect(&m_pause, &QTimer::timeout, this, [this]() {
+        if (m_autoMix) {
+            send("pause 1");
+            emit soundPaused(true);
+        }
+    });
 #ifdef Q_OS_MACOS
     if (QOperatingSystemVersion::current()
         >= QOperatingSystemVersion(QOperatingSystemVersion::MacOS, 14, 2)) {
@@ -53,11 +62,98 @@ void SingMode::setEnabled(bool enabled)
     if (m_enabled == enabled)
         return;
     m_enabled = enabled;
-    if (m_enabled)
+    if (!wanted())
+        stopHelper();
+    else if (m_enabled)
+        startHelper();
+    sendBalance(); // for a helper that AutoMix already had running
+    emit enabledChanged();
+}
+
+bool SingMode::mixAvailable() const
+{
+#ifdef Q_OS_MACOS
+    return available();
+#else
+    return false;
+#endif
+}
+
+void SingMode::setAutoMix(bool autoMix)
+{
+    autoMix = autoMix && mixAvailable();
+    if (m_autoMix == autoMix)
+        return;
+    m_autoMix = autoMix;
+    m_mixFailed = false;
+    send(m_autoMix ? "mix 1" : "mix 0");
+    emit soundPaused(false);
+    if (wanted())
         startHelper();
     else
         stopHelper();
-    emit enabledChanged();
+}
+
+void SingMode::follow(const QString &title, const QString &artist, const QString &album,
+                      double duration, double position, bool playing)
+{
+    const bool wasPlaying = m_playing;
+    if (playing != m_playing) {
+        m_playing = playing;
+        // Players can drop out for an instant between songs, which is no pause.
+        if (!playing)
+            m_pause.start();
+        else if (m_pause.isActive())
+            m_pause.stop();
+        else if (m_autoMix) {
+            send("pause 0");
+            emit soundPaused(false);
+        }
+    }
+    // Players report nothing for a moment between songs.
+    if (title.isEmpty())
+        return;
+    // Where the last song would be by now, had it just carried on.
+    const double since = m_seen.isValid() ? m_seen.elapsed() / 1000.0 : 0.0;
+    const double expected = m_position + (wasPlaying ? since : 0.0);
+    const bool ranOut = m_duration > 0.0 && expected >= m_duration - 4.0;
+    const QString song = title + QLatin1Char('\n') + artist;
+    if (song != m_song) {
+        if (m_autoMix && !m_song.isEmpty()) {
+            // Tracks of one album are meant to run into each other.
+            const char *change = !ranOut ? "cut" : (!album.isEmpty() && album == m_album) ? "through" : "blend";
+            // Right after a change the old position can still be reported.
+            const double elapsed = position >= 0.0 && position < 3.0 ? position : 0.3;
+            send(QByteArray("next ") + change + ' ' + QByteArray::number(elapsed, 'f', 3));
+            if (qstrcmp(change, "cut") == 0)
+                emit soundJumped();
+#if QT_CONFIG(process)
+            const bool running = m_process != nullptr;
+#else
+            const bool running = false;
+#endif
+            if (running)
+                ++m_songsSent;
+            // What is shown waits for the sound, unless this goes straight there.
+            emit heldChanged(running && m_delay > 1.0
+                             && qstrcmp(change, "cut") != 0);
+            position = elapsed; // the old song's position is not this one's
+        }
+        m_song = song;
+        m_album = album;
+        m_changed.start();
+    } else if (ranOut && position < 3.0) {
+        return; // the position started over before the title changed
+    // Just after a change the positions are still settling, and are no seek.
+    } else if (m_autoMix && m_seen.isValid() && std::fabs(position - expected) > 2.0
+               && m_changed.elapsed() > 5000) {
+        send("flush");
+        emit soundJumped();
+        emit heldChanged(false);
+    }
+    m_duration = duration;
+    m_position = position;
+    m_seen.start();
 }
 
 void SingMode::setVocalsOnly(bool vocalsOnly)
@@ -89,14 +185,24 @@ void SingMode::resetLevel()
 // The helper takes one number: 0 is no singer, 1 the song as recorded, 2 only the singer.
 QByteArray SingMode::balance() const
 {
+    // Running for AutoMix alone, the song stays as recorded.
+    if (!m_enabled)
+        return QByteArrayLiteral("1.000");
     return QByteArray::number(m_vocalsOnly ? 2.0 - m_music : m_vocals, 'f', 3);
 }
 
 void SingMode::sendBalance()
 {
+    send(balance());
+}
+
+void SingMode::send(const QByteArray &line)
+{
 #if QT_CONFIG(process)
     if (m_process)
-        m_process->write(balance() + '\n');
+        m_process->write(line + '\n');
+#else
+    Q_UNUSED(line)
 #endif
 }
 
@@ -111,7 +217,7 @@ void SingMode::setTargetBundleId(const QString &bundleId)
     if (bundleId.isEmpty() || m_target == bundleId)
         return;
     m_target = bundleId;
-    if (m_enabled) {
+    if (wanted()) {
         stopHelper();
         startHelper();
     }
@@ -142,7 +248,9 @@ void SingMode::startHelper()
             return;
         qWarning() << "[sing-mode] helper stopped; the player has its own sound again";
         restorePlayer();
+        m_mixFailed = true;
         setEnabled(false);
+        stopHelper(); // when only AutoMix had it running
         emit failed();
     };
     connect(process, &QProcess::finished, this, gaveUp);
@@ -151,6 +259,9 @@ void SingMode::startHelper()
             gaveUp();
     });
     process->start();
+    m_songsSent = 0;
+    if (m_autoMix)
+        send("mix 1");
 #endif
 }
 
@@ -171,6 +282,16 @@ void SingMode::stopHelper()
 #endif
     setDelay(0.0);
     setBoost(1.0);
+    setMixState(QString());
+    emit heldChanged(false);
+}
+
+void SingMode::setMixState(const QString &state)
+{
+    if (m_mixState == state)
+        return;
+    m_mixState = state;
+    emit mixStateChanged();
 }
 
 // The helper turns the player down, on Windows in the volume mixer and on macOS in
@@ -213,6 +334,10 @@ void SingMode::readStatus()
         if (state == QLatin1String("unheard"))
             emit unheard();
         setDelay(running ? status.value(QStringLiteral("latency")).toDouble() : 0.0);
+        setMixState(running ? status.value(QStringLiteral("mix")).toString() : QString());
+        // After the delay, which the song about to be shown is placed by.
+        if (!running || status.value(QStringLiteral("songs")).toInt() >= m_songsSent)
+            emit heldChanged(false);
         setBoost(running ? status.value(QStringLiteral("boost")).toDouble(1.0) : 1.0);
     }
 #endif

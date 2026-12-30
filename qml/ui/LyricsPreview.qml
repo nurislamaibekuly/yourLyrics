@@ -64,9 +64,12 @@ Item {
         id: previewEngine
         lineBlur: root.lineBlur
         lineScale: root.lineScale
-        enhancedLineContrast: appSettings.enhancedLineContrast
+        enhancedLineContrast: root.bare ? !column.oldMacLook && (appSettings.oldMacLyrics || appSettings.enhancedLineContrast)
+            : appSettings.enhancedLineContrast
         lineFadeTransition: appSettings.lineFadeTransition
-        fadeCompletedLines: appSettings.fadeCompletedLines
+        // Setup shows styles that aren't in use yet, so the current one's switches don't count.
+        fadeCompletedLines: root.bare ? column.oldMacLook || (!appSettings.oldMacLyrics && appSettings.fadeCompletedLines)
+            : appSettings.fadeCompletedLines
         accelerateFill: appSettings.accelerateFill
     }
 
@@ -132,6 +135,8 @@ Item {
         }
 
         LyricsColumn {
+            id: column
+            oldMacLook: root.bare ? root.uiStyle === "macos_old" : appSettings.oldMacLyrics
             x: root.bare ? 0 : 22
             y: root.bare ? 0 : 18
             width: parent.width - 2 * x

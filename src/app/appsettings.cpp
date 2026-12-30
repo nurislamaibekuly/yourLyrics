@@ -9,10 +9,15 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMetaMethod>
+#include <QMetaProperty>
 #if QT_CONFIG(process)
 #include <QProcess>
 #endif
 #include <QUrl>
+#include <QUuid>
 #ifdef Q_OS_ANDROID
 #include <QJniObject>
 #endif
@@ -69,6 +74,7 @@ QString normalizeUiStyle(const QString &value)
     static const QStringList kAllowed = {
         QStringLiteral("auto"),
         QStringLiteral("macos"),
+        QStringLiteral("macos_old"),
         QStringLiteral("ios"),
         QStringLiteral("ipados"),
         QStringLiteral("tvos"),
@@ -108,6 +114,32 @@ QString normalizeAmbientScene(const QString &scene)
     return scene == QLatin1String("vinyl") || scene == QLatin1String("night") ? scene : QStringLiteral("drift");
 }
 
+QString normalizeLyricsStyle(const QString &style)
+{
+    for (const char *known : {"macos", "macos15", "ios", "tvos"}) {
+        if (style == QLatin1String(known))
+            return style;
+    }
+    return QStringLiteral("auto");
+}
+
+// What a look holds. The layout and the lyrics style come first, because they decide
+// which of the other settings are in use.
+constexpr const char *kLookSettings[] = {
+    "uiStyle", "lyricsStyle", "uiTheme", "liquidGlass", "glassAppearance",
+    "fontFamily", "lyricsWeight", "lyricsTextCase", "lyricsFontVh", "lyricsSpacing",
+    "backdropPulse", "animatedCovers", "bleedArtwork", "wideArtwork",
+    "lineBlur", "lineScale", "lineFadeTransition", "enhancedLineContrast",
+    "fadeCompletedLines", "lineByLine", "accelerateFill",
+};
+
+bool sameSetting(const QVariant &a, const QVariant &b)
+{
+    if (a.typeId() == QMetaType::Double || b.typeId() == QMetaType::Double)
+        return std::abs(a.toDouble() - b.toDouble()) < 0.0001;
+    return a.toString() == b.toString();
+}
+
 QString normalizeTextCase(const QString &value)
 {
     if (value == QLatin1String("uppercase") || value == QLatin1String("lowercase"))
@@ -141,12 +173,11 @@ AppSettings::AppSettings(QObject *parent)
     , m_desktopWallpaper(m_settings.value(QStringLiteral("backdrop/wallpaper"), false).toBool())
     , m_loudnessGain(std::clamp(m_settings.value(QStringLiteral("backdrop/loudnessGain"), 0.25).toDouble(), 0.0, 1.0))
     , m_animatedCovers(m_settings.value(QStringLiteral("artwork/animatedCovers"), true).toBool())
-    , m_bleedArtwork(m_settings.value(QStringLiteral("artwork/bleedArtwork"), true).toBool())
-    , m_wideArtwork(m_settings.value(QStringLiteral("artwork/wideArtwork"), true).toBool())
     , m_ambientScene(normalizeAmbientScene(m_settings.value(QStringLiteral("ambient/scene")).toString()))
     , m_ambientMinutes(std::clamp(m_settings.value(QStringLiteral("ambient/minutes"), 0).toInt(), 0, 60))
     , m_lineScale(m_settings.value(QStringLiteral("lyrics/lineScale"), false).toBool())
     , m_enhancedLineContrast(m_settings.value(QStringLiteral("lyrics/enhancedLineContrast"), true).toBool())
+    , m_lineByLine(m_settings.value(QStringLiteral("lyrics/lineByLine"), false).toBool())
     , m_accelerateFill(m_settings.value(QStringLiteral("lyrics/accelerateFill"), true).toBool())
     , m_lyricsOffsetMs(std::clamp(m_settings.value(QStringLiteral("lyrics/offsetMs"), 0).toInt(), -2000, 2000))
     , m_tapToSeek(m_settings.value(QStringLiteral("lyrics/tapToSeek"), true).toBool())
@@ -154,9 +185,9 @@ AppSettings::AppSettings(QObject *parent)
     , m_animatePronunciation(m_settings.value(QStringLiteral("lyrics/animatePronunciation"), false).toBool())
     , m_compactPronunciation(m_settings.value(QStringLiteral("lyrics/compactPronunciation"), true).toBool())
     , m_pronounceLatinWords(m_settings.value(QStringLiteral("lyrics/pronounceLatinWords"), true).toBool())
-    , m_lyricsStyle(m_settings.value(QStringLiteral("lyrics/style"), QStringLiteral("auto")).toString())
     , m_singButton(m_settings.value(QStringLiteral("lyrics/singButton"), true).toBool())
     , m_singVocalsOnly(m_settings.value(QStringLiteral("lyrics/singVocalsOnly"), false).toBool())
+    , m_autoMix(m_settings.value(QStringLiteral("playback/autoMix"), false).toBool())
     , m_developerMode(m_settings.value(QStringLiteral("developer/enabled"), false).toBool())
     , m_backdropMesh(std::clamp(m_settings.value(QStringLiteral("developer/backdropMesh"), -1).toInt(), -1, 4))
     , m_backdropAlwaysWarp(m_settings.value(QStringLiteral("developer/backdropAlwaysWarp"), false).toBool())
@@ -170,10 +201,16 @@ AppSettings::AppSettings(QObject *parent)
     }
     if (m_uiTheme != QStringLiteral("dark") && m_uiTheme != QStringLiteral("light"))
         m_uiTheme = QStringLiteral("dark");
-    if (m_lyricsStyle != QStringLiteral("macos") && m_lyricsStyle != QStringLiteral("ios")
-        && m_lyricsStyle != QStringLiteral("tvos"))
-        m_lyricsStyle = QStringLiteral("auto");
+    m_looks = QJsonDocument::fromJson(m_settings.value(QStringLiteral("looks/saved")).toByteArray()).array();
+    loadLayoutSettings(false);
     loadStyleLyricsSettings(false);
+    // Anything a look holds can make it the current one, or no longer that.
+    const QMetaMethod changed = QMetaMethod::fromSignal(&AppSettings::currentLookChanged);
+    for (const char *name : kLookSettings) {
+        const QMetaProperty property = metaObject()->property(metaObject()->indexOfProperty(name));
+        connect(this, property.notifySignal(), this, changed);
+    }
+    connect(this, &AppSettings::looksChanged, this, &AppSettings::currentLookChanged);
     qInfo() << "[settings] loaded style=" << m_uiStyle
             << "theme=" << m_uiTheme
             << "liquidGlass=" << m_liquidGlass
@@ -204,24 +241,73 @@ void AppSettings::setEffectiveUiStyle(const QString &style)
     const bool wasMobile = isMobileStyle();
     const bool wasIosLyrics = iosLyrics();
     const bool wasTvLyrics = tvLyrics();
+    const bool wasOldMacLyrics = oldMacLyrics();
     const QString wasStyle = lyricsStyle();
     m_effectiveUiStyle = style;
-    m_pickedOnTv = false;
-    if (wasMobile != isMobileStyle())
+    loadLayoutSettings(true);
+    if (wasMobile != isMobileStyle() || wasOldMacLyrics != oldMacLyrics())
         loadStyleLyricsSettings(true);
-    if (wasIosLyrics != iosLyrics() || wasTvLyrics != tvLyrics() || wasStyle != lyricsStyle())
+    if (wasIosLyrics != iosLyrics() || wasTvLyrics != tvLyrics()
+        || wasOldMacLyrics != oldMacLyrics() || wasStyle != lyricsStyle())
         emit lyricsStyleChanged();
+}
+
+QString AppSettings::layoutKey(const QString &name) const
+{
+    QString layout = m_uiStyle;
+    if (layout == QLatin1String("auto")) {
+        layout = !m_effectiveUiStyle.isEmpty() ? m_effectiveUiStyle
+            : m_isAndroidTv ? QStringLiteral("tvos") : QStringLiteral("macos");
+    }
+    if (layout == QLatin1String("phone_landscape"))
+        layout = QStringLiteral("ios");
+    return QStringLiteral("layouts/") + layout + QLatin1Char('/') + name;
+}
+
+// The lyrics style is announced by the callers, which compare what it comes down to.
+void AppSettings::loadLayoutSettings(bool emitSignals)
+{
+    // Until a layout has its own, it uses what was chosen before layouts remembered theirs.
+    const auto own = [this](const QString &name, const QString &sharedKey, const QVariant &otherwise) {
+        return m_settings.value(layoutKey(name), m_settings.value(sharedKey, otherwise));
+    };
+    const bool bleed = own(QStringLiteral("bleedArtwork"), QStringLiteral("artwork/bleedArtwork"), true).toBool();
+    const bool wide = own(QStringLiteral("wideArtwork"), QStringLiteral("artwork/wideArtwork"), true).toBool();
+    const bool tvos = layoutKey(QString()) == QLatin1String("layouts/tvos/");
+    m_lyricsStyle = normalizeLyricsStyle(tvos
+        ? m_settings.value(layoutKey(QStringLiteral("lyricsStyle")), QStringLiteral("tvos")).toString()
+        : own(QStringLiteral("lyricsStyle"), QStringLiteral("lyrics/style"), QStringLiteral("auto")).toString());
+
+    const bool bleedChanged = m_bleedArtwork != bleed;
+    const bool wideChanged = m_wideArtwork != wide;
+    m_bleedArtwork = bleed;
+    m_wideArtwork = wide;
+    if (!emitSignals)
+        return;
+    if (bleedChanged) emit bleedArtworkChanged();
+    if (wideChanged) emit wideArtworkChanged();
 }
 
 QString AppSettings::lineScaleKey() const
 {
+    if (oldMacLyrics())
+        return QStringLiteral("lyrics/macos15/lineScale");
     return isMobileStyle()
         ? QStringLiteral("lyrics/mobile/lineScale")
         : QStringLiteral("lyrics/lineScale");
 }
 
+QString AppSettings::contrastKey() const
+{
+    return oldMacLyrics()
+        ? QStringLiteral("lyrics/macos15/enhancedLineContrast")
+        : QStringLiteral("lyrics/enhancedLineContrast");
+}
+
 QString AppSettings::lyricsToggleKey(const QString &name) const
 {
+    if (oldMacLyrics())
+        return QStringLiteral("lyrics/macos15/") + name;
     return isTvosStyle()
         ? (QStringLiteral("lyrics/tvos/") + name)
         : (QStringLiteral("lyrics/") + name);
@@ -229,22 +315,28 @@ QString AppSettings::lyricsToggleKey(const QString &name) const
 
 void AppSettings::loadStyleLyricsSettings(bool emitSignals)
 {
-    const bool tvos = isTvosStyle();
-    const bool nextBlur = m_settings.value(lyricsToggleKey(QStringLiteral("lineBlur")), !tvos).toBool();
+    // Music on macOS 15 has sharp lines and hides the sung ones. These are only where the
+    // switches start: each can be changed, and the other styles keep their own.
+    const bool oldMac = oldMacLyrics();
+    const bool tvos = !oldMac && isTvosStyle();
+    const bool nextBlur = m_settings.value(lyricsToggleKey(QStringLiteral("lineBlur")), !tvos && !oldMac).toBool();
     const bool nextFade = m_settings.value(lyricsToggleKey(QStringLiteral("lineFadeTransition")), true).toBool();
-    const bool nextFadeCompleted = m_settings.value(lyricsToggleKey(QStringLiteral("fadeCompletedLines")), tvos).toBool();
+    const bool nextFadeCompleted = m_settings.value(lyricsToggleKey(QStringLiteral("fadeCompletedLines")), tvos || oldMac).toBool();
+    const bool nextContrast = m_settings.value(contrastKey(), !oldMac).toBool();
     // iOS and iPadOS styles keep their own line scale choice, on by default
-    const bool nextLineScale = m_settings.value(lineScaleKey(), isMobileStyle()).toBool();
+    const bool nextLineScale = m_settings.value(lineScaleKey(), !oldMac && isMobileStyle()).toBool();
 
     const bool blurChanged = (m_lineBlur != nextBlur);
     const bool fadeChanged = (m_lineFadeTransition != nextFade);
     const bool fadeCompletedChanged = (m_fadeCompletedLines != nextFadeCompleted);
     const bool scaleChanged = (m_lineScale != nextLineScale);
+    const bool contrastChanged = (m_enhancedLineContrast != nextContrast);
 
     m_lineBlur = nextBlur;
     m_lineFadeTransition = nextFade;
     m_fadeCompletedLines = nextFadeCompleted;
     m_lineScale = nextLineScale;
+    m_enhancedLineContrast = nextContrast;
 
     if (!emitSignals)
         return;
@@ -252,6 +344,7 @@ void AppSettings::loadStyleLyricsSettings(bool emitSignals)
     if (fadeChanged) emit lineFadeTransitionChanged();
     if (fadeCompletedChanged) emit fadeCompletedLinesChanged();
     if (scaleChanged) emit lineScaleChanged();
+    if (contrastChanged) emit enhancedLineContrastChanged();
 }
 
 void AppSettings::setUiTheme(const QString &theme)
@@ -273,7 +366,11 @@ void AppSettings::setUiStyle(const QString &style)
         return;
     m_uiStyle = normalized;
     m_settings.setValue(QStringLiteral("appearance/uiStyle"), m_uiStyle);
+    const QString wasLyrics = m_lyricsStyle;
+    loadLayoutSettings(true);
     loadStyleLyricsSettings(true);
+    if (wasLyrics != m_lyricsStyle)
+        emit lyricsStyleChanged();
     emit uiStyleChanged();
 }
 
@@ -383,6 +480,15 @@ void AppSettings::setSingButton(bool enabled)
     emit singButtonChanged();
 }
 
+void AppSettings::setAutoMix(bool enabled)
+{
+    if (m_autoMix == enabled)
+        return;
+    m_autoMix = enabled;
+    m_settings.setValue(QStringLiteral("playback/autoMix"), m_autoMix);
+    emit autoMixChanged();
+}
+
 void AppSettings::setSingVocalsOnly(bool enabled)
 {
     if (m_singVocalsOnly == enabled)
@@ -394,15 +500,14 @@ void AppSettings::setSingVocalsOnly(bool enabled)
 
 void AppSettings::setLyricsStyle(const QString &style)
 {
-    const QString value = (style == QLatin1String("ios") || style == QLatin1String("macos")
-        || style == QLatin1String("tvos"))
-        ? style : QStringLiteral("auto");
-    const bool onTv = m_effectiveUiStyle == QLatin1String("tvos");
-    if (onTv ? (m_pickedOnTv && m_lyricsStyle == value) : m_lyricsStyle == value)
+    const QString value = normalizeLyricsStyle(style);
+    if (m_lyricsStyle == value)
         return;
+    const bool wasOldMacLyrics = oldMacLyrics();
     m_lyricsStyle = value;
-    m_pickedOnTv = onTv;
-    m_settings.setValue(QStringLiteral("lyrics/style"), m_lyricsStyle);
+    m_settings.setValue(layoutKey(QStringLiteral("lyricsStyle")), m_lyricsStyle);
+    if (wasOldMacLyrics != oldMacLyrics())
+        loadStyleLyricsSettings(true);
     emit lyricsStyleChanged();
 }
 
@@ -552,7 +657,7 @@ void AppSettings::setWideArtwork(bool enabled)
     if (m_wideArtwork == enabled)
         return;
     m_wideArtwork = enabled;
-    m_settings.setValue(QStringLiteral("artwork/wideArtwork"), m_wideArtwork);
+    m_settings.setValue(layoutKey(QStringLiteral("wideArtwork")), m_wideArtwork);
     emit wideArtworkChanged();
 }
 
@@ -561,7 +666,7 @@ void AppSettings::setBleedArtwork(bool enabled)
     if (m_bleedArtwork == enabled)
         return;
     m_bleedArtwork = enabled;
-    m_settings.setValue(QStringLiteral("artwork/bleedArtwork"), m_bleedArtwork);
+    m_settings.setValue(layoutKey(QStringLiteral("bleedArtwork")), m_bleedArtwork);
     emit bleedArtworkChanged();
 }
 
@@ -597,7 +702,7 @@ void AppSettings::setEnhancedLineContrast(bool enabled)
     if (m_enhancedLineContrast == enabled)
         return;
     m_enhancedLineContrast = enabled;
-    m_settings.setValue(QStringLiteral("lyrics/enhancedLineContrast"), m_enhancedLineContrast);
+    m_settings.setValue(contrastKey(), m_enhancedLineContrast);
     emit enhancedLineContrastChanged();
 }
 
@@ -608,6 +713,15 @@ void AppSettings::setFadeCompletedLines(bool enabled)
     m_fadeCompletedLines = enabled;
     m_settings.setValue(lyricsToggleKey(QStringLiteral("fadeCompletedLines")), m_fadeCompletedLines);
     emit fadeCompletedLinesChanged();
+}
+
+void AppSettings::setLineByLine(bool enabled)
+{
+    if (m_lineByLine == enabled)
+        return;
+    m_lineByLine = enabled;
+    m_settings.setValue(QStringLiteral("lyrics/lineByLine"), m_lineByLine);
+    emit lineByLineChanged();
 }
 
 void AppSettings::setAccelerateFill(bool enabled)
@@ -735,19 +849,148 @@ void AppSettings::saveLyricsProviders(const QStringList &preferences)
     emit lyricsProvidersChanged();
 }
 
+QVariantList AppSettings::looks() const
+{
+    QVariantList list;
+    for (const QJsonValue &value : m_looks) {
+        const QJsonObject look = value.toObject();
+        list.append(QVariantMap{
+            {QStringLiteral("id"), look.value(QStringLiteral("id")).toString()},
+            {QStringLiteral("name"), look.value(QStringLiteral("name")).toString()},
+            {QStringLiteral("uiStyle"), look.value(QStringLiteral("settings")).toObject().value(QStringLiteral("uiStyle")).toString()},
+        });
+    }
+    return list;
+}
+
+QString AppSettings::currentLook() const
+{
+    for (const QJsonValue &value : m_looks) {
+        const QJsonObject settings = value.toObject().value(QStringLiteral("settings")).toObject();
+        const bool same = !settings.isEmpty() && std::all_of(std::begin(kLookSettings), std::end(kLookSettings), [&](const char *name) {
+            const QJsonValue kept = settings.value(QLatin1String(name));
+            return kept.isUndefined() || sameSetting(kept.toVariant(), property(name));
+        });
+        if (same)
+            return value.toObject().value(QStringLiteral("id")).toString();
+    }
+    return {};
+}
+
+qsizetype AppSettings::lookIndex(const QString &id) const
+{
+    for (qsizetype i = 0; i < m_looks.size(); ++i) {
+        if (m_looks.at(i).toObject().value(QStringLiteral("id")).toString() == id)
+            return i;
+    }
+    return -1;
+}
+
+QString AppSettings::freeLookName(const QString &wanted, const QString &exceptId) const
+{
+    const QString base = wanted.trimmed().isEmpty() ? QStringLiteral("Look") : wanted.trimmed().left(40);
+    const auto taken = [&](const QString &name) {
+        return std::any_of(m_looks.begin(), m_looks.end(), [&](const QJsonValue &value) {
+            const QJsonObject look = value.toObject();
+            return look.value(QStringLiteral("id")).toString() != exceptId
+                && look.value(QStringLiteral("name")).toString().compare(name, Qt::CaseInsensitive) == 0;
+        });
+    };
+    QString name = base;
+    for (int n = 2; taken(name); ++n)
+        name = base + QLatin1Char(' ') + QString::number(n);
+    return name;
+}
+
+QJsonObject AppSettings::lookNow() const
+{
+    QJsonObject settings;
+    for (const char *name : kLookSettings)
+        settings.insert(QLatin1String(name), QJsonValue::fromVariant(property(name)));
+    return settings;
+}
+
+void AppSettings::storeLooks()
+{
+    m_settings.setValue(QStringLiteral("looks/saved"), QJsonDocument(m_looks).toJson(QJsonDocument::Compact));
+    emit looksChanged();
+}
+
+QString AppSettings::saveLook(const QString &name)
+{
+    const QString id = QUuid::createUuid().toString(QUuid::Id128);
+    m_looks.append(QJsonObject{
+        {QStringLiteral("id"), id},
+        {QStringLiteral("name"), freeLookName(name)},
+        {QStringLiteral("settings"), lookNow()},
+    });
+    storeLooks();
+    return id;
+}
+
+void AppSettings::applyLook(const QString &id)
+{
+    const qsizetype at = lookIndex(id);
+    if (at < 0)
+        return;
+    const QJsonObject settings = m_looks.at(at).toObject().value(QStringLiteral("settings")).toObject();
+    for (const char *name : kLookSettings) {
+        const QJsonValue kept = settings.value(QLatin1String(name));
+        if (!kept.isUndefined())
+            setProperty(name, kept.toVariant());
+    }
+}
+
+void AppSettings::updateLook(const QString &id)
+{
+    const qsizetype at = lookIndex(id);
+    if (at < 0)
+        return;
+    QJsonObject look = m_looks.at(at).toObject();
+    look.insert(QStringLiteral("settings"), lookNow());
+    m_looks.replace(at, look);
+    storeLooks();
+}
+
+void AppSettings::renameLook(const QString &id, const QString &name)
+{
+    const qsizetype at = lookIndex(id);
+    if (at < 0 || name.trimmed().isEmpty())
+        return;
+    QJsonObject look = m_looks.at(at).toObject();
+    look.insert(QStringLiteral("name"), freeLookName(name, id));
+    m_looks.replace(at, look);
+    storeLooks();
+}
+
+void AppSettings::removeLook(const QString &id)
+{
+    const qsizetype at = lookIndex(id);
+    if (at < 0)
+        return;
+    m_looks.removeAt(at);
+    storeLooks();
+}
+
 void AppSettings::resetDefaults()
 {
+    // Every layout goes back, not just the one on screen. Saved looks stay.
+    for (const char *key : {"layouts", "artwork/bleedArtwork", "artwork/wideArtwork", "lyrics/style"})
+        m_settings.remove(QLatin1String(key));
     setUiTheme(QStringLiteral("dark"));
     setUiStyle(defaultUiStyle());
+    loadLayoutSettings(true);
+    loadStyleLyricsSettings(true);
+    emit lyricsStyleChanged();
     setUiScale(1.0);
     setLiquidGlass(true);
     setGlassAppearance(0.5);
     setFontFamily(QStringLiteral("sf-pro"));
     setLyricsWeight(700);
     setLyricsTextCase(QStringLiteral("original"));
-    setLyricsStyle(QStringLiteral("auto"));
     setSingButton(true);
     setSingVocalsOnly(false);
+    setAutoMix(false);
     setLyricsFontVh(5.0);
     setLyricsSpacing(1.0);
     setPinned(false);
@@ -755,19 +998,23 @@ void AppSettings::resetDefaults()
     setDesktopWallpaper(false);
     setLoudnessGain(0.25);
     setAnimatedCovers(true);
-    setBleedArtwork(true);
-    setWideArtwork(true);
     setAmbientScene(QStringLiteral("drift"));
     setAmbientMinutes(0);
     m_settings.remove(QStringLiteral("lyrics/tvos/lineBlur"));
     m_settings.remove(QStringLiteral("lyrics/tvos/lineFadeTransition"));
     m_settings.remove(QStringLiteral("lyrics/tvos/fadeCompletedLines"));
     m_settings.remove(QStringLiteral("lyrics/tvos/accelerateFill"));
-    setLineBlur(true);
+    for (const char *name : {"lineBlur", "lineScale", "lineFadeTransition", "enhancedLineContrast", "fadeCompletedLines"}) {
+        m_settings.remove(QStringLiteral("lyrics/macos15/") + QLatin1String(name));
+        m_settings.remove(QStringLiteral("lyrics/") + QLatin1String(name));
+    }
+    const bool oldMac = oldMacLyrics();
+    setLineBlur(!oldMac);
     setLineScale(false);
     setLineFadeTransition(true);
-    setEnhancedLineContrast(true);
-    setFadeCompletedLines(false);
+    setEnhancedLineContrast(!oldMac);
+    setFadeCompletedLines(oldMac);
+    setLineByLine(false);
     setAccelerateFill(true);
     setLyricsOffsetMs(0);
     setTapToSeek(true);

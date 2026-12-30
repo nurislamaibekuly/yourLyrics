@@ -36,6 +36,8 @@ Item {
     }
     readonly property real discInset: theme.clamp(6, 0.0085 * windowHeight, 8)
     readonly property real discDiameter: Math.max(16, pillSize - discInset)
+    // Apple's 28 pt symbol in its 64 pt button, the same focused or not.
+    readonly property real tvGlyph: 28 / 64
     implicitWidth: pillSize * (isTvos ? 2.4 : translationButtonVisible ? 2 : 1)
     implicitHeight: pillSize
     width: implicitWidth
@@ -103,6 +105,7 @@ Item {
                 width: root.pillSize * 0.46
                 height: width * (45.626 / 63.414)
                 source: "qrc:/icons/translate.svg"
+                sourceSize: Qt.size(width, height)
                 fillMode: Image.PreserveAspectFit
                 smooth: true
                 opacity: (root.translationEnabled ? 1.0 : (root.translationAvailable ? 0.86 : 0.32))
@@ -116,6 +119,7 @@ Item {
                 width: root.pillSize * 0.46
                 height: width * (45.626 / 63.414)
                 source: "qrc:/icons/translate.svg"
+                sourceSize: Qt.size(width, height)
                 fillMode: Image.PreserveAspectFit
                 smooth: true
                 opacity: translateButton.focusProgress
@@ -191,6 +195,7 @@ Item {
                     width: root.discDiameter * 0.54
                     height: width
                     source: "qrc:/shared/icons/lyricson.svg"
+                    sourceSize: Qt.size(width, height)
                     fillMode: Image.PreserveAspectFit
                     smooth: true
                     asynchronous: false
@@ -229,9 +234,10 @@ Item {
 
                 Image {
                     anchors.centerIn: parent
-                    width: root.pillSize * 0.5
+                    width: root.pillSize * root.tvGlyph
                     height: width
                     source: "qrc:/shared/icons/lyricson.svg"
+                    sourceSize: Qt.size(width, height)
                     fillMode: Image.PreserveAspectFit
                     smooth: true
                     asynchronous: false
@@ -248,9 +254,10 @@ Item {
             // OFF state: plain white glyph (53% on tvOS, 40% inside pill on macOS/iPadOS)
             Image {
                 anchors.centerIn: parent
-                width: root.pillSize * (root.isTvos ? 0.53 : 0.40)
+                width: root.pillSize * (root.isTvos ? root.tvGlyph : 0.40)
                 height: width
                 source: "qrc:/shared/icons/lyricsoff.svg"
+                sourceSize: Qt.size(width, height)
                 fillMode: Image.PreserveAspectFit
                 smooth: true
                 opacity: (root.lyricsVisible ? 0 : root.lyricsAvailable ? 0.86 : 0.32) * (1.0 - lyricsButton.focusProgress)
@@ -264,9 +271,10 @@ Item {
             // Focused dark glyph on solid white background
             Image {
                 anchors.centerIn: parent
-                width: root.pillSize * (root.isTvos ? (root.lyricsVisible ? 0.57 : 0.53) : 0.46)
+                width: root.pillSize * (root.isTvos ? root.tvGlyph : 0.46)
                 height: width
                 source: root.lyricsVisible ? "qrc:/shared/icons/lyricson.svg" : "qrc:/shared/icons/lyricsoff.svg"
+                sourceSize: Qt.size(width, height)
                 fillMode: Image.PreserveAspectFit
                 smooth: true
                 opacity: lyricsButton.focusProgress

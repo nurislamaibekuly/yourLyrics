@@ -1,4 +1,5 @@
 #include "lyricsprovider.h"
+#include "artistmatch.h"
 #include "lyricsparser.h"
 
 #include <QSettings>
@@ -62,7 +63,7 @@ constexpr int kLyricsFlowExplicitWordRank = 6;
 constexpr double kMinLyricsFlowScore = 7.0;
 constexpr qint64 kMaxLocalLyricsBytes = 4 * 1024 * 1024;
 constexpr int kTrackDurationToleranceSeconds = 2;
-constexpr int kLyricCacheVersion = 16;
+constexpr int kLyricCacheVersion = 17;
 constexpr qint64 kLyricCacheTtlMs = 30LL * 24 * 60 * 60 * 1000;
 
 QString cleanText(const QString &value)
@@ -115,27 +116,10 @@ int trackKeyDuration(const QString &key)
     return key.mid(idx + 1).toInt();
 }
 
-QString normalizeName(const QString &value)
-{
-    const QString decomposed = value.trimmed().normalized(QString::NormalizationForm_KD);
-    QString stripped;
-    stripped.reserve(decomposed.size());
-    for (QChar ch : decomposed) {
-        if (ch.category() != QChar::Mark_NonSpacing)
-            stripped.append(ch);
-    }
-    QString out = stripped.toLower();
-    out.replace(QLatin1Char('&'), QStringLiteral(" and "));
-    static const QRegularExpression nonWordRe(QStringLiteral("[^\\p{L}\\p{N}]+"),
-        QRegularExpression::UseUnicodePropertiesOption);
-    out.replace(nonWordRe, QStringLiteral(" "));
-    return out.trimmed();
-}
-
 QString coreTitle(const QString &value)
 {
     static const QRegularExpression featRe(QStringLiteral("\\b(?:feat|ft|featuring)\\b.*$"));
-    QString s = normalizeName(value);
+    QString s = NameMatch::normalized(value);
     s.remove(featRe);
     return s.trimmed();
 }
@@ -177,58 +161,12 @@ QString alternateRecordingPhrase(const QString &value)
         QStringLiteral("reverb"),
         QStringLiteral("8d"),
     };
-    const QString text = QLatin1Char(' ') + normalizeName(value) + QLatin1Char(' ');
+    const QString text = QLatin1Char(' ') + NameMatch::normalized(value) + QLatin1Char(' ');
     for (const QString &phrase : phrases) {
         if (text.contains(QLatin1Char(' ') + phrase + QLatin1Char(' ')))
             return phrase;
     }
     return QString();
-}
-
-QSet<QString> artistParts(const QString &value)
-{
-    static const QRegularExpression splitRe(
-        QStringLiteral("\\s*[,&+/]\\s*|\\s+(?:and|with|feat\\.?|ft\\.?|x)\\s+"),
-        QRegularExpression::CaseInsensitiveOption);
-    QSet<QString> parts;
-    for (const QString &raw : value.trimmed().split(splitRe, Qt::SkipEmptyParts)) {
-        const QString norm = normalizeName(raw);
-        if (!norm.isEmpty())
-            parts.insert(norm);
-    }
-    return parts;
-}
-
-double matchArtist(const QString &candidate, const QString &query)
-{
-    const QString left = normalizeName(candidate);
-    const QString right = normalizeName(query);
-    if (left.isEmpty() || right.isEmpty())
-        return 0.0;
-    if (left == right)
-        return 3.0;
-    if (left.contains(right) || right.contains(left))
-        return 1.5;
-
-    const QSet<QString> leftParts = artistParts(candidate);
-    const QSet<QString> rightParts = artistParts(query);
-    int shared = 0;
-    for (const QString &part : rightParts) {
-        if (leftParts.contains(part))
-            ++shared;
-    }
-    if (shared == 0)
-        return 0.0;
-    return (shared == leftParts.size() && shared == rightParts.size()) ? 2.5 : 1.5;
-}
-
-bool containsEither(const QString &candidate, const QString &query)
-{
-    if (candidate.isEmpty() || query.isEmpty())
-        return false;
-    const QString left = candidate.toLower();
-    const QString right = query.toLower();
-    return left.contains(right) || right.contains(left);
 }
 
 QString albumBaseName(const QString &value)
@@ -238,7 +176,7 @@ QString albumBaseName(const QString &value)
     QString s = value.trimmed();
     s.replace(parenRe, QStringLiteral(" "));
     s.replace(bracketRe, QStringLiteral(" "));
-    return normalizeName(s);
+    return NameMatch::normalized(s);
 }
 
 QString albumKey(const QString &value)
@@ -593,7 +531,7 @@ std::optional<LyricsProvider::LyricsFlowResolved> scoreLyricsFlowCandidate(
     const double titleScore = matchTitle(c.title, track.title);
     if (titleScore < 2.0)
         return std::nullopt;
-    const double artistScore = matchArtist(c.artist, track.artist);
+    const double artistScore = NameMatch::artist(c.artist, track.artist);
     if (!track.artist.isEmpty() && artistScore == 0.0)
         return std::nullopt;
     if (!alternateRecordingPhrase(c.title).isEmpty()
@@ -699,7 +637,7 @@ QStringList lyricsFlowArtistIds(WorkerHttp &http,
 
     QStringList terms;
     terms.append(track.artist);
-    const QSet<QString> parts = artistParts(track.artist);
+    const QSet<QString> parts = NameMatch::artists(track.artist);
     if (parts.size() > 1) {
         for (const QString &p : parts)
             terms.append(p);
@@ -731,9 +669,9 @@ QStringList lyricsFlowArtistIds(WorkerHttp &http,
                                                .value(QStringLiteral("name")).toString());
             if (id.isEmpty() || name.isEmpty())
                 continue;
-            const int score = normalizeName(name) == normalizeName(track.artist)
+            const int score = NameMatch::normalized(name) == NameMatch::normalized(track.artist)
                 ? 2
-                : (matchArtist(name, track.artist) > 0.0 ? 1 : 0);
+                : (NameMatch::artist(name, track.artist) > 0.0 ? 1 : 0);
             if (score > 0)
                 matches.insert(id, std::max(matches.value(id, 0), score));
         }
@@ -1198,7 +1136,7 @@ std::optional<LyricsProvider::LyricsAsset> resolveUnisonLyrics(
     const QString respSong = cleanText(data.value(QStringLiteral("song")).toString());
     const QString respArtist = cleanText(data.value(QStringLiteral("artist")).toString());
     if ((!respSong.isEmpty() && matchTitle(respSong, track.title) < 3.0)
-        || (!respArtist.isEmpty() && matchArtist(respArtist, track.artist) == 0.0)) {
+        || (!respArtist.isEmpty() && NameMatch::artist(respArtist, track.artist) == 0.0)) {
         return std::nullopt;
     }
 
@@ -1351,7 +1289,7 @@ QString lrcRedBestIsrc(const QJsonArray &hits, const LyricsProvider::TrackQuery 
 
         const double titleScore = std::max(matchTitle(title, track.title),
             matchTitle(lrcRedSearchTitle(title), lrcRedSearchTitle(track.title)));
-        const double artistScore = matchArtist(
+        const double artistScore = NameMatch::artist(
             cleanText(hit.value(QStringLiteral("artist")).toString()), track.artist);
         if (titleScore < 3.0 || (!track.artist.isEmpty() && artistScore == 0.0))
             continue;
@@ -1545,7 +1483,7 @@ std::optional<LyricsProvider::LyricsAsset> resolveLiriqoLyrics(
                     && alternateRecordingPhrase(mt) != alternateRecordingPhrase(track.title)))) {
             return std::nullopt;
         }
-        if (!ma.isEmpty() && !track.artist.isEmpty() && matchArtist(ma, track.artist) == 0.0)
+        if (!ma.isEmpty() && !track.artist.isEmpty() && NameMatch::artist(ma, track.artist) == 0.0)
             return std::nullopt;
         if (jsonFiniteDouble(meta.value(QStringLiteral("duration")), md)
             && track.durationSeconds > 0.0
@@ -1563,6 +1501,14 @@ std::optional<LyricsProvider::LyricsAsset> resolveLiriqoLyrics(
     }
 
     for (const QJsonObject &cand : candidates) {
+        // The metadata above only repeats the question; what was found names itself here.
+        const QString foundTitle = cleanText(cand.value(QStringLiteral("title")).toString());
+        const QString foundArtist = cleanText(cand.value(QStringLiteral("artist")).toString());
+        if ((!foundTitle.isEmpty() && matchTitle(foundTitle, track.title) < 3.0)
+            || (!foundArtist.isEmpty() && !track.artist.isEmpty()
+                && NameMatch::artist(foundArtist, track.artist) == 0.0)) {
+            continue;
+        }
         auto extracted = extractLiriqoCandidate(cand);
         if (!extracted.has_value() || extracted->first.toUtf8().size() > kMaxLocalLyricsBytes)
             continue;
@@ -1644,7 +1590,7 @@ std::optional<double> scoreAmllRawEntry(const LyricsProvider::AmllIndexEntry &en
     double artistScore = 0.0;
     if (!track.artist.isEmpty()) {
         for (const QString &a : entry.artists)
-            artistScore = std::max(artistScore, matchArtist(a, track.artist));
+            artistScore = std::max(artistScore, NameMatch::artist(a, track.artist));
         if (artistScore == 0.0)
             return std::nullopt;
     }
@@ -1707,7 +1653,7 @@ std::optional<LyricsProvider::LyricsAsset> resolveLrcLibLyrics(
         return std::nullopt;
 
     QString bestLrc;
-    int bestScore = -1;
+    double bestScore = -1.0;
     double bestDelta = std::numeric_limits<double>::infinity();
 
     for (const QJsonValue &v : search.body.toArray()) {
@@ -1722,18 +1668,24 @@ std::optional<LyricsProvider::LyricsAsset> resolveLrcLibLyrics(
         if (delta > kMaxDurationDeltaSeconds)
             continue;
 
-        int score = 0;
-        if (containsEither(cleanText(obj.value(QStringLiteral("artistName")).toString()), track.artist))
-            score += 2;
-        if (containsEither(cleanText(obj.value(QStringLiteral("trackName")).toString()), track.title))
-            score += 3;
-        if (score < 2)
+        // Both have to fit: the same title by somebody else is another song.
+        const QString title = cleanText(obj.value(QStringLiteral("trackName")).toString());
+        const double titleScore = matchTitle(title, track.title);
+        const double artistScore = NameMatch::artist(
+            cleanText(obj.value(QStringLiteral("artistName")).toString()), track.artist);
+        if (titleScore < 3.0 || (!track.artist.isEmpty() && artistScore == 0.0)
+            || alternateRecordingPhrase(title) != alternateRecordingPhrase(track.title)) {
             continue;
+        }
+        const QString lrc = extractCandidate(obj);
+        if (lrc.isEmpty())
+            continue;
+        const double score = titleScore + artistScore;
 
         if (score > bestScore || (score == bestScore && delta < bestDelta)) {
             bestScore = score;
             bestDelta = delta;
-            bestLrc = extractCandidate(obj);
+            bestLrc = lrc;
         }
     }
 

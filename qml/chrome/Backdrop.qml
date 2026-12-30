@@ -10,21 +10,62 @@ Item {
     property bool drivesLoudness: true
     // What the colours swell with; a preview passes its own.
     property var pulse: loudnessTap
-    readonly property bool exciting: lyricsVisible && nowPlaying.lyrics.length > 0
+    // Keeps the lively look for every song, lyrics or not.
+    property bool alwaysExciting: false
+    readonly property bool exciting: alwaysExciting || (lyricsVisible && nowPlaying.lyrics.length > 0)
     property bool forcePortrait: false
     property string uiStyle: "macos"
     // tvOS has a backdrop of its own, and darkens it behind the controls.
     readonly property bool tv: uiStyle === "tvos"
+    // So does the full-screen player of macOS 15.
+    readonly property bool oldMac: uiStyle === "macos_old"
+    readonly property bool ownScene: tv || oldMac
     property bool controlsShown: true
     readonly property bool landscape: !forcePortrait && width >= height
     property real time: 0
     property real pinch: (exciting || appSettings.backdropAlwaysWarp) ? 1 : 0
-    property real saturation: 2.4
+    // Apple's four values: calmer without lyrics, and stronger where the window is wide.
+    property real saturation: landscape ? (exciting ? 2.4 : 2.9) : (exciting ? 2.0 : 2.4)
     // Developer options can pin one of the five meshes; otherwise a random one per launch.
     readonly property int randomMesh: Math.floor(Math.random() * 5)
     // The three meshes tvOS uses.
     readonly property int tvMesh: [1, 3, 4].indexOf(meshIndex) >= 0 ? meshIndex : [1, 3, 4][meshIndex % 3]
     property int meshIndex: appSettings.backdropMesh >= 0 ? appSettings.backdropMesh : randomMesh
+    // Music on macOS 15 draws one of its five grids each time the player opens. Ours stays open,
+    // so every song draws a new one.
+    property int oldMacMesh: meshIndex
+    property int oldMacPrevMesh: meshIndex
+    property real oldMacMeshMix: 1
+    onMeshIndexChanged: showOldMacMesh(meshIndex)
+    function showOldMacMesh(index) {
+        oldMacPrevMesh = oldMacMesh
+        oldMacMesh = index
+        if (oldMac)
+            oldMacMeshFade.restart()
+    }
+    NumberAnimation { id: oldMacMeshFade; target: root; property: "oldMacMeshMix"; from: 0; to: 1; duration: 500 }
+    // The song the grid was drawn for: trackChanged also comes for a new cover or length, and
+    // from players that report the same song again on pause and play.
+    property string meshSong: ""
+    function songKey() {
+        return nowPlaying.title ? nowPlaying.title + "\n" + (nowPlaying.artist ?? "") : ""
+    }
+    Connections {
+        target: root.nowPlaying
+        ignoreUnknownSignals: true
+        function onTrackChanged() {
+            const song = root.songKey()
+            if (!song.length || song === root.meshSong)
+                return
+            const first = !root.meshSong.length
+            root.meshSong = song
+            if (first || !root.oldMac || appSettings.backdropMesh >= 0)
+                return
+            // Grids 2 and 3 are the same shape, in Apple's list as well.
+            const others = [0, 1, 2, 3, 4].filter(i => i !== root.oldMacMesh && i + root.oldMacMesh !== 5)
+            root.showOldMacMesh(others[Math.floor(Math.random() * others.length)])
+        }
+    }
     readonly property string meshPrefix: "qrc:/amlbg/" + (landscape ? "landscape-" : "portrait-") + meshIndex
 
     // Artwork crossfade state (ping-pong between artSlot0 and artSlot1 so
@@ -44,7 +85,7 @@ Item {
     property string requestedUrl: ""
     property bool hasInitialArtwork: false
     property real crossfadeProgress: 1.0
-    readonly property real crossfadeDuration: tv ? 2.0 : 1.35
+    readonly property real crossfadeDuration: tv ? 2.0 : oldMac ? 0.5 : 1.35
     // Even speed: the shader eases each spot as the new colours reach it.
     readonly property real crossfadeMix: crossfadeProgress
 
@@ -101,6 +142,7 @@ Item {
     onArtworkPendingChanged: requestArtwork(desiredArtwork)
 
     Component.onCompleted: {
+        meshSong = songKey()
         requestedUrl = desiredArtwork
         artSlot0.source = desiredArtwork
         artSlot1.source = desiredArtwork
@@ -114,17 +156,21 @@ Item {
     }
     Behavior on saturation { NumberAnimation { duration: 400 } }
 
-    // Allow intensity and crossfade transitions to finish before freezing a paused backdrop.
+    // The backdrop keeps moving while a song is paused, except in the macOS 15 player and on the
+    // desktop wallpaper, which is always on screen: those rest once their transitions are done.
+    property bool restWhenPaused: false
+    readonly property bool moving: nowPlaying.playing || settling
+        || (!restWhenPaused && !oldMac && !!nowPlaying.title)
     property bool settling: false
     onExcitingChanged: { settling = true; settleTimer.restart() }
     Timer { id: settleTimer; interval: 1800; onTriggered: root.settling = false }
     FrameAnimation {
         running: root.visible
             && (Qt.platform.os !== "android" || Qt.application.state === Qt.ApplicationActive)
-            && (root.nowPlaying.playing || root.settling || root.crossfadeProgress < 1.0 || loudnessTap.active)
+            && (root.moving || root.crossfadeProgress < 1.0 || loudnessTap.active)
         onTriggered: {
             const dt = Math.min(frameTime, 0.1)
-            if (root.nowPlaying.playing || root.settling)
+            if (root.moving)
                 root.time += dt
             if (root.crossfadeProgress < 1.0) {
                 root.crossfadeProgress = Math.min(1.0, root.crossfadeProgress + dt / root.crossfadeDuration)
@@ -190,10 +236,27 @@ Item {
         }
     }
 
+    Loader {
+        anchors.fill: parent
+        active: root.oldMac
+        sourceComponent: OldMacBackdrop {
+            artwork: root.activeSlot === 0 ? artSlot0 : artSlot1
+            prevArtwork: root.prevSlot === 0 ? artSlot0 : artSlot1
+            crossfade: root.crossfadeMix
+            time: root.time
+            pulse: root.pulse
+            flat: screenPass.flat
+            // Its five grids are the ones iPhones use in portrait.
+            mesh: "qrc:/amlbg/portrait-" + root.oldMacMesh
+            prevMesh: "qrc:/amlbg/portrait-" + root.oldMacPrevMesh
+            meshMix: root.oldMacMeshMix
+        }
+    }
+
     ShaderEffect {
         id: rotating
-        width: root.tv ? 1 : Math.max(1, Math.floor(root.width * Screen.devicePixelRatio * appSettings.uiScale * root.renderScale / 4))
-        height: root.tv ? 1 : Math.max(1, Math.floor(root.height * Screen.devicePixelRatio * appSettings.uiScale * root.renderScale / 4))
+        width: root.ownScene ? 1 : Math.max(1, Math.floor(root.width * Screen.devicePixelRatio * appSettings.uiScale * root.renderScale / 4))
+        height: root.ownScene ? 1 : Math.max(1, Math.floor(root.height * Screen.devicePixelRatio * appSettings.uiScale * root.renderScale / 4))
         visible: false
         blending: false
         property var artwork: root.activeSlot === 0 ? artSlot0 : artSlot1
@@ -258,7 +321,7 @@ Item {
 
     ShaderEffect {
         id: screenPass
-        visible: !root.tv
+        visible: !root.ownScene
         anchors.fill: parent
         scale: 1.05
         blending: false
@@ -279,19 +342,13 @@ Item {
         fragmentShader: flat ? "qrc:/shaders/amlbg_flat.frag.qsb" : "qrc:/shaders/amlbg_pinch.frag.qsb"
     }
 
-    // iOS and iPadOS: Apple Music's backdrop is the same colour at the top but gets steadily
-    // darker toward the bottom (measured from a side-by-side screenshot: about 0.91 of our
-    // brightness near the top down to 0.67 near the bottom).
+    // iPhone and iPad: Apple Music's backdrop darkens over the bottom half, in a straight line
+    // to 38% black (measured in an iOS 27 screenshot).
     Rectangle {
         anchors.fill: parent
-        visible: root.uiStyle === "ios" || root.uiStyle === "ipados"
+        visible: root.uiStyle === "ios" || root.uiStyle === "ipados" || root.uiStyle === "phone_landscape"
         gradient: Gradient {
-            GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.07) }
-            GradientStop { position: 0.2; color: Qt.rgba(0, 0, 0, 0.09) }
-            GradientStop { position: 0.43; color: Qt.rgba(0, 0, 0, 0.125) }
-            GradientStop { position: 0.64; color: Qt.rgba(0, 0, 0, 0.18) }
-            GradientStop { position: 0.77; color: Qt.rgba(0, 0, 0, 0.255) }
-            GradientStop { position: 0.89; color: Qt.rgba(0, 0, 0, 0.33) }
+            GradientStop { position: 0.5; color: "transparent" }
             GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.38) }
         }
     }

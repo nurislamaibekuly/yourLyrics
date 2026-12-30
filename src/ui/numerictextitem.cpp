@@ -463,6 +463,17 @@ void NumericTextItem::setFontWeight(int w)
     update();
 }
 
+void NumericTextItem::setProportional(bool on)
+{
+    if (m_proportional == on)
+        return;
+    m_proportional = on;
+    m_atlasDirty = true;
+    emit styleChanged();
+    polish();
+    update();
+}
+
 void NumericTextItem::setColor(const QColor &c)
 {
     if (m_color == c)
@@ -570,6 +581,13 @@ void NumericTextItem::rebuildAtlas()
     QFont font(m_fontFamily);
     font.setPixelSize(static_cast<int>(std::lround(m_fontSize)));
     font.setWeight(static_cast<QFont::Weight>(std::clamp(m_fontWeight, 100, 900)));
+    if (m_proportional) {
+        // The clock's font holds every weight in one file. Asked for a weight by name, Qt
+        // would thicken the thin one instead.
+        font.setWeight(QFont::Normal);
+        font.setVariableAxis("wght", float(m_fontWeight));
+        font.setVariableAxis("opsz", 80.0f);
+    }
     font.setHintingPreference(QFont::PreferNoHinting);
     font.setStyleStrategy(QFont::PreferAntialias);
 
@@ -599,7 +617,7 @@ void NumericTextItem::rebuildAtlas()
 
     int totalW = gapPx;
     for (const QChar ch : kCharset) {
-        const qreal adv = ch.isDigit() ? m_digitAdvance : fm.horizontalAdvance(ch);
+        const qreal adv = ch.isDigit() && !m_proportional ? m_digitAdvance : fm.horizontalAdvance(ch);
         const int cw = std::max(4, static_cast<int>(std::ceil(adv * dpr))) + padPx * 2;
         advances.append(adv);
         cellWidthsPx.append(cw);
@@ -632,7 +650,11 @@ void NumericTextItem::rebuildAtlas()
             const qreal glyphW = fm.horizontalAdvance(ch);
             const qreal centerOffPx = ch.isDigit() ? ((adv - glyphW) * 0.5 * dpr) : 0.0;
             const qreal drawX = cursorX + padPx + centerOffPx;
-            const qreal drawBaselineY = padPx + ascent * dpr;
+            // Between digits a colon belongs halfway up them, not on the ground.
+            const qreal lift = m_proportional && ch == QLatin1Char(':')
+                ? fm.tightBoundingRect(QStringLiteral(":")).center().y() - fm.tightBoundingRect(QStringLiteral("0")).center().y()
+                : 0.0;
+            const qreal drawBaselineY = padPx + (ascent - lift) * dpr;
             p.drawText(QPointF(drawX, drawBaselineY), QString(ch));
 
             AtlasGlyph ag;

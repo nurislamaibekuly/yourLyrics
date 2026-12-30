@@ -713,6 +713,7 @@ void AndroidMediaBackend::seek(double seconds)
 void AndroidMediaBackend::setVolume(double fraction)
 {
     const double clamped = std::clamp(fraction, 0.0, 1.0);
+    m_sinceVolumeSet.start();
     if (!qFuzzyCompare(m_volume + 1.0, clamped + 1.0)) {
         m_volume = clamped;
         emit volumeChanged();
@@ -725,9 +726,16 @@ void AndroidMediaBackend::setVolume(double fraction)
 void AndroidMediaBackend::syncSystemVolume()
 {
 #ifdef Q_OS_ANDROID
+    // Phones have as few as 15 steps. Their rounded answer would pull the slider back from
+    // under a finger that is still moving it.
+    if (m_sinceVolumeSet.isValid() && m_sinceVolumeSet.elapsed() < 1000)
+        return;
     const jdouble sysVol = QJniObject::callStaticMethod<jdouble>(kBridgeClass, "getVolume", "()D");
-    const double clamped = std::clamp(static_cast<double>(sysVol), 0.0, 1.0);
-    if (std::abs(clamped - m_volume) > 0.015) {
+    // Below 0: the volume of this device is fixed.
+    const bool available = sysVol >= 0.0;
+    const double clamped = available ? std::clamp(static_cast<double>(sysVol), 0.0, 1.0) : m_volume;
+    if (available != m_volumeAvailable || std::abs(clamped - m_volume) > 0.015) {
+        m_volumeAvailable = available;
         m_volume = clamped;
         emit volumeChanged();
     }

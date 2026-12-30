@@ -1,7 +1,8 @@
 #pragma once
 // Backdrop loudness analysis, shared by both capture helpers.
 //
-// A 2048-point Hann-windowed FFT every 512 frames (75 % overlap), 48
+// A 2048-point FFT every 256 frames, under a window that leans on the newest
+// sound (kWindowFall), 48
 // log-spaced bands from 40 Hz up to the lesser of 16 kHz and Nyquist, each
 // band averaged over its bins and mapped from a 66 dB window into 0..1, an
 // instant attack with a ~0.43 s release (0.82 per ~86 ms block), and the
@@ -28,7 +29,12 @@ namespace yourlyrics_loudness {
 
 constexpr int kFftSize = 2048;
 constexpr int kFftLog2 = 11;  // log2(kFftSize)
-constexpr int kHopFrames = kFftSize / 4;
+constexpr int kHopFrames = kFftSize / 8;
+// The window rises over the older samples and falls over only this many of the
+// newest. A symmetric one hears a kick fully once it is half a window old, 21 ms
+// late; this one after a quarter of that. The mean and the power are the same as a
+// Hann window's, so steady sound measures as before.
+constexpr int kWindowFall = kFftSize / 8;
 constexpr int kBandCount = 48;
 constexpr int kBarCount = 6; // for the little waveform, bass first
 constexpr int kMaxFftLog2 = 12;
@@ -37,7 +43,7 @@ constexpr int kMaxFftSize = 1 << kMaxFftLog2;
 // Capture buffer size both adapters feed the analyzer (the macOS tap's IOProc
 // buffer and the Windows reblock size). The analysis window is independent of
 // it: it only sets how often a caller hands samples over.
-constexpr int kAnalysisFrames = 1024;
+constexpr int kAnalysisFrames = 256;
 
 constexpr float kPi = 3.14159265358979323846F;
 constexpr float kBandLowHz = 40.0F;
@@ -158,8 +164,11 @@ public:
         : sink_(sink) {
         window_.resize(kFftSize);
         for (int i = 0; i < kFftSize; ++i) {
-            window_[i] = 0.5F * (1.0F - std::cos(2.0F * kPi * static_cast<float>(i) /
-                                                static_cast<float>(kFftSize - 1)));
+            const int rise = kFftSize - kWindowFall;
+            const float at = i < rise
+                ? static_cast<float>(i) / static_cast<float>(rise)
+                : static_cast<float>(kFftSize - 1 - i) / static_cast<float>(kWindowFall);
+            window_[i] = 0.5F * (1.0F - std::cos(kPi * at));
         }
         ring_.assign(kFftSize, 0.0F);
         scratch_.assign(kFftSize, 0.0F);
@@ -260,7 +269,7 @@ private:
     }
 
     void analyse() {
-        // Oldest sample first, then the Hann window: window, FFT, per-band mean
+        // Oldest sample first: window, FFT, per-band mean
         // power, 66 dB mapping.
         for (int i = 0; i < kFftSize; ++i) {
             scratch_[i] = ring_[(ringHead_ + i) % kFftSize] * window_[i];

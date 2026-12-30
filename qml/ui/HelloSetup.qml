@@ -26,13 +26,16 @@ Item {
     signal setupDone(var settings)
 
     property int step: 0
-    property string uiStyle: ["macos", "tvos", "ios", "ipados"].indexOf(initialUiStyle) >= 0 ? initialUiStyle : "macos"
+    property string uiStyle: ["macos", "macos_old", "tvos", "ios", "ipados"].indexOf(initialUiStyle) >= 0 ? initialUiStyle : "macos"
     property string appearance: initialTheme === "light" ? "light" : "dark"
     property bool liquidGlass: initialLiquidGlass
     property real glassAppearance: appSettings.glassAppearance
     property string fontId: appSettings.fontFamily
     property int lyricsWeight: appSettings.lyricsWeight
     property bool lineBlur: appSettings.lineBlur
+    // macOS 15 had no line blur, so its layout starts without. The switch still changes it.
+    readonly property bool oldMacPicked: uiStyle === "macos_old"
+    onOldMacPickedChanged: lineBlur = !oldMacPicked
     property bool lineScale: appSettings.lineScale
     property bool animatedCovers: appSettings.animatedCovers
     property bool bleedArtwork: appSettings.bleedArtwork
@@ -88,10 +91,11 @@ Item {
         artwork: { title: "Set the scene", description: "Choose what the cover and the background do while you listen." },
         source: { title: "Where do you listen?", description: "Pick the music app to follow." }
     })
-    readonly property bool canBleed: uiStyle === "macos" || uiStyle === "ipados"
+    readonly property bool canBleed: uiStyle === "macos" || uiStyle === "macos_old" || uiStyle === "ipados" || uiStyle === "tvos"
 
     readonly property var styleOptions: [
         { value: "macos", label: "macOS", detail: "Cover on the left, lyrics on the right", icon: "macos" },
+        { value: "macos_old", label: "macOS (Old)", detail: "The full-screen player from macOS 15", icon: "macos" },
         { value: "ipados", label: "iPadOS", detail: "Like macOS, with a taller screen", icon: "ipados" },
         { value: "ios", label: "iOS", detail: "Tall, with the lyrics under the title", icon: "ios" },
         { value: "tvos", label: "tvOS", detail: "Big text for across the room", icon: "tvos" }
@@ -1174,7 +1178,7 @@ Item {
                 id: artworkRows
                 width: parent.width
                 SwitchItem {
-                    // Only these two layouts can do it.
+                    // Not every layout can do it.
                     visible: root.canBleed
                     current: root.keyRow >= 0 && root.artworkSwitches[root.keyRow] === "bleedArtwork"
                     label: "Immersive artwork"

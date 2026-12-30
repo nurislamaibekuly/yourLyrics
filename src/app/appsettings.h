@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QJsonArray>
 #include <QObject>
 #include <QSettings>
 #include <QString>
@@ -20,6 +21,12 @@ class AppSettings : public QObject
     Q_PROPERTY(bool liquidGlass READ liquidGlass WRITE setLiquidGlass NOTIFY liquidGlassChanged)
     Q_PROPERTY(bool helloSeen READ helloSeen WRITE setHelloSeen NOTIFY helloSeenChanged)
     Q_PROPERTY(double glassAppearance READ glassAppearance WRITE setGlassAppearance NOTIFY glassAppearanceChanged)
+
+    // Saved looks: layout, lyrics style, text, glass and artwork under one name.
+    // Each is { id, name, uiStyle }.
+    Q_PROPERTY(QVariantList looks READ looks NOTIFY looksChanged)
+    // The look everything is set to right now, or empty.
+    Q_PROPERTY(QString currentLook READ currentLook NOTIFY currentLookChanged)
 
     // Typography
     Q_PROPERTY(QString fontFamily READ fontFamily WRITE setFontFamily NOTIFY fontFamilyChanged)
@@ -55,21 +62,26 @@ class AppSettings : public QObject
 
     // Offers the Sing mode button (macOS only).
     Q_PROPERTY(bool singButton READ singButton WRITE setSingButton NOTIFY singButtonChanged)
+    Q_PROPERTY(bool autoMix READ autoMix WRITE setAutoMix NOTIFY autoMixChanged)
     Q_PROPERTY(bool singVocalsOnly READ singVocalsOnly WRITE setSingVocalsOnly NOTIFY singVocalsOnlyChanged)
 
     // Lyrics
     Q_PROPERTY(QVariantList lyricsProviders READ lyricsProviders NOTIFY lyricsProvidersChanged)
-    // How words move as they are sung: "macos", "ios", "tvos", or "auto" to follow the layout.
+    // How words move as they are sung: "macos", "macos15", "ios", "tvos", or "auto" to follow the layout.
     Q_PROPERTY(QString lyricsStyle READ lyricsStyle WRITE setLyricsStyle NOTIFY lyricsStyleChanged)
     // True when words move the iOS 27 way: chosen, or automatic on the iOS and iPadOS layouts.
     Q_PROPERTY(bool iosLyrics READ iosLyrics NOTIFY lyricsStyleChanged)
     // The same for the tvOS 27 way.
     Q_PROPERTY(bool tvLyrics READ tvLyrics NOTIFY lyricsStyleChanged)
+    // Lines that move and look like Music on macOS 15, with switches of their own.
+    Q_PROPERTY(bool oldMacLyrics READ oldMacLyrics NOTIFY lyricsStyleChanged)
     Q_PROPERTY(bool lineBlur READ lineBlur WRITE setLineBlur NOTIFY lineBlurChanged)
     Q_PROPERTY(bool lineScale READ lineScale WRITE setLineScale NOTIFY lineScaleChanged)
     Q_PROPERTY(bool lineFadeTransition READ lineFadeTransition WRITE setLineFadeTransition NOTIFY lineFadeTransitionChanged)
     Q_PROPERTY(bool enhancedLineContrast READ enhancedLineContrast WRITE setEnhancedLineContrast NOTIFY enhancedLineContrastChanged)
     Q_PROPERTY(bool fadeCompletedLines READ fadeCompletedLines WRITE setFadeCompletedLines NOTIFY fadeCompletedLinesChanged)
+    // Word-by-word songs light up a whole line at a time.
+    Q_PROPERTY(bool lineByLine READ lineByLine WRITE setLineByLine NOTIFY lineByLineChanged)
     Q_PROPERTY(bool accelerateFill READ accelerateFill WRITE setAccelerateFill NOTIFY accelerateFillChanged)
     Q_PROPERTY(int lyricsOffsetMs READ lyricsOffsetMs WRITE setLyricsOffsetMs NOTIFY lyricsOffsetMsChanged)
     Q_PROPERTY(bool tapToSeek READ tapToSeek WRITE setTapToSeek NOTIFY tapToSeekChanged)
@@ -178,6 +190,8 @@ public:
     bool fadeCompletedLines() const { return m_fadeCompletedLines; }
     void setFadeCompletedLines(bool enabled);
 
+    bool lineByLine() const { return m_lineByLine; }
+    void setLineByLine(bool enabled);
     bool accelerateFill() const { return m_accelerateFill; }
     void setAccelerateFill(bool enabled);
 
@@ -186,16 +200,12 @@ public:
 
     bool singButton() const { return m_singButton; }
     void setSingButton(bool enabled);
+    bool autoMix() const { return m_autoMix; }
+    void setAutoMix(bool enabled);
     bool singVocalsOnly() const { return m_singVocalsOnly; }
     void setSingVocalsOnly(bool enabled);
-    // The tvOS interface switches to tvOS 27, whatever is chosen for the others,
-    // until another style is picked while on it.
-    QString lyricsStyle() const
-    {
-        if (m_effectiveUiStyle == QLatin1String("tvos") && !m_pickedOnTv)
-            return QStringLiteral("tvos");
-        return m_lyricsStyle;
-    }
+    // Each layout remembers its own. tvOS starts with tvOS 27, the others with "auto".
+    QString lyricsStyle() const { return m_lyricsStyle; }
     bool iosLyrics() const
     {
         const QString style = lyricsStyle();
@@ -210,6 +220,13 @@ public:
         if (style != QLatin1String("auto"))
             return style == QLatin1String("tvos");
         return m_effectiveUiStyle == QLatin1String("tvos");
+    }
+    bool oldMacLyrics() const
+    {
+        const QString style = lyricsStyle();
+        if (style != QLatin1String("auto"))
+            return style == QLatin1String("macos15");
+        return m_effectiveUiStyle == QLatin1String("macos_old");
     }
     void setLyricsStyle(const QString &style);
     bool tapToSeek() const { return m_tapToSeek; }
@@ -230,11 +247,22 @@ public:
     Q_INVOKABLE void moveLyricsProvider(const QString &id, int direction);
     Q_INVOKABLE void resetLyricsProviders();
 
+    QVariantList looks() const;
+    QString currentLook() const;
+    // Keeps everything as it is now under this name and returns its id.
+    Q_INVOKABLE QString saveLook(const QString &name);
+    Q_INVOKABLE void applyLook(const QString &id);
+    Q_INVOKABLE void updateLook(const QString &id);
+    Q_INVOKABLE void renameLook(const QString &id, const QString &name);
+    Q_INVOKABLE void removeLook(const QString &id);
+
     Q_INVOKABLE void resetDefaults();
     Q_INVOKABLE void openCacheFolder();
     Q_INVOKABLE int clearCache();
 
 signals:
+    void looksChanged();
+    void currentLookChanged();
     void uiStyleChanged();
     void uiScaleChanged();
     void uiThemeChanged();
@@ -267,12 +295,14 @@ signals:
     void lineFadeTransitionChanged();
     void enhancedLineContrastChanged();
     void fadeCompletedLinesChanged();
+    void lineByLineChanged();
     void accelerateFillChanged();
     void lyricsOffsetMsChanged();
     void tapToSeekChanged();
     void lyricsStyleChanged();
     void singButtonChanged();
     void singVocalsOnlyChanged();
+    void autoMixChanged();
     void swapPronunciationChanged();
     void animatePronunciationChanged();
     void compactPronunciationChanged();
@@ -287,7 +317,15 @@ private:
     bool isMobileStyle() const;
     QString lineScaleKey() const;
     QString lyricsToggleKey(const QString &name) const;
+    QString contrastKey() const;
     void loadStyleLyricsSettings(bool emitSignals);
+    // Immersive artwork, wide photos and the lyrics style belong to the layout.
+    QString layoutKey(const QString &name) const;
+    void loadLayoutSettings(bool emitSignals);
+    qsizetype lookIndex(const QString &id) const;
+    QString freeLookName(const QString &wanted, const QString &exceptId = {}) const;
+    QJsonObject lookNow() const;
+    void storeLooks();
 
     QSettings m_settings;
     QStringList m_lyricsProviderPreferences;
@@ -325,6 +363,7 @@ private:
     bool m_lineFadeTransition = true;
     bool m_enhancedLineContrast = true;
     bool m_fadeCompletedLines = false;
+    bool m_lineByLine = false;
     bool m_accelerateFill = true;
     int m_lyricsOffsetMs = 0;
     bool m_tapToSeek = true;
@@ -334,9 +373,10 @@ private:
     bool m_pronounceLatinWords = true;
 
     QString m_lyricsStyle = QStringLiteral("auto");
-    bool m_pickedOnTv = false;
+    QJsonArray m_looks;
     bool m_singButton = true;
     bool m_singVocalsOnly = false;
+    bool m_autoMix = false;
     bool m_developerMode = false;
     int m_backdropMesh = -1;
     bool m_backdropAlwaysWarp = false;

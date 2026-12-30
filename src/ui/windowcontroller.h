@@ -18,6 +18,8 @@ public:
     Q_INVOKABLE bool beginMove(QWindow *window, const QPointF &globalPosition);
     Q_INVOKABLE void updateDrag(const QPointF &globalPosition);
     Q_INVOKABLE void endDrag();
+    // Keeps the window square while its edges are dragged the system's own way.
+    Q_INVOKABLE void keepSquare(QWindow *window);
     static QRect resizedGeometry(const QRect &start, Qt::Edges edges, const QPoint &delta,
                                  const QSize &minimum, const QSize &maximum);
 protected:

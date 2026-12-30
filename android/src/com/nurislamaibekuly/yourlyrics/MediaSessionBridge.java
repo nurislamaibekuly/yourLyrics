@@ -14,6 +14,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
+import android.view.KeyEvent;
 
 import org.json.JSONObject;
 
@@ -23,6 +24,7 @@ import java.util.List;
 
 public final class MediaSessionBridge {
     private static final String TAG = "yourLyricsMedia";
+    private static final String APPLE_MUSIC = "com.apple.android.music";
 
     private static final Object LOCK = new Object();
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
@@ -170,6 +172,10 @@ public final class MediaSessionBridge {
                 detachControllerLocked();
                 sActiveController = chosen;
                 if (sActiveController != null) {
+                    // Which commands a player says it takes, for bug reports.
+                    PlaybackState ps = sActiveController.getPlaybackState();
+                    Log.i(TAG, "Controlling " + sActiveController.getPackageName() + ", actions 0x"
+                        + Long.toHexString(ps != null ? ps.getActions() : 0L));
                     try {
                         sActiveController.registerCallback(CONTROLLER_CALLBACK, MAIN_HANDLER);
                     } catch (Throwable t) {
@@ -409,21 +415,27 @@ public final class MediaSessionBridge {
     }
 
     public static void next() {
-        MAIN_HANDLER.post(() -> {
-            synchronized (LOCK) {
-                if (sActiveController != null) {
-                    sActiveController.getTransportControls().skipToNext();
-                }
-            }
-        });
+        skip(KeyEvent.KEYCODE_MEDIA_NEXT);
     }
 
     public static void previous() {
+        skip(KeyEvent.KEYCODE_MEDIA_PREVIOUS);
+    }
+
+    // Apple Music is asked the way a headset button asks, which every player has to
+    // answer; its transport controls have been reported to do nothing.
+    private static void skip(int key) {
         MAIN_HANDLER.post(() -> {
             synchronized (LOCK) {
-                if (sActiveController != null) {
-                    sActiveController.getTransportControls().skipToPrevious();
+                if (sActiveController == null) return;
+                if (APPLE_MUSIC.equals(sActiveController.getPackageName())
+                        && sActiveController.dispatchMediaButtonEvent(new KeyEvent(KeyEvent.ACTION_DOWN, key))) {
+                    sActiveController.dispatchMediaButtonEvent(new KeyEvent(KeyEvent.ACTION_UP, key));
+                    return;
                 }
+                MediaController.TransportControls controls = sActiveController.getTransportControls();
+                if (key == KeyEvent.KEYCODE_MEDIA_NEXT) controls.skipToNext();
+                else controls.skipToPrevious();
             }
         });
     }
@@ -444,6 +456,7 @@ public final class MediaSessionBridge {
             am = sAudioManager;
         }
         if (am == null) return 0.85;
+        if (am.isVolumeFixed()) return -1.0;
         int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
         if (max <= 0) return 0.85;
         int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);

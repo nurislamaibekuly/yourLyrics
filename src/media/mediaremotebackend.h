@@ -25,6 +25,7 @@ using DesktopMediaSession = LinuxMediaSession;
 
 class ArtworkImageProvider;
 class MediaSources;
+class SystemVolume;
 
 // Desktop player state and lyrics shared by the platform media adapters.
 class MediaRemoteBackend final : public QObject
@@ -56,6 +57,8 @@ class MediaRemoteBackend final : public QObject
     Q_PROPERTY(bool playing READ playing NOTIFY playingChanged)
     Q_PROPERTY(bool controlsAvailable READ controlsAvailable NOTIFY controlsChanged)
     Q_PROPERTY(double volume READ volume NOTIFY volumeChanged)
+    // Whether changing the volume changes what is heard.
+    Q_PROPERTY(bool volumeAvailable READ volumeAvailable NOTIFY volumeChanged)
     // The apps that have something to play: {id, name, title, artist, playing}. Kept up to
     // date while watchSources is on.
     Q_PROPERTY(QVariantList sources READ sources NOTIFY sourcesChanged)
@@ -97,11 +100,13 @@ public:
     QString lyricsDiscordName() const { return m_lyricsDiscordName; }
     QString lyricsDiscordUrl() const { return m_lyricsDiscordUrl; }
     bool lyricsLoading() const { return m_lyricsLoading; }
-    double position() const { return m_position; }
+    // Position and livePosition() are what is heard: behind the player while the sound is held back.
+    double position() const { return heardAt(m_position); }
     double duration() const { return m_duration; }
     bool playing() const { return m_playing; }
     bool controlsAvailable() const { return m_controlsAvailable || m_following; }
     double volume() const { return m_volume; }
+    bool volumeAvailable() const;
 
     QVariantList sources() const { return m_sources; }
     QString chosenSource() const { return m_chosenSource; }
@@ -110,7 +115,11 @@ public:
     Q_INVOKABLE void watchSources(bool watch);
     Q_INVOKABLE void chooseSource(const QString &id);
 
-    Q_INVOKABLE double livePosition() const;
+    Q_INVOKABLE double livePosition() const { return heardAt(rawPosition()); }
+    // How far the sound runs behind the player.
+    void setShownDelay(double seconds);
+    // Keeps showing the last song while its end is still to be heard.
+    void setHeld(bool held);
     Q_INVOKABLE void togglePlay();
     Q_INVOKABLE void play();
     Q_INVOKABLE void pause();
@@ -133,6 +142,9 @@ public:
     Q_INVOKABLE QString formatTime(double seconds) const;
 
 signals:
+    // What the player itself is doing, ahead of what is shown.
+    void playerChanged(const QString &title, const QString &artist, const QString &album,
+                       double duration, double position, bool playing);
     void trackChanged();
     void lyricsChanged();
     void positionChanged();
@@ -155,6 +167,9 @@ private:
         double rate = 0.0;
     };
 
+    double rawPosition() const;
+    double heardAt(double position) const;
+    void reportPlayer();
     void seedFromGet();
     void handleStdout();
     void handleLine(const QByteArray &line);
@@ -209,6 +224,10 @@ private:
     bool m_hasPendingSeek = false;
     qint64 m_pendingSeekMicros = 0;
 
+    double m_shownDelay = 0.0;
+    bool m_held = false;
+    bool m_publishing = false;
+    QJsonObject m_heldPayload; // the next song, until it is shown
     QJsonObject m_remoteState;
     bool m_following = false;
     bool m_applyingFollow = false;
@@ -247,6 +266,7 @@ private:
     bool m_awaitingPauseConfirm = false;
     bool m_controlsAvailable = false;
     double m_volume = 0.85;
+    SystemVolume *m_systemVolume = nullptr;
 
     QElapsedTimer m_clock;
     QTimer m_tickTimer;

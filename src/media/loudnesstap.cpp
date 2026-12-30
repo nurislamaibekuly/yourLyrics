@@ -24,6 +24,9 @@ namespace {
 constexpr qint64 kMaxSampleAgeMs = 200;
 constexpr double kDefaultPulseGain = 0.25;
 constexpr int kRestartDelayMs = 2000;
+// From a sound being captured to its pulse on screen: the analysis, the attack and the frames
+// in flight. Sound that takes longer than this to be heard is waited for.
+constexpr double kPictureSeconds = 0.065;
 
 inline double clamp01(double v)
 {
@@ -98,6 +101,10 @@ LoudnessTap::LoudnessTap(QObject *parent)
         m_barsHeard = false;
         emit barsChanged();
     });
+    m_clock.start();
+    m_releaseTimer.setSingleShot(true);
+    m_releaseTimer.setTimerType(Qt::PreciseTimer);
+    connect(&m_releaseTimer, &QTimer::timeout, this, &LoudnessTap::release);
     m_restartTimer.setSingleShot(true);
     m_restartTimer.setInterval(kRestartDelayMs);
     connect(&m_restartTimer, &QTimer::timeout, this, [this]() {
@@ -263,6 +270,7 @@ void LoudnessTap::stopChild()
 {
     ++m_generation;
     m_stdoutBuffer.clear();
+    m_waiting.clear();
     m_hasSample = false;
     m_rawBands = {0.0, 0.0, 0.0, 0.0};
 
@@ -396,6 +404,10 @@ void LoudnessTap::handleLine(const QByteArray &line)
         return;
     }
 #endif
+    if (obj.value(QStringLiteral("type")).toString() == QLatin1String("output")) {
+        setOutputLatency(obj.value(QStringLiteral("latency")).toDouble());
+        return;
+    }
     if (obj.value(QStringLiteral("type")).toString() != QLatin1String("sample"))
         return;
 
@@ -404,20 +416,42 @@ void LoudnessTap::handleLine(const QByteArray &line)
     if (overall < 0.0)
         return;
 
-    m_rawBands[0] = jsonBand(obj, QStringLiteral("low"), overall);
-    m_rawBands[1] = jsonBand(obj, QStringLiteral("mid"), overall);
-    m_rawBands[2] = jsonBand(obj, QStringLiteral("high"), overall);
-    m_rawBands[3] = overall;
+    Sample sample;
+    sample.at = m_clock.elapsed();
+    sample.bands = {jsonBand(obj, QStringLiteral("low"), overall),
+                    jsonBand(obj, QStringLiteral("mid"), overall),
+                    jsonBand(obj, QStringLiteral("high"), overall), overall};
+    const QJsonArray bars = obj.value(QStringLiteral("bars")).toArray();
+    sample.hasBars = m_barsWanted && bars.size() == 6;
+    if (sample.hasBars) {
+        // Quiet parts become dots, loud ones reach the top.
+        for (int i = 0; i < 6; ++i)
+            sample.bars[i] = float(std::pow(clamp01((bars.at(i).toDouble() - 0.30) / 0.52), 1.4));
+    }
+    if (m_delayMs <= 0) {
+        take(sample);
+        return;
+    }
+    // The silence of a paused player is never played. Its first sound can come before
+    // word that it carries on.
+    if (m_pausedAt >= 0) {
+        if (overall < 0.02)
+            return;
+        sample.at = m_pausedAt;
+    }
+    m_waiting.push_back(sample);
+    if (!m_releaseTimer.isActive())
+        release();
+}
+
+void LoudnessTap::take(const Sample &sample)
+{
+    m_rawBands = sample.bands;
     m_sampleAge.restart();
     m_hasSample = true;
-    const QJsonArray bars = obj.value(QStringLiteral("bars")).toArray();
-    if (m_barsWanted && bars.size() == 6) {
-        // Quiet parts become dots, loud ones reach the top.
-        const auto level = [&bars](int i) {
-            return float(std::pow(clamp01((bars.at(i).toDouble() - 0.30) / 0.52), 1.4));
-        };
-        m_barsLow = {level(0), level(1), level(2)};
-        m_barsHigh = {level(3), level(4), level(5)};
+    if (sample.hasBars) {
+        m_barsLow = {sample.bars[0], sample.bars[1], sample.bars[2]};
+        m_barsHigh = {sample.bars[3], sample.bars[4], sample.bars[5]};
         m_barsHeard = true;
         m_barsSilence.start();
         emit barsChanged();
@@ -426,6 +460,66 @@ void LoudnessTap::handleLine(const QByteArray &line)
         m_active = true;
         emit reactiveChanged();
     }
+}
+
+void LoudnessTap::release()
+{
+    m_releaseTimer.stop();
+    if (m_pausedAt >= 0)
+        return;
+    const qint64 heard = m_clock.elapsed() - m_delayMs;
+    while (!m_waiting.empty() && m_waiting.front().at <= heard) {
+        const Sample sample = m_waiting.front();
+        m_waiting.pop_front();
+        // Of several that are due, only the last one shows.
+        if (m_waiting.empty() || m_waiting.front().at > heard)
+            take(sample);
+    }
+    if (!m_waiting.empty())
+        m_releaseTimer.start(int(m_waiting.front().at - heard));
+}
+
+void LoudnessTap::setDelay(double seconds)
+{
+    m_playerDelay = std::isfinite(seconds) ? std::max(0.0, seconds) : 0.0;
+    if (m_playerDelay <= 0.0)
+        m_pausedAt = -1;
+    updateDelay();
+}
+
+void LoudnessTap::setOutputLatency(double seconds)
+{
+    m_outputLatency = std::isfinite(seconds) ? std::max(0.0, seconds) : 0.0;
+    updateDelay();
+}
+
+void LoudnessTap::updateDelay()
+{
+    const double wait = m_playerDelay + m_outputLatency - kPictureSeconds;
+    const qint64 delay = std::clamp<qint64>(qRound64(wait * 1000.0), 0, 10000);
+    if (delay == m_delayMs)
+        return;
+    m_delayMs = delay;
+    if (delay == 0)
+        m_waiting.clear();
+    release();
+}
+
+void LoudnessTap::setPaused(bool paused)
+{
+    if (paused == (m_pausedAt >= 0) || (paused && m_playerDelay <= 0.0))
+        return;
+    if (paused) {
+        m_pausedAt = m_clock.elapsed();
+        m_releaseTimer.stop();
+        return;
+    }
+    // What was waiting carries on from where it stopped.
+    const qint64 length = m_clock.elapsed() - m_pausedAt;
+    m_pausedAt = -1;
+    for (Sample &sample : m_waiting)
+        sample.at += length;
+    release();
 }
 
 double LoudnessTap::laneLevel(double raw) const
@@ -479,10 +573,13 @@ void LoudnessTap::step(double dt, bool exciting)
     for (int i = 0; i < 4; ++i)
         m_levels[i] = std::max(m_levels[i] * decay[i], clamp01(input[i]));
 
-    const double k = 1.0 - std::pow(0.5, frames);
+    // Up at once with a beat, down gently after it.
+    const double rise = 1.0 - std::pow(0.15, frames);
+    const double fall = 1.0 - std::pow(0.5, frames);
     double maxSmoothed = 0.0;
     for (int i = 0; i < 4; ++i) {
-        m_smoothed[i] += (m_levels[i] - m_smoothed[i]) * k;
+        const double off = m_levels[i] - m_smoothed[i];
+        m_smoothed[i] += off * (off > 0.0 ? rise : fall);
         if (m_smoothed[i] < 1e-5 && m_levels[i] < 1e-5) {
             m_smoothed[i] = 0.0;
             m_levels[i] = 0.0;

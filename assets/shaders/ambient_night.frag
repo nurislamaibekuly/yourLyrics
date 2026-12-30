@@ -48,9 +48,70 @@ float stars(vec2 p, float scale, float share, float radius) {
     float r = max(radius, 0.75 / size.y);
     return bright * twinkle * (exp(-d * d / (r * r)) + 0.10 * exp(-d / (r * 3.2)));
 }
+// Peaks with sharp crests.
 float ridge(float x, float seed) {
-    return 0.55 * noise(vec2(x * 1.7, seed)) + 0.28 * noise(vec2(x * 4.1, seed + 9.0))
-         + 0.12 * noise(vec2(x * 10.0, seed + 21.0)) + 0.05 * noise(vec2(x * 27.0, seed + 33.0));
+    float sum = 0.0;
+    float weight = 0.55;
+    float scale = 2.2;
+    for (int i = 0; i < 4; ++i) {
+        float n = 1.0 - abs(2.0 * noise(vec2(x * scale, seed + 9.0 * float(i))) - 1.0);
+        sum += weight * n * n;
+        weight *= 0.45;
+        scale *= 2.3;
+    }
+    return sum;
+}
+
+// Everything above the water, `up` counted from the bottom of the window.
+vec3 scene(vec2 p, float up, float shore, vec3 one, vec3 two) {
+    vec3 color = mix(vec3(0.040, 0.085, 0.150), vec3(0.004, 0.007, 0.022), smoothstep(shore, 0.95, up));
+
+    // The sky turns slowly around a point above the window.
+    float t = time * 0.0022;
+    vec2 pole = vec2(p.x, 1.0 - up) - vec2(0.18, -0.35);
+    vec2 sky = mat2(cos(t), sin(t), -sin(t), cos(t)) * pole;
+    float haze = smoothstep(shore, shore + 0.30, up);
+    float s = 0.55 * stars(sky, 24.0, 0.10, 0.0011) + 1.4 * stars(sky + 8.1, 9.0, 0.11, 0.0018);
+    float band = exp(-pow((sky.y - 0.55 - 0.35 * sky.x) * 3.4, 2.0));
+    s += 0.35 * band * stars(sky + 1.9, 90.0, 0.16, 0.0006);
+    color += vec3(0.90, 0.94, 1.0) * s * haze;
+
+    // Curtains of light: a crisp lower hem, with rays climbing from it.
+    for (int i = 0; i < 3; ++i) {
+        float k = float(i);
+        float x = p.x + 0.22 * sin(p.x * 1.3 + time * 0.045 + k * 2.4) + 0.07 * sin(p.x * 3.7 - time * 0.06 + k);
+        float hem = shore + 0.20 + 0.13 * k + 0.09 * sin(x * (2.1 - 0.4 * k) + time * 0.034 + k * 2.7)
+                  + 0.035 * sin(x * 5.3 - time * 0.049 + k * 1.3);
+        float h = up - hem;
+        float lit = smoothstep(0.20, 0.72, noise(vec2(x * 1.1 + k * 4.7, time * 0.022 + k * 7.0)));
+        float rays = noise(vec2(x * 22.0 + 2.0 * noise(vec2(x * 3.0, time * 0.05)), time * 0.13 + k * 5.0));
+        rays = 0.35 + 0.65 * rays * rays + 0.22 * noise(vec2(x * 75.0, time * 0.22 + k * 3.0));
+        float body = smoothstep(-0.008, 0.012, h) * exp(-max(h, 0.0) * (7.5 - 1.2 * k));
+        float rim = exp(-h * h * 2600.0);
+        float spill = exp(-abs(h) * 9.0);
+        vec3 c = mix(one, two, clamp(h * 4.0 + 0.30 * k, 0.0, 1.0));
+        float strength = lit * (0.85 - 0.20 * k) * smoothstep(0.35, 1.0, open);
+        strength *= 1.0 - 0.35 * exp(-pow((up - 0.54) * 6.0, 2.0) - p.x * p.x * 1.5);
+        color += c * strength * (body * rays + 0.22 * rim * rays + 0.07 * spill);
+    }
+
+    // Mountains, with a valley in the middle, hazy far away and black close by.
+    float side = 0.30 + 0.70 * smoothstep(0.05, 0.80, abs(p.x));
+    float soft = 1.2 / size.y;
+    float far = shore + (0.045 + 0.215 * ridge(p.x + 4.0, 2.0)) * side;
+    float near = shore + (0.012 + 0.150 * ridge(p.x * 1.2 + 11.0, 5.0)) * smoothstep(0.02, 0.75, abs(p.x + 0.12));
+    vec3 rock = vec3(0.016, 0.030, 0.058) + one * 0.035;
+    rock += one * 0.11 * exp(-max(far - up, 0.0) * 55.0);
+    color = mix(color, rock, 1.0 - smoothstep(far - soft, far + soft, up));
+    color = mix(color, vec3(0.003, 0.005, 0.012), 1.0 - smoothstep(near - soft, near + soft, up));
+    return color;
+}
+
+// A cover colour at full strength: no grey in it.
+vec3 glowing(vec3 c) {
+    float top = max(c.r, max(c.g, c.b));
+    float low = min(c.r, min(c.g, c.b));
+    return (c - 0.8 * low) / max(top - 0.8 * low, 0.001);
 }
 
 void main() {
@@ -60,52 +121,33 @@ void main() {
     float up = 1.0 - uv.y;
     float low = (1.0 - open) * (1.0 - open);
 
-    vec3 one = hue(vec2(0.28, 0.30));
-    vec3 two = hue(vec2(0.72, 0.42));
-    vec3 three = hue(vec2(0.46, 0.76));
+    vec3 one = glowing(hue(vec2(0.28, 0.30)));
+    vec3 two = glowing(hue(vec2(0.46, 0.76)));
+    // The land and the water rise into view as the scene opens.
+    float shore = 0.215 - 0.36 * low;
 
-    vec3 color = mix(vec3(0.030, 0.042, 0.090), vec3(0.006, 0.009, 0.026), smoothstep(0.1, 1.0, up));
-    color += mix(one, three, 0.5) * 0.20 * exp(-pow(max(up - 0.16, 0.0) * 3.6, 1.4));
-
-    // The sky turns slowly around a point above the window.
-    float t = time * 0.0022;
-    vec2 pole = p - vec2(0.18, -0.35 - 0.10 * (1.0 - open));
-    vec2 sky = mat2(cos(t), sin(t), -sin(t), cos(t)) * pole;
-    float haze = smoothstep(0.12, 0.5, up);
-    float s = stars(sky, 30.0, 0.17, 0.0012) + 0.65 * stars(sky + 3.7, 56.0, 0.13, 0.0008)
-            + 1.5 * stars(sky + 8.1, 11.0, 0.16, 0.0017);
-    float band = exp(-pow((sky.y - 0.55 - 0.35 * sky.x) * 3.4, 2.0));
-    s += 0.42 * band * stars(sky + 1.9, 100.0, 0.20, 0.0006);
-    color += vec3(0.92, 0.95, 1.0) * s * haze;
-    color += mix(two, vec3(0.6, 0.7, 1.0), 0.6) * 0.045 * band * (0.5 + noise(sky * 6.0)) * haze;
-
-    // Two curtains of light in the cover's colours.
-    for (int i = 0; i < 2; ++i) {
-        float k = float(i);
-        float x = p.x + 0.16 * sin(p.x * 1.6 + time * 0.050 + k * 2.1);
-        float base = 0.36 + 0.13 * k + 0.10 * sin(x * (1.7 - 0.4 * k) + time * 0.037 + k * 3.0)
-                   + 0.05 * sin(x * 3.9 - time * 0.052 + k);
-        float h = up - base;
-        float folds = 0.45 + 0.55 * noise(vec2(x * 7.0 + 0.8 * sin(time * 0.06 + x * 2.0), time * 0.09 + k * 11.0));
-        folds *= 0.72 + 0.28 * noise(vec2(x * 34.0, time * 0.16 + k * 5.0));
-        float glow = h > 0.0 ? exp(-h * (4.6 - 1.0 * k)) : exp(-h * h * 900.0);
-        float where = smoothstep(0.05, 0.75, noise(vec2(x * 0.9 + k * 4.0, time * 0.024 + k * 7.0)));
-        vec3 c = mix(k < 0.5 ? one : two, k < 0.5 ? two : three, clamp(h * 2.6, 0.0, 1.0));
-        color += c * glow * folds * where * (0.50 - 0.16 * k) * smoothstep(0.35, 1.0, open);
+    vec3 color;
+    if (up >= shore) {
+        color = scene(p, up, shore, one, two);
+    } else {
+        // Still water, broken by small ripples that grow toward the viewer.
+        float depth = shore - up;
+        float wave = noise(vec2(p.x * 9.0, depth * 190.0 - time * 0.55)) - 0.5;
+        float bend = wave * (0.002 + 0.085 * depth);
+        vec2 q = vec2(p.x + bend, p.y);
+        float mirror = shore + depth * 1.15 + bend * 0.5;
+        color = scene(q, mirror, shore, one, two) * (0.95 - 1.1 * depth);
+        color += vec3(0.005, 0.016, 0.034);
+        color *= 0.90 + 0.35 * wave;
     }
 
     // The cover gives off its colours as the sky opens around it.
     float away = length(uv * size - art.xy - 0.5 * art.z) / art.z;
     color += mix(one, two, smoothstep(0.0, 1.1, away)) * 1.5 * low * exp(-away * away * 1.3);
 
-    // Hills, darker the closer they are.
-    float farHill = -0.16 * low + 0.145 + 0.135 * ridge(p.x + 4.0, 2.0);
-    float nearHill = -0.34 * low + 0.035 + 0.135 * ridge(p.x * 1.15 + 11.0, 5.0);
-    float soft = 1.5 / size.y;
-    color = mix(color, vec3(0.012, 0.017, 0.036) + one * 0.018, 1.0 - smoothstep(farHill - soft, farHill + soft, up));
-    color = mix(color, vec3(0.003, 0.004, 0.010), 1.0 - smoothstep(nearHill - soft, nearHill + soft, up));
-
-    color = 1.0 - exp(-color * 1.25);
+    vec2 edge = abs(uv - 0.5) * 2.0;
+    color *= 1.0 - 0.30 * smoothstep(0.6, 1.3, length(edge));
+    color = 1.0 - exp(-color * 1.35);
     color += (hash(gl_FragCoord.xy) - 0.5) / 180.0;
     fragColor = vec4(clamp(color, 0.0, 1.0), 1.0) * qt_Opacity;
 }

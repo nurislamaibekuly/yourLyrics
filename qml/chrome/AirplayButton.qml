@@ -37,6 +37,7 @@ Item {
     MouseArea {
         id: mouse
         anchors.fill: parent
+        anchors.margins: -Math.max(0, (48 - root.width) / 2)
         enabled: root.sourcesSupported
         hoverEnabled: enabled
         // The list is ready by the time the click comes.

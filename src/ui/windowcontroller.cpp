@@ -9,6 +9,7 @@
 #ifdef Q_OS_MACOS
 #include <IOKit/pwr_mgt/IOPMLib.h>
 void refreshMacWindowShadow(QWindow *window); // wallpaperhost_mac.mm
+void keepMacWindowSquare(QWindow *window); // wallpaperhost_mac.mm
 #endif
 
 #ifdef Q_OS_WIN
@@ -264,3 +265,12 @@ void WindowController::updateDrag(const QPointF &globalPosition)
 }
 
 void WindowController::endDrag() { m_dragWindow.clear(); }
+
+void WindowController::keepSquare(QWindow *window)
+{
+#ifdef Q_OS_MACOS
+    if (window) keepMacWindowSquare(window);
+#else
+    Q_UNUSED(window)
+#endif
+}

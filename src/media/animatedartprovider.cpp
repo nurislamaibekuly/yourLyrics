@@ -1,4 +1,5 @@
 #include "animatedartprovider.h"
+#include "../lyrics/artistmatch.h"
 #include "catalogsearch.h"
 #include "songfiles.h"
 
@@ -71,26 +72,6 @@ void pruneDiskCache(const QString &cacheDir)
     }
 }
 
-QString normalizeName(const QString &value)
-{
-    const QString decomposed = value.trimmed().normalized(QString::NormalizationForm_KD);
-    QString stripped;
-    stripped.reserve(decomposed.size());
-    for (QChar ch : decomposed) {
-        if (ch.category() != QChar::Mark_NonSpacing)
-            stripped.append(ch);
-    }
-    QString out = stripped.toLower();
-    // Normalize Persian/Arabic Yeh & Kaf variants for search matching only.
-    out.replace(QChar(0x06CC), QChar(0x064A));
-    out.replace(QChar(0x06A9), QChar(0x0643));
-    out.replace(QLatin1Char('&'), QStringLiteral(" and "));
-    static const QRegularExpression nonWordRe(QStringLiteral("[^\\p{L}\\p{N}]+"),
-        QRegularExpression::UseUnicodePropertiesOption);
-    out.replace(nonWordRe, QStringLiteral(" "));
-    return out.trimmed();
-}
-
 constexpr int kCacheSchemaVersion = 3;
 
 QString coreTitle(const QString &value)
@@ -105,7 +86,7 @@ QString coreTitle(const QString &value)
     QString raw = value;
     raw.remove(parenSuffixRe);
     raw.remove(dashSuffixRe);
-    QString s = normalizeName(raw);
+    QString s = NameMatch::normalized(raw);
     s.remove(featRe);
     return s.trimmed();
 }
@@ -119,7 +100,7 @@ QStringList splitArtists(const QString &value)
     QStringList out;
     out.reserve(rawParts.size());
     for (const QString &p : rawParts) {
-        const QString n = normalizeName(p);
+        const QString n = NameMatch::normalized(p);
         if (!n.isEmpty() && !out.contains(n))
             out.append(n);
     }
@@ -138,34 +119,6 @@ double matchTitle(const QString &candidate, const QString &query)
         return 3.5;
     if (left.contains(right) || right.contains(left))
         return 2.0;
-    return 0.0;
-}
-
-double matchArtist(const QString &candidate, const QString &query)
-{
-    const QString left = normalizeName(candidate);
-    const QString right = normalizeName(query);
-    if (left.isEmpty() || right.isEmpty())
-        return 0.0;
-    if (left == right)
-        return 3.0;
-    if (left.contains(right) || right.contains(left))
-        return 2.0;
-
-    const QStringList leftParts = splitArtists(candidate);
-    const QStringList rightParts = splitArtists(query);
-    if (!leftParts.isEmpty() && !rightParts.isEmpty()) {
-        if (leftParts.first() == rightParts.first())
-            return 2.5;
-        for (const QString &lp : leftParts) {
-            for (const QString &rp : rightParts) {
-                if (lp == rp)
-                    return 2.0;
-                if (lp.size() >= 4 && rp.size() >= 4 && (lp.contains(rp) || rp.contains(lp)))
-                    return 1.5;
-            }
-        }
-    }
     return 0.0;
 }
 
@@ -518,7 +471,7 @@ AlbumCandidateResult resolveAlbumCandidates(const QString &title,
                 const double albScore = matchTitle(candAlb, album);
                 if (albScore < 2.0)
                     continue;
-                const double aScore = matchArtist(attrs.value(QStringLiteral("artistName")).toString(), artist);
+                const double aScore = NameMatch::artist(attrs.value(QStringLiteral("artistName")).toString(), artist);
                 if (!artist.isEmpty() && aScore == 0.0)
                     continue;
                 const bool isSingle = attrs.value(QStringLiteral("isSingle")).toBool(false);
@@ -579,7 +532,7 @@ AlbumCandidateResult resolveAlbumCandidates(const QString &title,
                 const double tScore = matchTitle(attrs.value(QStringLiteral("name")).toString(), title);
                 if (tScore < 2.0)
                     continue;
-                const double aScore = matchArtist(attrs.value(QStringLiteral("artistName")).toString(), artist);
+                const double aScore = NameMatch::artist(attrs.value(QStringLiteral("artistName")).toString(), artist);
                 if (!artist.isEmpty() && aScore == 0.0)
                     continue;
 
@@ -661,7 +614,7 @@ QStringList lookupSiblingAlbumsByArtist(const QString &artist,
                 const qint64 idNum = static_cast<qint64>(o.value(QStringLiteral("artistId")).toDouble(0));
                 if (idNum <= 0)
                     continue;
-                const double s = matchArtist(o.value(QStringLiteral("artistName")).toString(), searchArtist);
+                const double s = NameMatch::artist(o.value(QStringLiteral("artistName")).toString(), searchArtist);
                 if (s > bestScore) {
                     bestScore = s;
                     artistId = QString::number(idNum);
@@ -1226,7 +1179,7 @@ QList<Album> findAlbums(int step, const QString &title, const QString &artist, c
         for (const QJsonValue &row : search((step == 1 ? title : album) + QLatin1Char(' ') + searchArtist, QStringLiteral("songs"))) {
             const QJsonObject attributes = row.toObject().value(QStringLiteral("attributes")).toObject();
             if (matchTitle(attributes.value(QStringLiteral("albumName")).toString(), album) >= 5.0
-                && matchArtist(attributes.value(QStringLiteral("artistName")).toString(), artist) > 0.0)
+                && NameMatch::artist(attributes.value(QStringLiteral("artistName")).toString(), artist) > 0.0)
                 add(albumIdFromUrl(attributes.value(QStringLiteral("url")).toString()));
         }
     } else {
@@ -1255,7 +1208,7 @@ QJsonObject albumAttributes(const QString &albumId, int *status, const Cancelled
 bool sameAlbum(const QJsonObject &attributes, const QString &album, const QString &artist)
 {
     return (album.isEmpty() || matchTitle(attributes.value(QStringLiteral("name")).toString(), album) >= 5.0)
-        && (artist.isEmpty() || matchArtist(attributes.value(QStringLiteral("artistName")).toString(), artist) > 0.0);
+        && (artist.isEmpty() || NameMatch::artist(attributes.value(QStringLiteral("artistName")).toString(), artist) > 0.0);
 }
 
 QByteArray download(const QUrl &url, int maxBytes, const Cancelled &cancelled)

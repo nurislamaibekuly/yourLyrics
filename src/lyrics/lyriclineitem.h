@@ -29,6 +29,8 @@ class LyricLineItem : public QQuickItem
     Q_PROPERTY(qreal padding READ padding WRITE setPadding NOTIFY layoutChanged)
     // Width of the karaoke fill's soft edge in px; <= 0 derives it from the row height
     Q_PROPERTY(qreal fillFeather READ fillFeather WRITE setFillFeather NOTIFY layoutChanged)
+    // Every row in the middle of the line width; goes before rightAligned.
+    Q_PROPERTY(bool centered READ centered WRITE setCentered NOTIFY layoutChanged)
     Q_PROPERTY(bool rightAligned READ rightAligned WRITE setRightAligned NOTIFY layoutChanged)
     Q_PROPERTY(bool backgroundLine READ backgroundLine WRITE setBackgroundLine NOTIFY layoutChanged)
     Q_PROPERTY(qreal dpr READ dpr WRITE setDpr NOTIFY layoutChanged)
@@ -50,6 +52,8 @@ class LyricLineItem : public QQuickItem
     Q_PROPERTY(bool tvMotion READ tvMotion WRITE setTvMotion NOTIFY layoutChanged)
     Q_PROPERTY(qreal pointScale READ pointScale WRITE setPointScale NOTIFY layoutChanged)
     Q_PROPERTY(bool animateMotion READ animateMotion WRITE setAnimateMotion NOTIFY animateMotionChanged)
+    // Lights the line up all at once, though its words have times of their own.
+    Q_PROPERTY(bool wholeLine READ wholeLine WRITE setWholeLine NOTIFY wholeLineChanged)
     Q_PROPERTY(bool animatePronunciation READ animatePronunciation WRITE setAnimatePronunciation NOTIFY animatePronunciationChanged)
     Q_PROPERTY(bool wordPronunciationActive READ wordPronunciationActive NOTIFY wordPronunciationActiveChanged)
 
@@ -88,6 +92,8 @@ public:
     qreal fillFeather() const { return m_fillFeather; }
     void setFillFeather(qreal f);
 
+    bool centered() const { return m_centered; }
+    void setCentered(bool c);
     bool rightAligned() const { return m_rightAligned; }
     void setRightAligned(bool r);
 
@@ -133,6 +139,9 @@ public:
     bool animateMotion() const { return m_animateMotion; }
     void setAnimateMotion(bool a);
 
+    bool wholeLine() const { return m_wholeLine; }
+    void setWholeLine(bool whole);
+
     bool animatePronunciation() const { return m_animatePronunciation; }
     void setAnimatePronunciation(bool a);
 
@@ -165,6 +174,7 @@ signals:
     void pronunciationAlphaChanged();
     void animateMotionChanged();
     void animatePronunciationChanged();
+    void wholeLineChanged();
     void wordPronunciationActiveChanged();
 
 protected:
@@ -281,6 +291,7 @@ private:
     bool m_tvMotion = false;
     qreal m_pointScale = 1.0;
     bool m_animatePronunciation = false;
+    bool m_wholeLine = false;
     bool m_hasWordPronunciation = false;
     double m_pronBaselineInRow = 0.0;
     double m_pronFontSize = 0.0;
@@ -296,6 +307,7 @@ private:
     qreal m_padding = 20.0;
     qreal m_fillFeather = 0.0;
     bool m_rightAligned = false;
+    bool m_centered = false;
     bool m_backgroundLine = false;
     qreal m_dpr = 2.0;
 

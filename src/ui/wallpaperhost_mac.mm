@@ -32,6 +32,14 @@ bool wallpaperMacCovered(QWindow *window)
     return win && !(win.occlusionState & NSWindowOcclusionStateVisible);
 }
 
+void keepMacWindowSquare(QWindow *window)
+{
+    // Other platform plugins don't hand out an NSView.
+    if (QGuiApplication::platformName() != QLatin1String("cocoa")) return;
+    NSView *view = reinterpret_cast<NSView *>(window->winId());
+    view.window.contentAspectRatio = NSMakeSize(1, 1);
+}
+
 void refreshMacWindowShadow(QWindow *window)
 {
     if (window && window->handle())

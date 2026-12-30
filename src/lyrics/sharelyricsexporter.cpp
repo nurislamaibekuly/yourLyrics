@@ -648,59 +648,62 @@ void ShareLyricsExporter::copyImage(QQuickItem *backdropItem,
                                     const QString &arabicFontFamily)
 {
     grabBackdropAndRun(backdropItem, [this, lines, title, artist, fontFamily, arabicFontFamily](const QImage &snap) {
-        const QImage card = renderCard(snap, lines, title, artist, fontFamily, arabicFontFamily);
-        if (card.isNull()) {
-            emit copyFinished(false);
-            return;
-        }
-#if defined(Q_OS_ANDROID)
-        const QString defaultName = sanitizeFilename(title, artist);
-        const QJniObject ctx = QNativeInterface::QAndroidApplication::context();
-        auto *worker = QThread::create([this, card, defaultName, ctx]() {
-            QByteArray pngBytes;
-            QBuffer buf(&pngBytes);
-            buf.open(QIODevice::WriteOnly);
-            const bool encoded = card.save(&buf, "PNG");
-            bool ok = false;
-            if (encoded && !pngBytes.isEmpty() && ctx.isValid()) {
-                QJniEnvironment env;
-                jbyteArray arr = env->NewByteArray(static_cast<jsize>(pngBytes.size()));
-                if (arr) {
-                    env->SetByteArrayRegion(arr, 0, static_cast<jsize>(pngBytes.size()),
-                                            reinterpret_cast<const jbyte *>(pngBytes.constData()));
-                    QJniObject jName = QJniObject::fromString(defaultName);
-                    ok = QJniObject::callStaticMethod<jboolean>(
-                        "com/nurislamaibekuly/yourlyrics/ShareImageHelper",
-                        "copyImageToClipboard",
-                        "(Landroid/content/Context;[BLjava/lang/String;)Z",
-                        ctx.object(), arr, jName.object<jstring>());
-                    env->DeleteLocalRef(arr);
-                }
-            }
-            QMetaObject::invokeMethod(this, [this, ok]() {
-                emit copyFinished(ok);
-            }, Qt::QueuedConnection);
-        });
-        connect(worker, &QThread::finished, worker, &QObject::deleteLater);
-        worker->start();
-#else
-        if (QClipboard *cb = QGuiApplication::clipboard()) {
-            QByteArray pngBytes;
-            QBuffer buf(&pngBytes);
-            buf.open(QIODevice::WriteOnly);
-            card.save(&buf, "PNG");
-
-            auto *mime = new QMimeData();
-            mime->setImageData(card);
-            if (!pngBytes.isEmpty())
-                mime->setData(QStringLiteral("image/png"), pngBytes);
-            cb->setMimeData(mime);
-            emit copyFinished(true);
-            return;
-        }
-        emit copyFinished(false);
-#endif
+        copyCard(renderCard(snap, lines, title, artist, fontFamily, arabicFontFamily), sanitizeFilename(title, artist));
     });
+}
+
+void ShareLyricsExporter::copyCard(const QImage &card, [[maybe_unused]] const QString &defaultName)
+{
+    if (card.isNull()) {
+        emit copyFinished(false);
+        return;
+    }
+#if defined(Q_OS_ANDROID)
+    const QJniObject ctx = QNativeInterface::QAndroidApplication::context();
+    auto *worker = QThread::create([this, card, defaultName, ctx]() {
+        QByteArray pngBytes;
+        QBuffer buf(&pngBytes);
+        buf.open(QIODevice::WriteOnly);
+        const bool encoded = card.save(&buf, "PNG");
+        bool ok = false;
+        if (encoded && !pngBytes.isEmpty() && ctx.isValid()) {
+            QJniEnvironment env;
+            jbyteArray arr = env->NewByteArray(static_cast<jsize>(pngBytes.size()));
+            if (arr) {
+                env->SetByteArrayRegion(arr, 0, static_cast<jsize>(pngBytes.size()),
+                                        reinterpret_cast<const jbyte *>(pngBytes.constData()));
+                QJniObject jName = QJniObject::fromString(defaultName);
+                ok = QJniObject::callStaticMethod<jboolean>(
+                    "com/nurislamaibekuly/yourlyrics/ShareImageHelper",
+                    "copyImageToClipboard",
+                    "(Landroid/content/Context;[BLjava/lang/String;)Z",
+                    ctx.object(), arr, jName.object<jstring>());
+                env->DeleteLocalRef(arr);
+            }
+        }
+        QMetaObject::invokeMethod(this, [this, ok]() {
+            emit copyFinished(ok);
+        }, Qt::QueuedConnection);
+    });
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->start();
+#else
+    if (QClipboard *cb = QGuiApplication::clipboard()) {
+        QByteArray pngBytes;
+        QBuffer buf(&pngBytes);
+        buf.open(QIODevice::WriteOnly);
+        card.save(&buf, "PNG");
+
+        auto *mime = new QMimeData();
+        mime->setImageData(card);
+        if (!pngBytes.isEmpty())
+            mime->setData(QStringLiteral("image/png"), pngBytes);
+        cb->setMimeData(mime);
+        emit copyFinished(true);
+        return;
+    }
+    emit copyFinished(false);
+#endif
 }
 
 void ShareLyricsExporter::saveImage(QQuickItem *backdropItem,
@@ -711,108 +714,110 @@ void ShareLyricsExporter::saveImage(QQuickItem *backdropItem,
                                     const QString &arabicFontFamily)
 {
     grabBackdropAndRun(backdropItem, [this, lines, title, artist, fontFamily, arabicFontFamily](const QImage &snap) {
-        const QImage card = renderCard(snap, lines, title, artist, fontFamily, arabicFontFamily);
-        if (card.isNull()) {
-            emit saveFinished(false, false, QStringLiteral("Could not create the image. Try again."));
+        saveCard(renderCard(snap, lines, title, artist, fontFamily, arabicFontFamily), sanitizeFilename(title, artist));
+    });
+}
+
+void ShareLyricsExporter::saveCard(const QImage &card, const QString &defaultName)
+{
+    if (card.isNull()) {
+        emit saveFinished(false, false, QStringLiteral("Could not create the image. Try again."));
+        return;
+    }
+
+#if defined(Q_OS_ANDROID)
+    const QJniObject ctx = QNativeInterface::QAndroidApplication::context();
+    auto *worker = QThread::create([this, card, defaultName, ctx]() {
+        QByteArray pngBytes;
+        QBuffer buf(&pngBytes);
+        buf.open(QIODevice::WriteOnly);
+        const bool encoded = card.save(&buf, "PNG");
+        bool ok = false;
+        if (encoded && !pngBytes.isEmpty() && ctx.isValid()) {
+            QJniEnvironment env;
+            jbyteArray arr = env->NewByteArray(static_cast<jsize>(pngBytes.size()));
+            if (arr) {
+                env->SetByteArrayRegion(arr, 0, static_cast<jsize>(pngBytes.size()),
+                                        reinterpret_cast<const jbyte *>(pngBytes.constData()));
+                QJniObject jName = QJniObject::fromString(defaultName);
+                ok = QJniObject::callStaticMethod<jboolean>(
+                    "com/nurislamaibekuly/yourlyrics/ShareImageHelper",
+                    "saveImageToGallery",
+                    "(Landroid/content/Context;[BLjava/lang/String;)Z",
+                    ctx.object(), arr, jName.object<jstring>());
+                env->DeleteLocalRef(arr);
+            }
+        }
+        QMetaObject::invokeMethod(this, [this, ok]() {
+            if (ok)
+                emit saveFinished(true, false, QStringLiteral("Saved to Pictures/yourLyrics"));
+            else
+                emit saveFinished(false, false, QStringLiteral("Could not save the image."));
+        }, Qt::QueuedConnection);
+    });
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->start();
+#else
+    auto *worker = QThread::create([this, card, defaultName]() {
+        QString savePath;
+        QString escapedName = defaultName;
+        escapedName.replace(QLatin1Char('\\'), QStringLiteral("\\\\"))
+                   .replace(QLatin1Char('"'), QStringLiteral("\\\""));
+
+#if defined(Q_OS_MACOS)
+        QProcess proc;
+        const QString script = QStringLiteral(
+            "POSIX path of (choose file name with prompt \"Save Lyrics Card\" default name \"%1\")")
+            .arg(escapedName);
+        proc.start(QStringLiteral("/usr/bin/osascript"), {QStringLiteral("-e"), script});
+        if (proc.waitForFinished(120000) && proc.exitCode() == 0)
+            savePath = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
+#elif defined(Q_OS_WIN)
+        QProcess proc;
+        const QString ps = QStringLiteral(
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "$d = New-Object System.Windows.Forms.SaveFileDialog; "
+            "$d.Filter = 'PNG Image (*.png)|*.png'; "
+            "$d.FileName = '%1'; "
+            "if ($d.ShowDialog() -eq 'OK') { Write-Output $d.FileName }")
+            .arg(QString(defaultName).replace(QLatin1Char('\''), QStringLiteral("''")));
+        proc.start(QStringLiteral("powershell"),
+                   {QStringLiteral("-NoProfile"), QStringLiteral("-STA"), QStringLiteral("-Command"), ps});
+        if (proc.waitForFinished(120000) && proc.exitCode() == 0)
+            savePath = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
+#else
+        QProcess proc;
+        const QString defaultPath = QDir(QStandardPaths::writableLocation(QStandardPaths::PicturesLocation))
+            .filePath(defaultName);
+        proc.start(QStringLiteral("zenity"),
+                   {QStringLiteral("--file-selection"), QStringLiteral("--save"),
+                    QStringLiteral("--confirm-overwrite"),
+                    QStringLiteral("--filename=") + defaultPath,
+                    QStringLiteral("--file-filter=PNG images | *.png")});
+        if (proc.waitForFinished(120000) && proc.exitCode() == 0)
+            savePath = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
+#endif
+
+        if (savePath.isEmpty()) {
+            QMetaObject::invokeMethod(this, [this]() {
+                emit saveFinished(false, true, QString());
+            }, Qt::QueuedConnection);
             return;
         }
 
-        const QString defaultName = sanitizeFilename(title, artist);
+        if (!savePath.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive))
+            savePath += QStringLiteral(".png");
 
-#if defined(Q_OS_ANDROID)
-        const QJniObject ctx = QNativeInterface::QAndroidApplication::context();
-        auto *worker = QThread::create([this, card, defaultName, ctx]() {
-            QByteArray pngBytes;
-            QBuffer buf(&pngBytes);
-            buf.open(QIODevice::WriteOnly);
-            const bool encoded = card.save(&buf, "PNG");
-            bool ok = false;
-            if (encoded && !pngBytes.isEmpty() && ctx.isValid()) {
-                QJniEnvironment env;
-                jbyteArray arr = env->NewByteArray(static_cast<jsize>(pngBytes.size()));
-                if (arr) {
-                    env->SetByteArrayRegion(arr, 0, static_cast<jsize>(pngBytes.size()),
-                                            reinterpret_cast<const jbyte *>(pngBytes.constData()));
-                    QJniObject jName = QJniObject::fromString(defaultName);
-                    ok = QJniObject::callStaticMethod<jboolean>(
-                        "com/nurislamaibekuly/yourlyrics/ShareImageHelper",
-                        "saveImageToGallery",
-                        "(Landroid/content/Context;[BLjava/lang/String;)Z",
-                        ctx.object(), arr, jName.object<jstring>());
-                    env->DeleteLocalRef(arr);
-                }
-            }
-            QMetaObject::invokeMethod(this, [this, ok]() {
-                if (ok)
-                    emit saveFinished(true, false, QStringLiteral("Saved to Pictures/yourLyrics"));
-                else
-                    emit saveFinished(false, false, QStringLiteral("Could not save the image."));
-            }, Qt::QueuedConnection);
-        });
-        connect(worker, &QThread::finished, worker, &QObject::deleteLater);
-        worker->start();
-#else
-        auto *worker = QThread::create([this, card, defaultName]() {
-            QString savePath;
-            QString escapedName = defaultName;
-            escapedName.replace(QLatin1Char('\\'), QStringLiteral("\\\\"))
-                       .replace(QLatin1Char('"'), QStringLiteral("\\\""));
-
-#if defined(Q_OS_MACOS)
-            QProcess proc;
-            const QString script = QStringLiteral(
-                "POSIX path of (choose file name with prompt \"Save Lyrics Card\" default name \"%1\")")
-                .arg(escapedName);
-            proc.start(QStringLiteral("/usr/bin/osascript"), {QStringLiteral("-e"), script});
-            if (proc.waitForFinished(120000) && proc.exitCode() == 0)
-                savePath = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
-#elif defined(Q_OS_WIN)
-            QProcess proc;
-            const QString ps = QStringLiteral(
-                "Add-Type -AssemblyName System.Windows.Forms; "
-                "$d = New-Object System.Windows.Forms.SaveFileDialog; "
-                "$d.Filter = 'PNG Image (*.png)|*.png'; "
-                "$d.FileName = '%1'; "
-                "if ($d.ShowDialog() -eq 'OK') { Write-Output $d.FileName }")
-                .arg(QString(defaultName).replace(QLatin1Char('\''), QStringLiteral("''")));
-            proc.start(QStringLiteral("powershell"),
-                       {QStringLiteral("-NoProfile"), QStringLiteral("-STA"), QStringLiteral("-Command"), ps});
-            if (proc.waitForFinished(120000) && proc.exitCode() == 0)
-                savePath = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
-#else
-            QProcess proc;
-            const QString defaultPath = QDir(QStandardPaths::writableLocation(QStandardPaths::PicturesLocation))
-                .filePath(defaultName);
-            proc.start(QStringLiteral("zenity"),
-                       {QStringLiteral("--file-selection"), QStringLiteral("--save"),
-                        QStringLiteral("--confirm-overwrite"),
-                        QStringLiteral("--filename=") + defaultPath,
-                        QStringLiteral("--file-filter=PNG images | *.png")});
-            if (proc.waitForFinished(120000) && proc.exitCode() == 0)
-                savePath = QString::fromUtf8(proc.readAllStandardOutput()).trimmed();
-#endif
-
-            if (savePath.isEmpty()) {
-                QMetaObject::invokeMethod(this, [this]() {
-                    emit saveFinished(false, true, QString());
-                }, Qt::QueuedConnection);
-                return;
-            }
-
-            if (!savePath.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive))
-                savePath += QStringLiteral(".png");
-
-            const bool saved = card.save(savePath, "PNG");
-            const QString fileName = QFileInfo(savePath).fileName();
-            QMetaObject::invokeMethod(this, [this, saved, fileName]() {
-                if (saved)
-                    emit saveFinished(true, false, QStringLiteral("Saved %1").arg(fileName));
-                else
-                    emit saveFinished(false, false, QStringLiteral("Could not create the image. Try again."));
-            }, Qt::QueuedConnection);
-        });
-        connect(worker, &QThread::finished, worker, &QObject::deleteLater);
-        worker->start();
-#endif
+        const bool saved = card.save(savePath, "PNG");
+        const QString fileName = QFileInfo(savePath).fileName();
+        QMetaObject::invokeMethod(this, [this, saved, fileName]() {
+            if (saved)
+                emit saveFinished(true, false, QStringLiteral("Saved %1").arg(fileName));
+            else
+                emit saveFinished(false, false, QStringLiteral("Could not create the image. Try again."));
+        }, Qt::QueuedConnection);
     });
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->start();
+#endif
 }

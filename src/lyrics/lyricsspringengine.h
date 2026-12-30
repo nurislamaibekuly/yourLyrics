@@ -24,7 +24,7 @@ class LyricsSpringEngine : public QObject
     Q_PROPERTY(bool scrolling READ scrolling NOTIFY scrollingChanged)
     Q_PROPERTY(int browseIndex READ browseIndex NOTIFY browseIndexChanged)
     Q_PROPERTY(bool lineBlur READ lineBlur WRITE setLineBlur NOTIFY lineBlurChanged)
-    // "iOS 27" blurs inactive lines up to a 10 px radius instead of 6.
+    // "iOS 27" blurs lines below by 2, 3, then 4 px, and lines above by 3 px.
     Q_PROPERTY(bool iosMotion READ iosMotion WRITE setIosMotion NOTIFY iosMotionChanged)
     Q_PROPERTY(bool lineScale READ lineScale WRITE setLineScale NOTIFY lineScaleChanged)
     Q_PROPERTY(bool enhancedLineContrast READ enhancedLineContrast WRITE setEnhancedLineContrast NOTIFY enhancedLineContrastChanged)
@@ -32,6 +32,8 @@ class LyricsSpringEngine : public QObject
     Q_PROPERTY(bool fadeCompletedLines READ fadeCompletedLines WRITE setFadeCompletedLines NOTIFY fadeCompletedLinesChanged)
     Q_PROPERTY(bool accelerateFill READ accelerateFill WRITE setAccelerateFill NOTIFY accelerateFillChanged)
     Q_PROPERTY(bool tvMotion READ tvMotion WRITE setTvMotion NOTIFY tvMotionChanged)
+    // Music on macOS 15: the whole list scrolls on one curve, timed by the gap between two lines.
+    Q_PROPERTY(bool oldMacMotion READ oldMacMotion WRITE setOldMacMotion NOTIFY oldMacMotionChanged)
     Q_PROPERTY(double lineDelay READ lineDelay WRITE setLineDelay NOTIFY lineDelayChanged)
     Q_PROPERTY(bool interludeActive READ interludeActive NOTIFY interludeChanged)
     Q_PROPERTY(qreal interludeY READ interludeY NOTIFY interludeChanged)
@@ -55,8 +57,15 @@ public:
     bool iosMotion() const { return m_iosMotion; }
     bool tvMotion() const { return m_tvMotion; }
     void setTvMotion(bool tv);
+    bool oldMacMotion() const { return m_oldMacMotion; }
+    void setOldMacMotion(bool old);
     // The next jump comes from a tapped line, which scrolls with a spring of its own.
     Q_INVOKABLE void tapLine() { m_tapPending = true; }
+    // A finger's drag: past either end it follows less and less, as an iOS list does.
+    // True while it is past an end.
+    Q_INVOKABLE bool touchScroll(qreal deltaY);
+    // The finger is gone: spring back from past an end.
+    Q_INVOKABLE void releaseScroll();
     void setIosMotion(bool ios);
     bool lineScale() const { return m_lineScale; }
     bool enhancedLineContrast() const { return m_enhancedLineContrast; }
@@ -129,6 +138,7 @@ signals:
     void accelerateFillChanged();
     void lineDelayChanged();
     void tvMotionChanged();
+    void oldMacMotionChanged();
     void interludeChanged();
 
 private:
@@ -139,6 +149,7 @@ private:
         double time = 0.0;
         double end = -1.0;
         double vocalEnd = -1.0;
+        double vocalStart = -1.0;
         bool hasWords = false;
         bool isBackground = false;
         bool isCredit = false;
@@ -226,11 +237,19 @@ private:
 
     void rebuildTimeline();
     double tvChangeTime(int index) const;
+    void planOldMacMoves();
+    double oldMacMoveTime(double position, bool seek) const;
     void syncBackgroundTargets(bool seek, bool initial);
     void syncBackgroundLayout(bool retarget);
     void renderBackgroundState(int index, LineState &st, double position, double dt, bool playing, bool force);
     AccelWindow fillAccelerationWindowFor(int index) const;
     SpringParams dynamicLineSpring(int activeIndex, int interludeIndex, bool seek) const;
+    bool singsOverNext(int index) const;
+    double leadEnd(int index) const;
+    double moveEnd(int index) const;
+    int spentLineIn(const QVector<int> &actives, double position) const;
+    // The iOS and tvOS lyric styles change lines and answer taps as Apple Music does.
+    bool macMotion() const { return !m_iosMotion && !m_tvMotion; }
     QVector<int> activeIndicesAt(const QVector<double> &starts, const QVector<double> &ends, double position) const;
     int interludeAt(double position) const;
     void updateTargets(double position, bool seek, bool initial, bool preserveDelay, bool holdView, bool scrollingMode, bool allowStagger = true, bool dotsChanged = false);
@@ -244,6 +263,7 @@ private:
     double targetWordOpacityForLine(int index) const;
     double targetScaleForLine(int index) const;
     bool isLineActive(int index) const;
+    int firstLit() const;
     bool isLineCompleted(int index, double position) const;
     void syncCompletedLines(double position, bool animate);
 
@@ -255,6 +275,11 @@ private:
     QVector<double> m_sungEnds;
     QVector<double> m_effectiveStarts;
     QVector<double> m_focusEnds;
+    // Music on macOS 15: when the scroll to a line starts and when it is done, and how long the
+    // quiet before a line lasts once it is long enough for the line above to go dark.
+    QVector<double> m_moveStarts;
+    QVector<double> m_moveEnds;
+    QVector<double> m_quietBefore;
     QVector<InterludeGap> m_interludes;
     QHash<int, double> m_fillTails;
 
@@ -273,7 +298,11 @@ private:
     bool m_lineBlur = true;
     bool m_iosMotion = false;
     bool m_tvMotion = false;
+    bool m_oldMacMotion = false;
+    int m_spentIndex = -1; // its background vocal still sounds, the line itself is done
     bool m_tapPending = false;
+    bool m_touching = false;
+    double m_touchOffset = 0.0; // where the finger has asked for, past the ends too
     bool m_tapScroll = false;
     bool m_lineScale = false;
     bool m_enhancedLineContrast = true;

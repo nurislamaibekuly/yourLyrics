@@ -147,6 +147,22 @@ Window {
         }
     }
 
+    // The saved looks, in place of the player's menu.
+    function lookItems() {
+        const current = appSettings.currentLook
+        const items = appSettings.looks.map(function (look) {
+            return {
+                label: look.name,
+                symbol: "qrc:/icons/sym-looks.png",
+                checked: look.id === current,
+                onSelect: function () { appSettings.applyLook(look.id) }
+            }
+        })
+        if (current.length === 0)
+            items.push({ label: "Save this look", symbol: "qrc:/icons/sym-plus.png", onSelect: function () { settingsSheet.saveLook() } })
+        return items
+    }
+
     function sourceItems() {
         const chosen = playerBackend.chosenSource
         const pick = function (id) { return function () { playerBackend.chooseSource(id) } }
@@ -288,7 +304,7 @@ Window {
     }
     property bool pinned: appSettings.pinned
     property string uiTheme: appSettings.uiTheme // "dark" | "light"
-    property string uiStyle: appSettings.uiStyle // "auto" | "macos" | "ios" | "ipados" | "tvos"
+    property string uiStyle: appSettings.uiStyle // "auto" | "macos" | "macos_old" | "ios" | "ipados" | "tvos"
     readonly property bool isLandscape: width > height
     readonly property real uiScale: appSettings.uiScale
     readonly property real uiWidth: width / uiScale
@@ -321,7 +337,7 @@ Window {
     property real helloRevealProgress: 1
     property bool helloDeferredUpdateCheck: false
     readonly property string helloInitialUiStyle: {
-        const styles = ["macos", "tvos", "ios", "ipados"]
+        const styles = ["macos", "macos_old", "tvos", "ios", "ipados"]
         if (styles.indexOf(uiStyle) >= 0) return uiStyle
         if (effectiveUiStyle === "phone_landscape") return "ios"
         return styles.indexOf(effectiveUiStyle) >= 0 ? effectiveUiStyle : "macos"
@@ -367,6 +383,8 @@ Window {
             updateSheet.back()
         else if (shareLyricsSheet.isOpen)
             shareLyricsSheet.dismiss(0)
+        else if (recapSheet.isOpen)
+            recapSheet.dismiss(0)
         else if (settingsSheet.isOpen)
             settingsSheet.back()
         else if (lyricsSheet.isOpen)
@@ -378,7 +396,7 @@ Window {
 
     function navigatePlayer(key, accept, repeat) {
         const tvStyle = effectiveUiStyle === "tvos"
-        const lyricsAvailable = tvStyle || effectiveUiStyle === "macos" || effectiveUiStyle === "ipados"
+        const lyricsAvailable = tvStyle || effectiveUiStyle === "macos" || oldMacStyle || effectiveUiStyle === "ipados"
         if (remotePlayerTarget === "singLevel") {
             navigateSingLevel(key, accept, repeat)
             return
@@ -511,21 +529,48 @@ Window {
         settingsSheet.progress,
         lyricsSheet.progress,
         updateSheet.progress,
+        recapSheet.progress,
         shareLyricsSheet.progress
     )
     readonly property bool anySheetOpen: settingsSheet.sheetState !== "closed"
         || lyricsSheet.sheetState !== "closed"
         || updateSheet.sheetState !== "closed"
         || shareLyricsSheet.sheetState !== "closed"
+        || recapSheet.sheetState !== "closed"
     property bool controlsIdle: false
     readonly property bool iosControlsIdle: controlsIdle && effectiveUiStyle === "ios"
+    readonly property bool landscapeIdle: controlsIdle && effectiveUiStyle === "phone_landscape"
     readonly property bool tvosControlsIdle: controlsIdle && effectiveUiStyle === "tvos"
-    readonly property bool immersiveIdle: controlsIdle && playerColumn.bleedArtwork
+    // macOS 15: the buttons come with the pointer and leave 3 s after it stops.
+    readonly property bool oldMacStyle: effectiveUiStyle === "macos_old"
+    readonly property bool oldMacIdle: controlsIdle && oldMacStyle
+    // It has no buttons around the window, so what those do is in the menu.
+    readonly property var oldMacMenuItems: {
+        if (!oldMacStyle)
+            return []
+        const items = []
+        if (hasTtmlPronunciation)
+            items.push({ label: showPronunciation ? "Hide pronunciation" : "Show pronunciation",
+                         symbol: "qrc:/icons/sym-pronounce.png",
+                         onSelect: function () { mainWindow.showPronunciation = !mainWindow.showPronunciation } })
+        if (hasTtmlTranslation)
+            items.push({ label: showTranslation ? "Hide translation" : "Show translation",
+                         symbol: "qrc:/icons/translation.svg",
+                         onSelect: function () { mainWindow.showTranslation = !mainWindow.showTranslation } })
+        if (singMode.available && appSettings.singButton)
+            items.push({ label: singMode.enabled ? "Stop singing" : "Sing",
+                         symbol: "qrc:/icons/sf-music-mic.png",
+                         onSelect: function () { singControl.toggled(!singMode.enabled) } })
+        return items
+    }
+    // The macOS 15 player keeps its title and progress bar.
+    readonly property bool immersiveIdle: controlsIdle && playerColumn.bleedArtwork && !oldMacStyle
     // Without lyrics the AirPlay icon (in the volume pill on macOS) goes away with any artwork.
     readonly property bool airplayIdle: controlsIdle && (effectiveUiStyle === "ipados" || effectiveUiStyle === "macos")
     // Immersive artwork on its own hides everything else too, except while paused.
-    readonly property bool controlsIdleEligible: ((effectiveUiStyle === "ios" && lyricsVisible)
+    readonly property bool controlsIdleEligible: (((effectiveUiStyle === "ios" || effectiveUiStyle === "phone_landscape") && lyricsVisible)
         || effectiveUiStyle === "tvos"
+        || (oldMacStyle && !miniPlayer && !helloMounted)
         || ((effectiveUiStyle === "ipados" || effectiveUiStyle === "macos") && !lyricsVisible && playerBackend.playing && !miniPlayer && !helloMounted))
         && !appMenuView.isOpen
         && !anySheetOpen
@@ -553,7 +598,7 @@ Window {
 
     Timer {
         id: controlsIdleTimer
-        interval: 2500
+        interval: mainWindow.oldMacStyle ? 3000 : 2500
         running: mainWindow.controlsIdleEligible && !mainWindow.controlsIdle && !mainWindow.helloActive
         onTriggered: {
             // Still holding a slider.
@@ -619,7 +664,6 @@ Window {
         ambientTimer.rearm()
     }
     // A new song or a sheet from elsewhere must not leave it open over a hidden window.
-    onMiniPlayerChanged: if (miniPlayer) ambientOpen = false
     Timer {
         id: ambientTimer
         readonly property bool wanted: appSettings.ambientMinutes > 0 && mainWindow.ambientAllowed
@@ -864,6 +908,7 @@ Window {
 
     // Mini player (desktop): swaps the main window for a small always-on-top one.
     property bool miniPlayer: false
+    onMiniPlayerChanged: if (miniPlayer) ambientOpen = false
     function setMiniPlayer(on) {
         if (on === miniPlayer || isAndroid)
             return
@@ -885,6 +930,8 @@ Window {
     Loader {
         active: mainWindow.miniPlayer
         sourceComponent: MiniPlayer {
+            id: miniWindow
+            Component.onCompleted: place(mainWindow)
             nowPlaying: playerBackend
             theme: appTheme
             visible: true
@@ -893,6 +940,9 @@ Window {
             explicit: mainWindow.explicitSong
             lyricsAvailable: mainWindow.lyricsAvailable
             onExpandRequested: Qt.callLater(mainWindow.setMiniPlayer, false)
+            onSourcesRequested: function (anchor) {
+                mainWindow.whenSourcesReady(function () { miniWindow.showMenu(anchor, mainWindow.sourceItems()) })
+            }
         }
     }
 
@@ -1056,6 +1106,8 @@ Window {
                     appMenuView.navigate(event.key, accept && !event.isAutoRepeat)
                 } else if (updateSheet.isOpen) {
                     updateSheet.navigate(event.key, accept, event.isAutoRepeat)
+                } else if (recapSheet.isOpen) {
+                    recapSheet.navigate(event.key, accept, event.isAutoRepeat)
                 } else if (settingsSheet.isOpen) {
                     settingsSheet.navigate(event.key, accept, event.isAutoRepeat)
                 } else if (lyricsSheet.isOpen) {
@@ -1184,6 +1236,8 @@ Window {
                             controlsShown: !mainWindow.tvosControlsIdle
                             forcePortrait: mainWindow.effectiveUiStyle === "ios"
                             nowPlaying: playerBackend
+                            // The mini player's backdrop takes the beat over, at full strength.
+                            drivesLoudness: !mainWindow.miniPlayer
                             lyricsVisible: mainWindow.lyricsVisible
                             theme: appTheme
                             animatedFrame: animatedArtProvider ? animatedArtProvider.frameUrl : ""
@@ -1271,8 +1325,14 @@ Window {
                         uiStyle: mainWindow.effectiveUiStyle
                         lyricsVisible: mainWindow.lyricsVisible
                         iosControlsIdle: mainWindow.iosControlsIdle
+                        phoneIdle: mainWindow.landscapeIdle
                         tvosControlsIdle: mainWindow.tvosControlsIdle
                         immersiveIdle: mainWindow.immersiveIdle
+                        oldMacIdle: mainWindow.oldMacIdle
+                        lyricsAvailable: mainWindow.lyricsAvailable
+                        menuExtras: [
+                            { label: "Looks", symbol: "qrc:/icons/sym-looks.png", stay: true, onSelect: function () { appMenuView.replaceItems(mainWindow.lookItems(), {}) } }
+                        ].concat(mainWindow.oldMacMenuItems)
                         menuFocused: mainWindow.showPlayerRemoteFocus && mainWindow.remotePlayerTarget === "menu"
                         progressFocused: mainWindow.showPlayerRemoteFocus && mainWindow.remotePlayerTarget === "progress"
                             && mainWindow.effectiveUiStyle === "tvos"
@@ -1298,17 +1358,23 @@ Window {
                         readonly property real iosHeaderBottom: mainWindow.uiHeight * 0.08 + iosCluster * 0.174 + 16
                         uiStyle: mainWindow.effectiveUiStyle
                         controlsIdle: mainWindow.controlsIdle
+                        // The lower fade moves with the controls.
+                        idleProgress: uiStyle === "ios" || uiStyle === "phone_landscape" ? 1 - playerColumn.iosSettled : -1
+                        phoneUnit: playerColumn.phoneUnit
+                        phoneAnchor: playerColumn.phoneLyricsAnchor
                         x: {
                             if (uiStyle === "ios") return Math.round(iosInset)
                             if (uiStyle === "phone_landscape") return Math.round(playerColumn.phoneRightX)
                             if (uiStyle === "ipados") return Math.round(mainWindow.uiWidth * 0.485)
                             if (uiStyle === "tvos") return Math.round(mainWindow.uiWidth * 0.4375)
+                            if (uiStyle === "macos_old") return Math.round(mainWindow.uiWidth * 0.5 + 20)
                             return Math.round(mainWindow.uiWidth * 0.5 + appTheme.lyricsLeftInset)
                         }
                         y: {
                             if (uiStyle === "ios") return Math.round(iosHeaderBottom)
                             if (uiStyle === "phone_landscape") return Math.round(playerColumn.phoneLyricsTop)
                             if (uiStyle === "ipados" || uiStyle === "tvos") return 0
+                            if (uiStyle === "macos_old") return 54
                             return appTheme.titlebarHeight
                         }
                         width: {
@@ -1316,16 +1382,21 @@ Window {
                             if (uiStyle === "phone_landscape") return Math.round(playerColumn.phoneRightW)
                             if (uiStyle === "ipados") return Math.round(mainWindow.uiWidth * 0.44 - 16)
                             if (uiStyle === "tvos") return Math.round(mainWindow.uiWidth * 0.49)
+                            if (uiStyle === "macos_old") return Math.round(mainWindow.uiWidth * 0.5 - 20)
                             return Math.round(mainWindow.uiWidth * appTheme.lyricsWidthRatio)
                         }
                         height: {
                             if (uiStyle === "ios") return Math.max(140, Math.round(mainWindow.uiHeight - iosHeaderBottom))
                             if (uiStyle === "phone_landscape") return Math.round(playerColumn.phoneLyricsHeight)
                             if (uiStyle === "ipados" || uiStyle === "tvos") return mainWindow.uiHeight
-                            return mainWindow.uiHeight - appTheme.titlebarHeight
+                            return mainWindow.uiHeight - y
                         }
                         nowPlaying: playerBackend
                         theme: appTheme
+                        inputBottom: uiStyle === "ios" && !controlsIdle
+                            ? playerColumn.remoteProgressBar.y - 12 - y
+                            : uiStyle === "phone_landscape" && !controlsIdle
+                            ? playerColumn.phoneFooterTop - y : height
                         windowWidth: mainWindow.uiWidth
                         windowHeight: mainWindow.uiHeight
                         showPronunciation: mainWindow.showPronunciation
@@ -1418,7 +1489,7 @@ Window {
                         layer.effect: HelloRevealEffect { progress: mainWindow.playerReveal }
                         opacity: mainWindow.tvosControlsIdle || mainWindow.immersiveIdle ? 0.0 : 1.0
                         Behavior on opacity { NumberAnimation { duration: mainWindow.immersiveIdle ? 700 : 300; easing.type: Easing.InOutQuad } }
-                        visible: mainWindow.effectiveUiStyle !== "ios" && mainWindow.effectiveUiStyle !== "phone_landscape" && opacity > 0.001
+                        visible: mainWindow.effectiveUiStyle !== "ios" && mainWindow.effectiveUiStyle !== "phone_landscape" && !mainWindow.oldMacStyle && opacity > 0.001
                         enabled: !mainWindow.tvosControlsIdle && !mainWindow.immersiveIdle
                         uiStyle: mainWindow.effectiveUiStyle
                         x: {
@@ -1486,8 +1557,8 @@ Window {
                         readonly property string uiStyle: mainWindow.effectiveUiStyle
                         readonly property bool shown: singMode.available && appSettings.singButton
                             && !mainWindow.tvosControlsIdle
-                            && !mainWindow.helloActive && !(uiStyle === "ios" && mainWindow.iosControlsIdle)
-                            && !mainWindow.immersiveIdle
+                            && !mainWindow.helloActive && !mainWindow.iosControlsIdle && !mainWindow.landscapeIdle
+                            && !mainWindow.immersiveIdle && !mainWindow.oldMacStyle
                             && (mainWindow.lyricsVisible || singMode.enabled)
                         opacity: shown && !mainWindow.ambientOpen ? 1.0 : 0.0
                         Behavior on opacity { NumberAnimation { duration: 300; easing.type: Easing.InOutQuad } }
@@ -1510,12 +1581,12 @@ Window {
                         buttonSize: uiStyle === "ios" || uiStyle === "phone_landscape" ? 38 : lyricsPill.pillSize
                         anchorRight: uiStyle === "ios" ? playerColumn.iosInset + playerColumn.iosContentW
                             : uiStyle === "phone_landscape"
-                                // Beside the column, clear of the volume and the lyrics.
-                                ? Math.min(mainWindow.uiWidth - 10, playerColumn.phoneRightX + playerColumn.phoneRightW + 54)
+                                // Over the end of the lyrics, or beside the column, clear of the volume.
+                                ? mainWindow.lyricsVisible ? playerColumn.phoneRightX + playerColumn.phoneRightW : Math.min(mainWindow.uiWidth - 10, playerColumn.phoneRightX + playerColumn.phoneRightW + 54)
                             : uiStyle === "tvos" ? tvMenu.x - playerColumn.tvControlGap
                             : lyricsPill.x + lyricsPill.width
                         anchorBottom: uiStyle === "ios" ? playerColumn.remoteProgressBar.y - 24
-                            : uiStyle === "phone_landscape" ? playerColumn.phoneActionsY - 28
+                            : uiStyle === "phone_landscape" ? playerColumn.phoneFloatY + buttonSize / 2
                             : uiStyle === "tvos" ? tvMenu.y + tvMenu.height
                             : lyricsPill.y - 8
                         onToggled: function (on) {
@@ -1620,12 +1691,14 @@ Window {
                         translationAvailable: mainWindow.hasTtmlAnnotations
                         translationEnabled: mainWindow.showPronunciation || mainWindow.showTranslation
                         controlsIdle: mainWindow.iosControlsIdle
+                        shown: playerColumn.phoneControlsAlpha
+                        drop: phoneLandscape ? playerColumn.phoneFooterDrop : playerColumn.iosDrop
                         isAndroid: mainWindow.isAndroid
                         phoneLandscape: mainWindow.effectiveUiStyle === "phone_landscape"
                         barX: playerColumn.phoneRightX
                         barWidth: playerColumn.phoneRightW
                         barCenterY: playerColumn.phoneActionsY
-                        artworkSize: playerColumn.phoneArtSize
+                        phoneUnit: playerColumn.phoneUnit
                         progressTop: playerColumn.remoteProgressBar.y
                         windowWidth: mainWindow.uiWidth
                         windowHeight: mainWindow.uiHeight
@@ -1698,7 +1771,7 @@ Window {
                         id: idleShield
                         anchors.fill: parent
                         // With the player still on screen, the cursor and its clicks stay.
-                        visible: mainWindow.controlsIdle && (!mainWindow.airplayIdle || mainWindow.immersiveIdle)
+                        visible: mainWindow.controlsIdle && !mainWindow.oldMacStyle && (!mainWindow.airplayIdle || mainWindow.immersiveIdle)
                         enabled: visible
                         hoverEnabled: true
                         acceptedButtons: Qt.AllButtons
@@ -1747,7 +1820,20 @@ Window {
                         settingsSheet.dismiss(0)
                         updateSheet.present()
                     }
+                    onOpenRecapRequested: {
+                        settingsSheet.dismiss(0)
+                        recapSheet.present()
+                    }
                     z: 80
+                }
+
+                RecapSheet {
+                    id: recapSheet
+                    objectName: "recapSheet"
+                    theme: appTheme
+                    sheetTheme: mainWindow.uiTheme
+                    liquidGlass: mainWindow.liquidGlass
+                    z: 82
                 }
 
                 LyricsSheet {
@@ -1803,6 +1889,8 @@ Window {
                 nowPlaying: playerBackend
                 theme: appTheme
                 open: mainWindow.ambientOpen
+                showPronunciation: mainWindow.showPronunciation
+                showTranslation: mainWindow.showTranslation
                 coverRect: playerColumn.coverRect
                 coverCornered: playerColumn.coverCornered
                 onCloseRequested: mainWindow.closeAmbient()

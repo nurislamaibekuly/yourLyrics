@@ -17,29 +17,39 @@ Item {
     readonly property bool isPhoneLandscape: uiStyle === "phone_landscape"
     readonly property bool isCompactMobile: isIos || isPhoneLandscape
     readonly property bool isIpados: uiStyle === "ipados"
+    // macOS 15, in Apple's points: three buttons in the middle and the lyrics button at the end,
+    // all in plain see-through white.
+    readonly property bool isOldMac: uiStyle === "macos_old"
+    property bool lyricsVisible: true
+    property bool lyricsAvailable: true
+    signal toggleLyrics()
     readonly property real iosCluster: Math.min(windowWidth, 460)
+    // iPhone landscape: Apple's points, scaled to the window. 0 sizes by the artwork instead.
+    property real phoneUnit: 0
 
     readonly property real baseAuxSize: Math.max(theme.auxMinSize, windowHeight * theme.auxSizeRatio)
-    property real auxSize: isCompactMobile
+    property real auxSize: isOldMac ? 28 : isCompactMobile
         ? baseAuxSize
         : Math.min(baseAuxSize, Math.max(20, width * 0.14))
 
     readonly property real basePlayerSize: {
         if (isIos) return iosCluster * 0.135
+        if (isPhoneLandscape && phoneUnit > 0) return 64 * phoneUnit
         if (isPhoneLandscape) return Math.max(theme.clamp(38, windowHeight * 0.13, 54), artworkSize * 0.15)
         if (isIpados) return theme.clamp(40, windowHeight * 0.089, 78)
         return Math.max(theme.playerMinSize, windowHeight * theme.playerSizeRatio)
     }
     readonly property real maxFitPlayerSize: Math.max(24, (width - auxSize * 2.1 - 24) / (isIpados ? 3.15 : 3.0))
-    property real playerSize: isCompactMobile ? basePlayerSize : Math.min(basePlayerSize, maxFitPlayerSize)
+    property real playerSize: isOldMac ? 34 : isCompactMobile ? basePlayerSize : Math.min(basePlayerSize, maxFitPlayerSize)
 
     readonly property real basePlayButtonSize: {
         if (isIos) return iosCluster * 0.16
+        if (isPhoneLandscape && phoneUnit > 0) return 66 * phoneUnit
         if (isPhoneLandscape) return Math.max(theme.clamp(44, windowHeight * 0.155, 62), artworkSize * 0.175)
         if (isIpados) return theme.clamp(42, windowHeight * 0.08, 70)
         return basePlayerSize
     }
-    property real playButtonSize: isCompactMobile
+    property real playButtonSize: isOldMac ? 34 : isCompactMobile
         ? basePlayButtonSize
         : Math.min(basePlayButtonSize, isIpados ? playerSize * 1.15 : playerSize)
 
@@ -48,7 +58,7 @@ Item {
         if (isIpados) return Math.max(6, windowHeight * 0.03)
         return Math.max(12, windowHeight * 0.015)
     }
-    property real gap: isCompactMobile
+    property real gap: isOldMac ? 0.5 : isCompactMobile
         ? baseGap
         : Math.max(4, Math.min(baseGap, (width - auxSize * 2.1 - playerSize * 2 - playButtonSize) / 4))
 
@@ -130,6 +140,7 @@ Item {
         Timer { id: hideHighlight; interval: 200; onTriggered: button.highlighted = false }
         Rectangle {
             id: highlightCircle
+            visible: !root.isOldMac
             anchors.fill: parent
             radius: width / 2
             color: "#22ffffff"
@@ -172,53 +183,57 @@ Item {
                     easing: motionCurves.pressSpring
                 }
             }
+            opacity: root.isOldMac ? 0.55 : 1
             layer.enabled: true
             layer.smooth: true
-            layer.effect: ShaderEffect {
-                vertexShader: "qrc:/shaders/default_300es.vert.qsb"
-                fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
-            }
+            layer.textureSize: root.isOldMac
+                ? Qt.size(Math.ceil(width * 4), Math.ceil(height * 4)) : Qt.size(0, 0)
+            layer.effect: root.isOldMac ? null : plusLighter
             ToggleSymbol {
                 visible: button.toggle
-                source: "qrc:/icons/play.svg"
+                source: root.isOldMac ? "qrc:/icons/oldmac-play.svg" : "qrc:/icons/play.svg"
                 shown: !root.nowPlaying.playing
             }
             ToggleSymbol {
                 visible: button.toggle
-                source: "qrc:/icons/pause.svg"
+                source: root.isOldMac ? "qrc:/icons/oldmac-pause.svg" : "qrc:/icons/pause.svg"
                 shown: root.nowPlaying.playing
             }
             Item {
                 id: arrows
+                // Each arrow's share of the width, and where the first one starts.
+                readonly property real share: root.isOldMac ? 0.5 : 0.3125
+                readonly property real start: root.isOldMac ? 0 : 0.1875
+                readonly property string icon: root.isOldMac ? "qrc:/icons/oldmac-skip.svg" : "qrc:/icons/skip-arrow.svg"
                 anchors.fill: parent
                 visible: !button.toggle
                 transform: Scale { origin.x: arrows.width/2; xScale: button.backward ? -1 : 1 }
                 Image {
                     id: exitingLeft
-                    x: arrows.width*0.1875
+                    x: arrows.width*arrows.start
                     anchors.verticalCenter: parent.verticalCenter
-                    width: arrows.width*0.3125; height: arrows.height
-                    source: "qrc:/icons/skip-arrow.svg"
+                    width: arrows.width*arrows.share; height: arrows.height
+                    source: arrows.icon
                     fillMode: Image.PreserveAspectFit
                 }
                 Image {
                     id: exitingRight
                     x: arrows.width*0.5
                     anchors.verticalCenter: parent.verticalCenter
-                    width: arrows.width*0.3125; height: arrows.height
+                    width: arrows.width*arrows.share; height: arrows.height
                     transformOrigin: Item.Right
                     scale: 1; opacity: 1
-                    source: "qrc:/icons/skip-arrow.svg"
+                    source: arrows.icon
                     fillMode: Image.PreserveAspectFit
                 }
                 Image {
                     id: enteringLeft
-                    x: arrows.width*0.1875-width*0.375
+                    x: arrows.width*arrows.start-width*0.375
                     anchors.verticalCenter: parent.verticalCenter
-                    width: arrows.width*0.3125; height: arrows.height
+                    width: arrows.width*arrows.share; height: arrows.height
                     transformOrigin: Item.Left
                     scale: 0; opacity: 0
-                    source: "qrc:/icons/skip-arrow.svg"
+                    source: arrows.icon
                     fillMode: Image.PreserveAspectFit
                 }
             }
@@ -226,14 +241,14 @@ Item {
         ParallelAnimation {
             id: skipAnimation
             onStopped: {
-                exitingLeft.x = arrows.width*0.1875
+                exitingLeft.x = arrows.width*arrows.start
                 exitingRight.scale = 1; exitingRight.opacity = 1
-                enteringLeft.x = arrows.width*0.1875-enteringLeft.width*0.375
+                enteringLeft.x = arrows.width*arrows.start-enteringLeft.width*0.375
                 enteringLeft.scale = 0; enteringLeft.opacity = 0
             }
             NumberAnimation {
                 target: exitingLeft; property: "x"
-                from: arrows.width*0.1875; to: arrows.width*0.5; duration: 600
+                from: arrows.width*arrows.start; to: arrows.width*0.5; duration: 600
                 easing: motionCurves.skipHandoff
             }
             NumberAnimation {
@@ -250,7 +265,7 @@ Item {
             }
             NumberAnimation {
                 target: enteringLeft; property: "x"
-                from: arrows.width*0.1875-enteringLeft.width*0.375; to: arrows.width*0.1875
+                from: arrows.width*arrows.start-enteringLeft.width*0.375; to: arrows.width*arrows.start
                 duration: 600
                 easing: motionCurves.skipHandoff
             }
@@ -266,6 +281,14 @@ Item {
             onPressed: { button.highlighted = true; hideHighlight.stop() }
             onReleased: button.release()
             onCanceled: hideHighlight.restart()
+        }
+    }
+
+    Component {
+        id: plusLighter
+        ShaderEffect {
+            vertexShader: "qrc:/shaders/default_300es.vert.qsb"
+            fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
         }
     }
 
@@ -318,20 +341,21 @@ Item {
         anchors.fill: parent
 
         TransportButton {
+            id: previousButton
             objectName: "previousButton"
             anchors.verticalCenter: parent.verticalCenter
             x: root.isCompactMobile
                 ? Math.round(root.width / 6 - width / 2)
-                : Math.round(playButton.x - root.gap - width)
+                : root.isOldMac ? playButton.x - root.gap - width : Math.round(playButton.x - root.gap - width)
             backward: true
             iconWidth: root.isIos ? (root.iosCluster * 0.145)
                      : root.isPhoneLandscape ? (root.playerSize * 0.88)
                      : root.isIpados ? (root.playerSize * 0.78)
-                     : (root.playerSize * 0.70)
+                     : root.isOldMac ? 22.5 : (root.playerSize * 0.70)
             iconHeight: root.isIos ? (root.iosCluster * 0.097)
                       : root.isPhoneLandscape ? (root.playerSize * 0.59)
                       : root.isIpados ? (root.playerSize * 0.62)
-                      : (root.playerSize * 0.44)
+                      : root.isOldMac ? 13 : (root.playerSize * 0.44)
             available: root.nowPlaying.controlsAvailable
             onActivated: root.nowPlaying.previous()
         }
@@ -347,26 +371,27 @@ Item {
             iconWidth: root.isIos ? (root.iosCluster * 0.132)
                      : root.isPhoneLandscape ? (root.playButtonSize * 0.72)
                      : root.isIpados ? (root.playButtonSize * 0.72)
-                     : (root.playButtonSize * 0.56)
+                     : root.isOldMac ? 17.5 : (root.playButtonSize * 0.56)
             iconHeight: iconWidth
             available: root.nowPlaying.controlsAvailable
             onActivated: root.nowPlaying.togglePlay()
         }
 
         TransportButton {
+            id: nextButton
             objectName: "nextButton"
             anchors.verticalCenter: parent.verticalCenter
             x: root.isCompactMobile
                 ? Math.round((root.width * 5) / 6 - width / 2)
-                : Math.round(playButton.x + playButton.width + root.gap)
+                : root.isOldMac ? playButton.x + playButton.width + root.gap : Math.round(playButton.x + playButton.width + root.gap)
             iconWidth: root.isIos ? (root.iosCluster * 0.145)
                      : root.isPhoneLandscape ? (root.playerSize * 0.88)
                      : root.isIpados ? (root.playerSize * 0.78)
-                     : (root.playerSize * 0.70)
+                     : root.isOldMac ? 22.5 : (root.playerSize * 0.70)
             iconHeight: root.isIos ? (root.iosCluster * 0.097)
                       : root.isPhoneLandscape ? (root.playerSize * 0.59)
                       : root.isIpados ? (root.playerSize * 0.62)
-                      : (root.playerSize * 0.44)
+                      : root.isOldMac ? 13 : (root.playerSize * 0.44)
             available: root.nowPlaying.controlsAvailable
             onActivated: root.nowPlaying.next()
         }
@@ -374,7 +399,7 @@ Item {
 
     AuxButton {
         id: shuffleButton
-        visible: !root.isCompactMobile
+        visible: !root.isCompactMobile && !root.isOldMac
         x: -root.auxSize * 0.18
         anchors.verticalCenter: parent.verticalCenter
         iconSource: "qrc:/icons/shuffle.svg"
@@ -384,11 +409,49 @@ Item {
 
     AuxButton {
         id: repeatButton
-        visible: !root.isCompactMobile
+        visible: !root.isCompactMobile && !root.isOldMac
         x: parent.width - width + root.auxSize * 0.18
         anchors.verticalCenter: parent.verticalCenter
         iconSource: "qrc:/icons/repeat.svg"
         active: false
         onActivated: active = !active
+    }
+
+    Item {
+        visible: root.isOldMac
+        // The plate reaches a little past the end of the bar.
+        x: parent.width - width + 1.75
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.verticalCenterOffset: 0.25
+        width: 27
+        height: 22
+
+        Rectangle {
+            anchors.fill: parent
+            radius: 5.5
+            color: "#ffffff"
+            antialiasing: true
+            opacity: root.lyricsVisible && root.lyricsAvailable ? 0.05 : 0
+            Behavior on opacity { NumberAnimation { duration: 180 } }
+        }
+
+        Image {
+            anchors.centerIn: parent
+            width: 14
+            height: 13.5
+            source: "qrc:/icons/oldmac-lyrics.svg"
+            sourceSize: Qt.size(56, 54)
+            mipmap: true
+            smooth: true
+            // Fainter still when the song has no lyrics to show.
+            opacity: !root.lyricsAvailable ? 0.25 : root.lyricsVisible ? 0.70 : 0.50
+            Behavior on opacity { NumberAnimation { duration: 180 } }
+        }
+        MouseArea {
+            anchors.fill: parent
+            enabled: root.lyricsAvailable
+            cursorShape: Qt.ArrowCursor
+            onClicked: root.toggleLyrics()
+        }
     }
 }

@@ -30,7 +30,9 @@ Item {
     property real livePopBody: 1
     property real liveHaze: 0 // how far the page around it is out of focus
     property real minFrost: 0 // how clear the glass may be at most, 0 to 1
-    property real menuWidth: wideWidth > 0 ? wideWidth : liquidGlass ? 228 : 200
+    // Icons get room of their own, so the words keep theirs.
+    readonly property bool hasIcons: (items || []).some(item => Boolean(item.symbol || item.image))
+    property real menuWidth: wideWidth > 0 ? wideWidth : (liquidGlass ? 228 : 200) + (hasIcons ? 30 : 0)
     readonly property real rowsTop: (liquidGlass ? 12 : 0) + headerHeight
     // New rows fade in where the old ones were.
     property real swapAlpha: 1

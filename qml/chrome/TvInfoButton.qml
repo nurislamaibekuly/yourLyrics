@@ -23,19 +23,35 @@ Item {
     }
     scale: 1.0 + 0.08 * focusProgress
 
+    // The glass squishes and stretches under a press, as on the other buttons.
+    transform: [
+        Scale {
+            origin.x: root.width * 0.5
+            origin.y: root.height * 0.5
+            xScale: root.liquidGlass ? platter.glass.hostScaleX : 1.0
+            yScale: root.liquidGlass ? platter.glass.hostScaleY : 1.0
+        },
+        Translate {
+            x: root.liquidGlass ? platter.glass.hostTx : 0.0
+            y: root.liquidGlass ? platter.glass.hostTy : 0.0
+        }
+    ]
+
     GlassPillSurface {
+        id: platter
         anchors.fill: parent
         backdropSource: root.backdropSource
         liquidGlass: root.liquidGlass
-        pressScaleAmount: 0
-        pressTranslateAmount: 0
+        pressScaleAmount: 0.08
+        pressTranslateAmount: 8.0
     }
 
     Rectangle {
         anchors.fill: parent
         radius: height / 2
         color: "#f2f2f5"
-        opacity: Math.max(root.focusProgress, mouse.pressed ? 0.18 : 0)
+        // Frosted pills have no glass to react, so they light up instead.
+        opacity: Math.max(root.focusProgress, mouse.pressed && !root.liquidGlass ? 0.18 : 0)
         visible: opacity > 0.001
         antialiasing: true
     }

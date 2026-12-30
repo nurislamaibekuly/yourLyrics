@@ -17,6 +17,8 @@ Item {
     property real speed: 60          // px per second
     property int pauseMs: 2000
     property real inset: 0
+    // In the middle while the text fits.
+    property bool centered: false
     property bool animate: true
     property var syncGroup: []
     // Explicit badge after the text, scrolling with it; 0 hides it.
@@ -103,7 +105,7 @@ Item {
 
         Text {
             id: label
-            x: root.inset + root.offset
+            x: root.centered && !root.overflows ? (root.width - root.textWidth) / 2 : root.inset + root.offset
             anchors.verticalCenter: parent.verticalCenter
             text: root.shownText
             color: root.color

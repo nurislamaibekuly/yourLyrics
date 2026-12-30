@@ -548,6 +548,14 @@ void LyricLineItem::setRightAligned(bool r)
     markLayoutDirty();
 }
 
+void LyricLineItem::setCentered(bool c)
+{
+    if (m_centered == c)
+        return;
+    m_centered = c;
+    markLayoutDirty();
+}
+
 void LyricLineItem::setBackgroundLine(bool b)
 {
     if (m_backgroundLine == b)
@@ -686,6 +694,16 @@ void LyricLineItem::setAnimateMotion(bool a)
     update();
 }
 
+void LyricLineItem::setWholeLine(bool whole)
+{
+    if (m_wholeLine == whole)
+        return;
+    m_wholeLine = whole;
+    emit wholeLineChanged();
+    if (isComponentComplete())
+        updatePlayback(m_lastPosition, 0.0, m_brightAlpha, m_darkAlpha, m_lastActive, false, 0.0, 0.0);
+}
+
 void LyricLineItem::setAnimatePronunciation(bool a)
 {
     if (m_animatePronunciation == a)
@@ -795,7 +813,7 @@ void LyricLineItem::buildSegmentsForRun(VisualRun &run, const QVector<WordData> 
         // The last word of a row also sweeps the feather past the text. Give
         // that overshoot extra time (at most 3x in all), so the edge reaches the
         // end of the word as it is sung instead of hurrying to get there.
-        if (!m_tvMotion && isFinal && cp.endpoint > from && to > cp.endpoint)
+        if (!m_tvMotion && !m_iosMotion && isFinal && cp.endpoint > from && to > cp.endpoint)
             dur *= std::min(3.0, (to - from) / (cp.endpoint - from));
         run.segments.append({cp.time, from, to, dur});
     }
@@ -1251,7 +1269,7 @@ void LyricLineItem::ensureLayout()
         const double chunkDur = std::max(0.0, chunkEnd - chunkStart);
         // Apple Music leaves Chinese and Japanese (and right-to-left) words alone, but not Korean.
         const bool emphasize = timed && !m_backgroundLine && !rtlChunk
-            && !(m_tvMotion && containsHanKana(mergedText))
+            && !((m_tvMotion || m_iosMotion) && containsHanKana(mergedText))
             && charTotal >= 1 && charTotal <= 7 && chunkDur >= 1.0;
 
         EmphasisParams chunkParams;
@@ -1296,7 +1314,7 @@ void LyricLineItem::ensureLayout()
             run.wordOffsets.append(cursorX);
             run.wordWidths.append(wordAdv);
 
-            const bool cjkRise = !m_tvMotion && timed && !emphasize && !w.rtl && containsCjk(drawText) && w.trimmedLen > 1;
+            const bool cjkRise = !m_tvMotion && !m_iosMotion && timed && !emphasize && !w.rtl && containsCjk(drawText) && w.trimmedLen > 1;
 
             if (emphasize || cjkRise) {
                 EmphasisParams pieceParams = chunkParams;
@@ -1412,7 +1430,7 @@ void LyricLineItem::ensureLayout()
     // Position rows for RTL direction (right-to-left word flow with LTR sub-runs
     // preserved in left-to-right order, matching CSS dir="rtl") and align each row
     // solely by m_rightAligned (RTL primary = right, RTL duet = left, LTR duet = right).
-    const bool alignRight = m_rightAligned;
+    const double rowShare = m_centered ? 0.5 : m_rightAligned ? 1.0 : 0.0; // of the room left in a row
     for (int r = 0; r < m_runs.size(); ++r) {
         QVector<int> rowIdx;
         double rowVisualWidth = 0.0;
@@ -1449,8 +1467,8 @@ void LyricLineItem::ensureLayout()
             }
         }
 
-        if (alignRight) {
-            const double shift = std::max(0.0, m_lineWidth - rowVisualWidth);
+        if (rowShare > 0.0) {
+            const double shift = std::max(0.0, m_lineWidth - rowVisualWidth) * rowShare;
             for (int pi : rowIdx)
                 m_pieces[pi].x += shift;
         }
@@ -1536,11 +1554,11 @@ void LyricLineItem::ensureLayout()
         else if (expRowWidths.isEmpty())
             expRowWidths.append(0.0);
 
-        if (alignRight) {
+        if (rowShare > 0.0) {
             for (int ci = 0; ci < chunkInfos.size(); ++ci) {
                 const int r = expRow[ci];
                 if (r < expRowWidths.size())
-                    expX[ci] += std::max(0.0, m_lineWidth - expRowWidths[r]);
+                    expX[ci] += std::max(0.0, m_lineWidth - expRowWidths[r]) * rowShare;
             }
         }
 
@@ -1817,10 +1835,11 @@ double LyricLineItem::updatePlayback(double position,
         changed = true;
     }
 
-    if (m_parsedWords.isEmpty()) {
-        // Line-synced (no word timings): uniform brightAlpha, zero lift
+    if (m_parsedWords.isEmpty() || m_wholeLine) {
+        // Line-synced (no word timings, or not wanted): uniform brightAlpha, zero lift
         for (auto &p : m_pieces) {
-            if (p.fillStart != p.width || p.dy != 0.0 || p.dx != 0.0 || p.scale != 1.0) {
+            if (p.fillStart != p.width || p.dy != 0.0 || p.dx != 0.0 || p.scale != 1.0
+                || p.glowOpacity != 0.0) {
                 p.fillStart = p.width;
                 p.dx = 0.0;
                 p.dy = 0.0;
@@ -1981,7 +2000,7 @@ double LyricLineItem::updatePlayback(double position,
                         : 1.0;
                     dy = liftPeak * (s11 + ep.liftExtra * pulse);
                     dx = p.charOffset * ep.scaleDelta * pulse * p.avgAdvance;
-                    if (m_tvMotion) {
+                    if (m_tvMotion || m_iosMotion) {
                         // Half the spread of scaling from the middle, and up by a
                         // quarter of the height the word would gain.
                         scale = 1.0 + ep.scaleDelta * pulse;
@@ -2104,7 +2123,7 @@ QSGNode *LyricLineItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *)
         auto emitQuad = [&](const GlyphPiece &p, const QRectF &localRect, const QRectF &uv, bool isGlow, float alpha) {
             // Transform origin: 50% width, 80% height (matching styles.css:2026 & 2043)
             const double ox = p.width * 0.5;
-            const double oy = p.height * (m_tvMotion ? 1.0 : 0.8);
+            const double oy = p.height * (m_tvMotion || m_iosMotion ? 1.0 : 0.8);
             const double s = p.scale;
             const double px = p.x + (p.expandedX - p.x) * pronProg;
             double py = p.y + (p.expandedY - p.y) * pronProg;

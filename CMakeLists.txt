@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(yourLyrics VERSION 27.2 LANGUAGES CXX)
+project(yourLyrics VERSION 27.3 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -29,6 +29,8 @@ qt_add_executable(yourLyrics
     src/lyrics/lyriclineitem.h
     src/lyrics/lyricsparser.cpp
     src/lyrics/lyricsparser.h
+    src/lyrics/artistmatch.cpp
+    src/lyrics/artistmatch.h
     src/lyrics/lyricsprovider.cpp
     src/lyrics/lyricsprovider.h
     src/lyrics/lyricssprings.cpp
@@ -56,6 +58,8 @@ qt_add_executable(yourLyrics
     src/media/singmodel.h
     src/media/songfiles.cpp
     src/media/songfiles.h
+    src/media/playhistory.cpp
+    src/media/playhistory.h
     src/ui/appiconprovider.cpp
     src/ui/appiconprovider.h
     src/ui/helloimageprovider.cpp
@@ -128,6 +132,7 @@ else()
             "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/SF-Pro-Display-Bold.otf"
             "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/SF-Pro-Display-Heavy.otf"
             "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/SF-Arabic.ttf"
+            "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/SF-Arabic-Rounded.ttf"
             "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/icon_speaker.svg"
             "${CMAKE_CURRENT_SOURCE_DIR}/assets/fallback.png"
             "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.png"
@@ -168,6 +173,9 @@ qt_add_shaders(yourLyrics "amlbg_shaders"
         assets/shaders/amlbg_tvos_layers.frag
         assets/shaders/amlbg_tvos_blur.frag
         assets/shaders/amlbg_tvos.frag
+        assets/shaders/oldmac_layers.frag
+        assets/shaders/oldmac.frag
+        assets/shaders/oldmac_bar.frag
         assets/shaders/blend_text.frag
         assets/shaders/plus_lighter.frag
         assets/shaders/lyrics_blend.frag
@@ -175,6 +183,7 @@ qt_add_shaders(yourLyrics "amlbg_shaders"
         assets/shaders/lyrics_cutout.frag
         assets/shaders/line_blur.frag
         assets/shaders/progress_bar.frag
+        assets/shaders/elastic_slider.frag
         assets/shaders/playing_bars.frag
         assets/shaders/soft_region.frag
         assets/shaders/word_sweep.vert
@@ -261,6 +270,11 @@ qt_add_resources(yourLyrics "qt_assets"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-lyrics.png"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-mini.png"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-motion.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-looks.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-recap.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-gear.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-resync.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-clock.png"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-pencil.png"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-people.png"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-pin.png"
@@ -276,6 +290,12 @@ qt_add_resources(yourLyrics "qt_assets"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/volume-max-3.svg"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/volume-max-4.svg"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/ios-queue.svg"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/music-notes.svg"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/lyrics-lit.svg"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/oldmac-skip.svg"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/oldmac-play.svg"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/oldmac-pause.svg"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/oldmac-lyrics.svg"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/ios-device.svg"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/star.svg"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/star-filled.svg"
@@ -288,7 +308,6 @@ qt_add_resources(yourLyrics "qml_sources"
     FILES
         qml/Main.qml
         qml/Theme.qml
-        qml/ambient/AmbientLine.qml
         qml/ambient/AmbientView.qml
         qml/player/ElasticSlider.qml
         qml/player/ExtendedArtwork.qml
@@ -296,6 +315,7 @@ qt_add_resources(yourLyrics "qml_sources"
         qml/player/ProgressiveBlur.qml
         qml/chrome/Backdrop.qml
         qml/chrome/TvBackdrop.qml
+        qml/chrome/OldMacBackdrop.qml
         qml/chrome/TvInfoButton.qml
         qml/lyrics/TvLyricTime.qml
         qml/chrome/IosBottomBar.qml
@@ -336,6 +356,7 @@ qt_add_resources(yourLyrics "qml_sources"
         qml/ui/AlertView.qml
         qml/ui/AppPicture.qml
         qml/ui/BlendEffect.qml
+        qml/ui/ClockDigits.qml
         qml/ui/SyncCodeCard.qml
         qml/ui/FadedText.qml
         qml/ui/GlassTabs.qml
@@ -353,6 +374,8 @@ qt_add_resources(yourLyrics "qml_sources"
         qml/ui/SourceHeader.qml
         qml/ui/SettingsSheet.qml
         qml/ui/ShareLyricsSheet.qml
+        qml/ui/RecapSheet.qml
+        qml/ui/RecapCard.qml
         qml/ui/TvSettingsView.qml
         qml/ui/SheetView.qml
         qml/ui/SmoothRect.qml
@@ -378,6 +401,8 @@ else()
     target_sources(yourLyrics PRIVATE
         src/media/mediaremotebackend.cpp
         src/media/mediaremotebackend.h
+        src/media/systemvolume.cpp
+        src/media/systemvolume.h
         src/media/mediasources.cpp
         src/media/mediasources.h
     )
@@ -389,12 +414,14 @@ target_sources(yourLyrics PRIVATE
 )
 if(APPLE)
     enable_language(OBJCXX)
-    target_sources(yourLyrics PRIVATE src/ui/wallpaperhost_mac.mm src/ui/appiconprovider_mac.mm
+    target_sources(yourLyrics PRIVATE src/media/systemvolume_mac.cpp
+        src/ui/wallpaperhost_mac.mm src/ui/appiconprovider_mac.mm
         src/ui/controllerinput.cpp src/ui/controllerinput.h src/ui/controllerinput_mac.mm)
     target_compile_definitions(yourLyrics PRIVATE YOURLYRICS_HAVE_CONTROLLERS=1)
     set_source_files_properties(src/ui/controllerinput_mac.mm PROPERTIES
         COMPILE_OPTIONS -fobjc-arc SKIP_PRECOMPILE_HEADERS ON)
-    target_link_libraries(yourLyrics PRIVATE "-framework AppKit" "-framework GameController" "-framework IOKit")
+    target_link_libraries(yourLyrics PRIVATE "-framework AppKit" "-framework AudioToolbox" "-framework CoreAudio"
+        "-framework GameController" "-framework IOKit")
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
     # Desktop wallpaper mode: X11 via xcb, Wayland via layer-shell (both optional)
     find_package(PkgConfig QUIET)
@@ -418,6 +445,7 @@ if(WIN32)
     add_executable(yourLyricsLoudness vendor/windows-loudness/main.cpp)
     set_target_properties(yourLyricsLoudness PROPERTIES AUTOMOC OFF)
     target_link_libraries(yourLyricsLoudness PRIVATE ole32 uuid)
+    target_link_libraries(yourLyrics PRIVATE ole32 uuid)
     add_dependencies(yourLyrics yourLyricsLoudness)
 
     if(YOURLYRICS_SING_DIR)
@@ -439,6 +467,7 @@ if(WIN32)
     target_sources(yourLyrics PRIVATE
         src/media/windowsmediasession.cpp
         src/media/windowsmediasession.h
+        src/media/systemvolume_win.cpp
         assets/windows/yourLyrics.rc
     )
     qt_add_resources(yourLyrics "windows_media_helper"
@@ -451,6 +480,7 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(yourLyrics PRIVATE
         src/media/linuxmediasession.cpp
         src/media/linuxmediasession.h
+        src/media/systemvolume_linux.cpp
     )
     target_link_libraries(yourLyrics PRIVATE Qt6::DBus)
     if(YOURLYRICS_SING_DIR)
@@ -680,7 +710,7 @@ if(APPLE)
             COMMENT "Bundling media-sources helper into app resources"
         )
         add_executable(yourLyricsSingMode vendor/sing-mode/main.mm
-            vendor/sing-mode/quiet_player.h vendor/sing-mode/vocal_filter.h)
+            vendor/sing-mode/auto_mix.h vendor/sing-mode/quiet_player.h vendor/sing-mode/vocal_filter.h)
         set_target_properties(yourLyricsSingMode PROPERTIES
             OUTPUT_NAME sing-mode
             RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/sing-mode"

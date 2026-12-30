@@ -10,6 +10,7 @@
 #include <QVector3D>
 
 #include <array>
+#include <deque>
 
 // Feeds platform audio levels into the backdrop's zoom, contrast, and saturation.
 // macOS captures the selected player's audio. Windows captures the default output.
@@ -49,6 +50,14 @@ public:
     void setGain(double gain);
     // Makes up for a player that Sing mode has turned down (macOS).
     void setInputBoost(double boost);
+    // How long after the player its sound is heard, for example with AutoMix on. The levels
+    // wait for it: they stand still while it is paused, and go when it jumps ahead.
+    void setDelay(double seconds);
+    // How long the headphones or speakers take to play what was measured.
+    void setOutputLatency(double seconds);
+    void setPaused(bool paused);
+    void jumped() { m_waiting.clear(); }
+    void handleLine(const QByteArray &line);
 
     bool active() const { return m_active; }
     double spectrumScale() const { return m_spectrumScale; }
@@ -75,7 +84,15 @@ private:
     void stopChild();
     void sendInputBoost();
     void handleStdout();
-    void handleLine(const QByteArray &line);
+    struct Sample
+    {
+        qint64 at = 0; // on m_clock, in milliseconds
+        std::array<double, 4> bands{};
+        std::array<float, 6> bars{};
+        bool hasBars = false;
+    };
+    void take(const Sample &sample);
+    void release();
     double laneLevel(double raw) const;
 
 #if QT_CONFIG(process)
@@ -100,6 +117,15 @@ private:
     std::array<double, 4> m_rawBands{0.0, 0.0, 0.0, 0.0}; // low, mid, high, overall
     QElapsedTimer m_sampleAge;
     bool m_hasSample = false;
+
+    std::deque<Sample> m_waiting; // measured, but not heard yet
+    QElapsedTimer m_clock;
+    QTimer m_releaseTimer;
+    void updateDelay();
+    double m_playerDelay = 0.0;
+    double m_outputLatency = 0.0;
+    qint64 m_delayMs = 0; // both, less the time the picture takes
+    qint64 m_pausedAt = -1;
 
     // amlbg SpectrumPower state.
     std::array<double, 4> m_levels{0.0, 0.0, 0.0, 0.0};

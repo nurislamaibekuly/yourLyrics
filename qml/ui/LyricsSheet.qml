@@ -74,7 +74,11 @@ SheetView {
             }
             sections.push({ title: "Credits", rows: creditRows })
         }
-        const actionRows = []
+        const actionRows = [{
+            label: "Resync lyrics",
+            tvValue: "",
+            remoteAction: function () { root.nowPlaying.refresh() }
+        }]
         for (const file of ownFiles) {
             actionRows.push({
                 label: file.label,
@@ -864,6 +868,17 @@ SheetView {
                         onClicked: finder.search()
                     }
                 }
+            }
+        }
+
+        SheetRow {
+            height: 52
+            clickable: !root.nowPlaying.lyricsLoading
+            onClicked: root.nowPlaying.refresh()
+            Label {
+                anchors.verticalCenter: parent.verticalCenter
+                x: 20
+                text: root.nowPlaying.lyricsLoading ? "Looking for lyrics…" : "Resync lyrics"
             }
         }
     }

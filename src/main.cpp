@@ -15,6 +15,7 @@
 #include "media/loudnesstap.h"
 #include "media/singmode.h"
 #include "media/singmodel.h"
+#include "media/playhistory.h"
 #include "media/songfiles.h"
 #ifdef Q_OS_ANDROID
 #include "app/androidgraphics.h"
@@ -164,7 +165,7 @@ int main(int argc, char *argv[])
 #ifdef YOURLYRICS_INSIDER_VERSION
     QGuiApplication::setApplicationVersion(QStringLiteral(YOURLYRICS_INSIDER_VERSION));
 #else
-    QGuiApplication::setApplicationVersion(QStringLiteral("27.2"));
+    QGuiApplication::setApplicationVersion(QStringLiteral("27.3"));
 #endif
     QGuiApplication::setOrganizationName(QStringLiteral("yourLyrics"));
     QGuiApplication::setOrganizationDomain(QStringLiteral("yourlyrics.necois.fun"));
@@ -218,9 +219,22 @@ int main(int argc, char *argv[])
     QObject::connect(&singMode, &SingMode::boostChanged, &loudnessTap, [&singMode, &loudnessTap]() {
         loudnessTap.setInputBoost(singMode.boost());
     });
+    // It measures the player itself, which Sing mode and AutoMix play a little later.
+    QObject::connect(&singMode, &SingMode::delayChanged, &loudnessTap, [&singMode, &loudnessTap]() {
+        loudnessTap.setDelay(singMode.delay());
+    });
+    QObject::connect(&singMode, &SingMode::soundPaused, &loudnessTap, &LoudnessTap::setPaused);
+    QObject::connect(&singMode, &SingMode::soundJumped, &loudnessTap, &LoudnessTap::jumped);
 #endif
     QObject::connect(mediaRemote.get(), &MediaRemoteBackend::trackChanged, &singMode, [&mediaRemote, &singMode]() {
         singMode.setTargetBundleId(mediaRemote->source());
+    });
+    // AutoMix needs to know when a song ends, is skipped, paused or wound on.
+    // And what is shown keeps to what it plays.
+    QObject::connect(mediaRemote.get(), &MediaRemoteBackend::playerChanged, &singMode, &SingMode::follow);
+    QObject::connect(&singMode, &SingMode::heldChanged, mediaRemote.get(), &MediaRemoteBackend::setHeld);
+    QObject::connect(&singMode, &SingMode::delayChanged, mediaRemote.get(), [&mediaRemote, &singMode]() {
+        mediaRemote->setShownDelay(singMode.delay());
     });
     if (MediaRemoteBackend::isAdapterAvailable()) {
         mediaRemote->start();
@@ -233,6 +247,16 @@ int main(int argc, char *argv[])
 
     SongFiles songFiles;
     QObject::connect(&songFiles, &SongFiles::changed, backend, &std::remove_pointer_t<decltype(backend)>::songFilesChanged);
+
+    PlayHistory playHistory;
+    playHistory.follow([backend]() {
+        return PlayHistory::Now{backend->title(), backend->artist(), backend->album(), backend->livePosition(),
+                                backend->duration(), backend->playing(), !backend->artworkPending() && !backend->artwork().isEmpty()};
+    }, [artworkProvider]() { return artworkProvider->currentImage(); });
+    const auto followPlaying = [backend, &playHistory]() { playHistory.setPlaying(backend->playing()); };
+    QObject::connect(backend, &std::remove_pointer_t<decltype(backend)>::playingChanged, &playHistory, followPlaying);
+    followPlaying();
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &playHistory, &PlayHistory::finish);
 
     AppSettings appSettings;
     QTimer providerReloadTimer;
@@ -256,6 +280,10 @@ int main(int argc, char *argv[])
     lyricsEngine.setAccelerateFill(appSettings.accelerateFill());
 
     loudnessTap.setEnabled(appSettings.backdropPulse());
+    singMode.setAutoMix(appSettings.autoMix());
+    QObject::connect(&appSettings, &AppSettings::autoMixChanged, &singMode, [&]() {
+        singMode.setAutoMix(appSettings.autoMix());
+    });
     singMode.setVocalsOnly(appSettings.singVocalsOnly());
     QObject::connect(&appSettings, &AppSettings::singVocalsOnlyChanged, &singMode, [&]() {
         singMode.setVocalsOnly(appSettings.singVocalsOnly());
@@ -331,6 +359,7 @@ int main(int argc, char *argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("singMode"), &singMode);
     engine.rootContext()->setContextProperty(QStringLiteral("singModel"), &singModel);
     engine.rootContext()->setContextProperty(QStringLiteral("songFiles"), &songFiles);
+    engine.rootContext()->setContextProperty(QStringLiteral("playHistory"), &playHistory);
     engine.rootContext()->setContextProperty(QStringLiteral("animatedArtProvider"), &animatedArtProvider);
     engine.rootContext()->setContextProperty(QStringLiteral("wideArtProvider"), &wideArtProvider);
     engine.rootContext()->setContextProperty(QStringLiteral("updateChecker"), &updateChecker);

@@ -48,6 +48,8 @@ class AndroidMediaBackend final : public QObject
     Q_PROPERTY(bool playing READ playing NOTIFY playingChanged)
     Q_PROPERTY(bool controlsAvailable READ controlsAvailable NOTIFY controlsChanged)
     Q_PROPERTY(double volume READ volume NOTIFY volumeChanged)
+    // Whether changing the volume changes what is heard.
+    Q_PROPERTY(bool volumeAvailable READ volumeAvailable NOTIFY volumeChanged)
 
 public:
     explicit AndroidMediaBackend(ArtworkImageProvider *artworkProvider, QObject *parent = nullptr);
@@ -86,6 +88,7 @@ public:
     bool playing() const { return m_playing; }
     bool controlsAvailable() const { return m_controlsAvailable || m_following; }
     double volume() const { return m_volume; }
+    bool volumeAvailable() const { return m_volumeAvailable; }
 
     Q_INVOKABLE double livePosition() const;
     Q_INVOKABLE void togglePlay();
@@ -185,6 +188,8 @@ private:
     bool m_playing = false;
     bool m_controlsAvailable = false;
     double m_volume = 0.85;
+    bool m_volumeAvailable = true;
+    QElapsedTimer m_sinceVolumeSet;
 
     QElapsedTimer m_clock;
     QTimer m_tickTimer;

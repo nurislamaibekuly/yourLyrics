@@ -16,10 +16,11 @@
 //     {"type":"status","state":"capturing","pid":1234}
 //     {"type":"status","state":"idle"}
 //     {"type":"status","state":"error","detail":"...","code":-10851}
+//     {"type":"output","latency":0.024}
 //     {"type":"sample","band":0.123,"rms":0.456,"peak":0.789}
 //
 // A line is emitted on every state change, and a sample line on every analysis
-// hop (512 frames, 75 % overlap). Silence and a dead target simply stop
+// hop (256 frames). Silence and a dead target simply stop
 // producing samples; the parent treats a gap past its freshness window as
 // zero, which is the same thing the native monitor does.
 //
@@ -94,7 +95,7 @@ constexpr double kTapPidPollSeconds = 0.5;
 
 // IOProc buffer size in frames. The analysis windows each delivered buffer's
 // own tail with nextPow2(delivered), so this only sets the callback cadence
-// (~21 ms at 48 kHz), not the measurement.
+// (~5 ms at 48 kHz), not the measurement. Every frame of it is delay.
 constexpr UInt32 kTapBufferFrames = kAnalysisFrames;
 
 // Mono sample ring between the HAL realtime thread and the drain queue.
@@ -181,6 +182,7 @@ static OSStatus TapIOProc(
     std::mutex _lifetimeMutex;
 
     bool _wasRunning;
+    double _outputLatency; // as last reported
 }
 
 - (instancetype)init {
@@ -202,6 +204,7 @@ static OSStatus TapIOProc(
         _scratch.assign(kMaxFftSize, 0.0F);
         _running.store(false, std::memory_order_relaxed);
         _wasRunning = false;
+        _outputLatency = -1.0;
     }
     return self;
 }
@@ -243,6 +246,7 @@ static OSStatus TapIOProc(
 // pid) needs a fresh setup and a quit needs a teardown. Polling the pid is all
 // of it.
 - (void)tick {
+    [self reportOutputLatency];
     if (!@available(macOS 14.2, *)) {
         [self emitState:@"error"];
         return;
@@ -263,6 +267,54 @@ static OSStatus TapIOProc(
     if ([self startTapForPid:pid]) {
         [self emitState:@"capturing"];
     }
+}
+
+// How long after the tap hears a sound the default output plays it: nothing to
+// speak of on speakers, a sixth of a second on Bluetooth, more over AirPlay.
+- (void)reportOutputLatency {
+    const auto number = [](AudioObjectID object, AudioObjectPropertySelector selector,
+                           AudioObjectPropertyScope scope) -> UInt32 {
+        const AudioObjectPropertyAddress address = {selector, scope, kAudioObjectPropertyElementMain};
+        UInt32 value = 0;
+        UInt32 size = sizeof(value);
+        return AudioObjectGetPropertyData(object, &address, 0, nullptr, &size, &value) == noErr ? value : 0;
+    };
+    const AudioObjectID device = number(kAudioObjectSystemObject,
+        kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal);
+    if (device == kAudioObjectUnknown) {
+        return;
+    }
+    Float64 rate = 0.0;
+    UInt32 size = sizeof(rate);
+    const AudioObjectPropertyAddress rateAddress = {
+        kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal,
+        kAudioObjectPropertyElementMain};
+    if (AudioObjectGetPropertyData(device, &rateAddress, 0, nullptr, &size, &rate) != noErr || rate <= 0.0) {
+        return;
+    }
+    const auto scope = kAudioObjectPropertyScopeOutput;
+    double frames = double(number(device, kAudioDevicePropertyLatency, scope))
+        + number(device, kAudioDevicePropertySafetyOffset, scope)
+        + number(device, kAudioDevicePropertyBufferFrameSize, scope);
+    AudioObjectID stream = kAudioObjectUnknown;
+    size = sizeof(stream); // the first one speaks for them all
+    const AudioObjectPropertyAddress streamAddress = {
+        kAudioDevicePropertyStreams, scope, kAudioObjectPropertyElementMain};
+    if (AudioObjectGetPropertyData(device, &streamAddress, 0, nullptr, &size, &stream) == noErr
+        && stream != kAudioObjectUnknown) {
+        frames += number(stream, kAudioStreamPropertyLatency, kAudioObjectPropertyScopeGlobal);
+    }
+    double latency = frames / rate;
+    const UInt32 transport = number(device, kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal);
+    // Some headphones do not say; none are this quick.
+    if (transport == kAudioDeviceTransportTypeBluetooth && latency < 0.06) {
+        latency = 0.15;
+    }
+    if (std::fabs(latency - _outputLatency) < 0.002) {
+        return;
+    }
+    _outputLatency = latency;
+    emitLine("{\"type\":\"output\",\"latency\":%.4f}", latency);
 }
 
 - (void)emitState:(NSString*)state {
@@ -449,15 +501,9 @@ static OSStatus TapIOProc(
         kAudioObjectPropertyScopeGlobal,
         kAudioObjectPropertyElementMain,
     };
-    status = AudioObjectSetPropertyData(
+    // A device that refuses keeps its own size, which only costs a little delay.
+    (void)AudioObjectSetPropertyData(
         aggID, &framesAddress, 0, nullptr, sizeof(bufferFrames), &bufferFrames);
-    if (status != noErr) {
-        [self emitSetupFailure:@"buffer_size_rejected" code:status];
-        AudioDeviceDestroyIOProcID(aggID, procID);
-        AudioHardwareDestroyAggregateDevice(aggID);
-        AudioHardwareDestroyProcessTap(tapID);
-        return false;
-    }
 
     status = AudioDeviceStart(aggID, procID);
     if (status != noErr) {

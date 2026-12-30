@@ -17,6 +17,12 @@ Item {
     required property var theme
     property string uiStyle: "macos"
     property bool controlsIdle: false
+    // How far the controls have left, when the host moves them on a spring.
+    property real idleProgress: -1
+    // iPhone landscape beside the player: Apple's point in this window, and where the
+    // current line's top rests. Hosts with their own layout leave the second at 0.
+    property real phoneUnit: 1
+    property real phoneAnchor: 0
     property real windowWidth: 1335
     property real windowHeight: 935
     property bool showPronunciation: false
@@ -107,13 +113,17 @@ Item {
         if (uiStyle === "ios")
             return Math.max(18, Math.min(34, width * 0.094) * (appSettings.lyricsFontVh / 5.0))
         if (uiStyle === "phone_landscape")
-            return Math.max(18, Math.min(windowHeight * vh * 1.15, Math.max(22, width * 0.074) * (appSettings.lyricsFontVh / 5.0)))
+            // The same share of the column as in portrait: 34 pt on an iPhone.
+            return Math.max(18, Math.min(windowHeight * 0.085, width * 0.094) * (appSettings.lyricsFontVh / 5.0))
         if (uiStyle === "ipados")
             return Math.max(18, Math.min(windowHeight * vh, width * 0.095))
         if (uiStyle === "tvos")
             // 76 pt beside a 523 pt cover, as on the Apple TV (the cover is PlayerColumn's tvArtSize).
             return Math.max(22, Math.min(windowWidth * 0.2725, windowHeight * 0.49) * 76 / 523
                                 * appSettings.lyricsFontVh / 5.0)
+        if (uiStyle === "macos_old") // Four sizes, by the width of the window.
+            return (windowWidth < 1320 ? 28 : windowWidth < 1680 ? 38 : windowWidth < 2000 ? 50 : 72)
+                * appSettings.lyricsFontVh / 5.0
         return Math.max(18,
             Math.min(windowHeight * vh,
                      windowWidth * (appSettings.lyricsFontVh * 1030.0 / 1376.0 / 100.0)))
@@ -122,6 +132,7 @@ Item {
         if (uiStyle === "ios" || uiStyle === "phone_landscape") return 1.18
         if (uiStyle === "ipados") return 1.0833
         if (uiStyle === "tvos") return 1.2
+        if (uiStyle === "macos_old") return 1.19
         return theme.lyricsLineHeight
     }
     readonly property real lineSpacing: {
@@ -129,15 +140,24 @@ Item {
         if (uiStyle === "phone_landscape") return Math.max(16, fontSize * 0.68) * appSettings.lyricsSpacing
         if (uiStyle === "ipados") return Math.max(24, fontSize * 0.85) * appSettings.lyricsSpacing
         if (uiStyle === "tvos") return fontSize * 1.316 * appSettings.lyricsSpacing
+        if (uiStyle === "macos_old") return 36 * appSettings.lyricsSpacing
         return Math.max(25, fontSize * 0.735) * appSettings.lyricsSpacing
     }
+    // Where the lines stop taking the pointer; controls cover them from here down.
+    property real inputBottom: height
     // 0.0 = pin top edge of active line to anchorCenter (iOS portrait & iPadOS)
     // 0.5 = pin vertical center of active line to anchorCenter (phone landscape, macOS, tvOS)
-    readonly property real anchorAlignment: (uiStyle === "ios" || uiStyle === "ipados") ? 0.0 : 0.5
+    readonly property real anchorAlignment: (phoneAnchor > 0 && uiStyle === "phone_landscape") ? 0.0 : (uiStyle === "ios" || uiStyle === "ipados") ? 0.0 : 0.5
+    // Hosts with a layout of their own say where the current line rests.
+    property real anchorOverride: -1
     readonly property real anchorCenter: {
+        if (anchorOverride >= 0)
+            return anchorOverride
         if (uiStyle === "ios")
             return Math.max(0, windowHeight * 0.265 - y)
         if (uiStyle === "phone_landscape") {
+            if (phoneAnchor > 0)
+                return phoneAnchor
             const topSolid = Math.max(12, Math.min(22, height * 0.13))
             const midBottom = Math.max(topSolid + 16, height - Math.max(20, height * 0.15))
             return (topSolid + midBottom) * 0.5
@@ -147,17 +167,25 @@ Item {
         // As on the Apple TV: the current line is centred on the cover.
         if (uiStyle === "tvos")
             return Math.max(0, windowHeight * 0.437 - y)
+        // Level with the middle of the cover, which is the middle of the window.
+        if (uiStyle === "macos_old")
+            return Math.max(0, windowHeight * 0.5 - y)
         return Math.max(0, windowHeight * 0.3815 - y)
     }
     // The iOS 27 lyrics style keeps lines to 0.85 of the width on phone layouts too.
-    readonly property real lineWidth: (uiStyle === "ios" || uiStyle === "phone_landscape")
+    // Every line in the middle of the view, whoever sings it.
+    property bool centered: false
+    readonly property real lineWidth: centered ? root.width : (uiStyle === "ios" || uiStyle === "phone_landscape")
         ? root.width * (appSettings.iosLyrics ? root.theme.lyricsWidthCoefficient : 1.0)
+        : uiStyle === "macos_old" ? windowWidth * 0.38 - 20
         : (uiStyle === "tvos" ? root.width * 0.94 : root.width * root.theme.lyricsWidthCoefficient)
 
     // Top & bottom edge fade stops in local LyricsColumn Y coordinates,
     // matching yourMusic's PortraitPlayerLayout.lyricsMaskStops / phoneLandscapeLyricsMaskStops.
-    property real maskOpen: ((uiStyle === "ios" || uiStyle === "tvos") && controlsIdle) ? 1.0 : 0.0
+    property real maskOpen: idleProgress >= 0 ? Math.min(1, idleProgress)
+        : ((uiStyle === "ios" || uiStyle === "tvos") && controlsIdle) ? 1.0 : 0.0
     Behavior on maskOpen {
+        enabled: root.idleProgress < 0
         NumberAnimation { duration: 300; easing.type: Easing.InOutQuad }
     }
     // Lets a host move the edge fades (the mini player, around its controls)
@@ -172,7 +200,8 @@ Item {
         if (uiStyle === "ios") {
             // A fade right under the header, shorter than before so the line there stays
             // fairly crisp like Apple Music, but long enough that no edge shows.
-            const topSolid = 48
+            // In a short view it ends where the current line starts.
+            const topSolid = Math.max(12, Math.min(48, anchorCenter))
             const midBottom = Math.max(topSolid + 20, windowHeight * 0.52 - y)
             const controlsFade = Math.max(midBottom + 20, windowHeight * 0.65 - y)
             const fullFadeStart = Math.max(controlsFade + 20, windowHeight * 0.88 - y)
@@ -186,6 +215,11 @@ Item {
             const fullFadeStart = Math.max(controlsFade + 20, h * 0.86)
             return Qt.vector4d(topSolid, midBottom, controlsFade, fullFadeStart)
         }
+        if (uiStyle === "phone_landscape" && phoneAnchor > 0) {
+            // Apple fades 20 pt at the top and the last 96 pt before the footer.
+            const footer = h - 38 * phoneUnit
+            return Qt.vector4d(20 * phoneUnit, Math.max(22 * phoneUnit, footer - 96 * phoneUnit), footer, h - 24 * phoneUnit)
+        }
         if (uiStyle === "phone_landscape") {
             const topSolid = Math.max(12, Math.min(22, h * 0.13))
             const midBottom = Math.max(topSolid + 16, h - Math.max(20, h * 0.15))
@@ -197,6 +231,10 @@ Item {
             const midBottom = Math.max(topSolid + 20, h * 0.80)
             const controlsFade = Math.max(midBottom + 20, h * 0.96)
             return Qt.vector4d(topSolid, midBottom, controlsFade, h)
+        }
+        if (uiStyle === "macos_old") {
+            const fade = Math.min(128, h * 0.3)
+            return Qt.vector4d(fade, h - fade, h, h)
         }
         const topSolid = Math.max(1, h * 0.12)
         const midBottom = Math.max(topSolid + 20, h * 0.88)
@@ -214,7 +252,7 @@ Item {
 
     function lyricsPosition() {
         // Sing mode plays a moment behind the player.
-        return root.nowPlaying.livePosition() + appSettings.lyricsOffsetMs / 1000.0 - singMode.delay
+        return root.nowPlaying.livePosition() + appSettings.lyricsOffsetMs / 1000.0
     }
 
     function escapeHtml(str) {
@@ -293,6 +331,9 @@ Item {
 
     function playFrom(line) {
         const lyricTime = Number(line.time) || 0
+        // Going back to a line already sung, for the recap. Previews have their own player.
+        if (root.nowPlaying === playerBackend && lyricTime < playerBackend.livePosition() - 1)
+            playHistory.lineReplayed(root.nowPlaying.title, root.nowPlaying.artist, line.text || "")
         root.engine.tapLine()
         root.nowPlaying.seek(Math.max(0, lyricTime - appSettings.lyricsOffsetMs / 1000.0))
         root.engine.updatePlayback(lyricTime, root.nowPlaying.playing, true)
@@ -307,18 +348,29 @@ Item {
 
     function loadCurrentLines() {
         scrollReturnTimer.stop()
+        fling.stop()
         root.engine.setLines(root.lines || [])
         retryTimer.restart()
     }
 
     onLinesChanged: loadCurrentLines()
     // The tvOS 27 lyrics style: chosen, or automatic on the tvOS layout.
-    readonly property bool tvLook: appSettings.lyricsStyle === "tvos"
+    property bool tvLook: appSettings.lyricsStyle === "tvos"
         || (appSettings.lyricsStyle === "auto" && uiStyle === "tvos")
     onTvLookChanged: {
         root.engine.tvMotion = tvLook
         root.engine.updatePlayback(root.lyricsPosition(), nowPlaying.playing, true)
     }
+    // The macOS 15 lyrics style: chosen, or automatic on the macOS (Old) layout.
+    property bool oldMacLook: appSettings.lyricsStyle === "macos15"
+        || (appSettings.lyricsStyle === "auto" && uiStyle === "macos_old")
+    onOldMacLookChanged: {
+        root.engine.oldMacMotion = oldMacLook
+        root.engine.updatePlayback(root.lyricsPosition(), nowPlaying.playing, true)
+    }
+    // The engine retimes its lines when this flips, so place them again, paused or not.
+    readonly property bool iosLook: appSettings.iosLyrics
+    onIosLookChanged: root.engine.updatePlayback(root.lyricsPosition(), nowPlaying.playing, true)
     onUiStyleChanged: {
         endBrowse()
         scheduleLayout()
@@ -339,6 +391,7 @@ Item {
 
     Component.onCompleted: {
         root.engine.tvMotion = tvLook
+        root.engine.oldMacMotion = oldMacLook
         if (lines.length === 0)
             takeLines()
         loadCurrentLines()
@@ -418,14 +471,16 @@ Item {
     }
 
     onControlsIdleChanged: {
-        if (controlsIdle)
+        if (controlsIdle && root.engine) // set before the engine when it starts out idle
             root.engine.setContainerHovered(false)
     }
 
     HoverHandler {
         id: containerHover
-        enabled: !root.controlsIdle
-        onHoveredChanged: root.engine.setContainerHovered(!root.controlsIdle && hovered)
+        // A finger is not a pointer resting over the lyrics.
+        enabled: !root.controlsIdle && Qt.platform.os !== "android"
+        readonly property bool overLines: hovered && point.position.y < root.inputBottom
+        onOverLinesChanged: root.engine.setContainerHovered(!root.controlsIdle && overLines)
     }
 
     WheelHandler {
@@ -447,14 +502,28 @@ Item {
         target: null
         xAxis.enabled: false
         yAxis.enabled: true
-        dragThreshold: 8
+        dragThreshold: 10
         property real lastY: 0
+        property real lastMs: 0
+        property real speed: 0 // pixels a second
+        property bool byFinger: false
 
         onActiveChanged: {
             if (active) {
+                fling.stop()
                 lastY = activeTranslation.y
+                lastMs = Date.now()
+                speed = 0
+                byFinger = centroid.device !== null && centroid.device.type === PointerDevice.TouchScreen
                 scrollReturnTimer.stop()
             } else {
+                // A flick carries on; a finger that came to rest first does not.
+                if (byFinger && Date.now() - lastMs < 80 && Math.abs(speed) > 150) {
+                    fling.speed = Math.max(-6000, Math.min(6000, speed))
+                    fling.restart()
+                } else {
+                    root.engine.releaseScroll()
+                }
                 scrollReturnTimer.restart()
             }
         }
@@ -463,11 +532,49 @@ Item {
             if (!active) return
             const dy = activeTranslation.y - lastY
             lastY = activeTranslation.y
+            const now = Date.now()
+            if (now > lastMs) {
+                // After a rest, what the finger did before it no longer counts.
+                const kept = now - lastMs < 80 ? 0.4 : 0
+                speed = speed * kept + (dy * 1000 / (now - lastMs)) * (1 - kept)
+                lastMs = now
+            }
             if (Math.abs(dy) > 0.01) {
-                root.engine.wheelScroll(dy)
+                if (byFinger)
+                    root.engine.touchScroll(dy)
+                else
+                    root.engine.wheelScroll(dy)
                 scrollReturnTimer.restart()
             }
         }
+    }
+
+    // Slows as an iPhone list does, losing 0.2% of its speed every millisecond.
+    FrameAnimation {
+        id: fling
+        property real speed: 0
+        onRunningChanged: if (!running && !touchDrag.active) root.engine.releaseScroll()
+        onTriggered: {
+            // Past an end it loses speed far faster, then springs back.
+            const past = root.engine.touchScroll(speed * frameTime)
+            speed *= Math.pow(past ? 0.98 : 0.998, frameTime * 1000)
+            scrollReturnTimer.restart()
+            if (Math.abs(speed) < 20 || root.leaving || !root.visible)
+                stop()
+        }
+    }
+
+    // A touch on moving lyrics only stops them; it does not also pick a line.
+    property bool flingCaught: false
+    function catchFling() {
+        flingCaught = fling.running
+        fling.stop()
+    }
+    // Under the lines, for a touch that lands between them.
+    MouseArea {
+        anchors.fill: parent
+        enabled: fling.running
+        onPressed: root.catchFling()
     }
 
     // Inset by -32px horizontally and -12px vertically so blur halos never
@@ -479,6 +586,8 @@ Item {
         y: -12
         width: root.width + 64
         height: root.height + 24
+        // Lines scrolled off the top keep no hold on the header's buttons.
+        clip: true
 
         layer.enabled: true
         layer.smooth: true
@@ -509,14 +618,15 @@ Item {
             id: track
             x: 32
             y: 12
-            width: root.width
+            // Right-hand singers end where the text does, not at the edge of the window.
+            width: root.uiStyle === "macos_old" ? root.lineWidth : root.width
             height: root.height
 
             // Breathing instrumental interlude dots (gaps >= 7s)
             Item {
                 id: interludeDots
                 visible: root.engine.interludeActive && root.engine.interludeOpacity > 0.002
-                x: root.engine.interludeRight ? (track.width - width) : 0
+                x: root.centered ? Math.round((track.width - width) / 2) : root.engine.interludeRight ? (track.width - width) : 0
                 y: root.engine.interludeY - height * 0.5
                 width: dotsRow.implicitWidth
                 height: dotsRow.implicitHeight
@@ -654,7 +764,7 @@ Item {
                     x: rightAligned ? (track.width - width) : 0
                     width: root.lineWidth
                     height: Math.max(1, isCredit ? creditText.implicitHeight : (wordLine.contentHeight + pronTotalHeight + transTotalHeight))
-                    transformOrigin: rightAligned ? Item.Right : Item.Left
+                    transformOrigin: root.centered ? Item.Center : rightAligned ? Item.Right : Item.Left
 
                     readonly property real arrived: root.enter >= root.enterLength ? 1 : root.arrival(y)
                     transform: Translate { y: (1 - lineItem.arrived) * root.fontSize * 1.8 }
@@ -697,6 +807,7 @@ Item {
                             font.weight: Font.Normal
                             lineHeight: 1.3
                             wrapMode: Text.Wrap
+                            horizontalAlignment: root.centered ? Text.AlignHCenter : Text.AlignLeft
                         }
                     }
 
@@ -715,11 +826,13 @@ Item {
                         // Fixed 20px transparent padding prevents FBO reallocation and halo clipping.
                         LyricLineItem {
                             censor: appSettings.explicitFilter
-                            iosMotion: appSettings.iosLyrics
+                            wholeLine: appSettings.lineByLine
+                            iosMotion: !root.tvLook
                             tvMotion: root.tvLook
                             pointScale: root.windowHeight / 1080
                             id: wordLine
                             x: 0
+                            centered: root.centered
                             y: 0
                             width: lineItem.width + 40
                             height: Math.max(1, contentHeight) + 40
@@ -763,13 +876,15 @@ Item {
                                 y: -16 - root.fontSize * 0.45 * (1.0 - lineItem.pronProgress)
                                 sourceComponent: LyricLineItem {
                                     censor: appSettings.explicitFilter
-                                    iosMotion: appSettings.iosLyrics
+                                    wholeLine: appSettings.lineByLine
+                                    iosMotion: !root.tvLook
                                     tvMotion: root.tvLook
                                     pointScale: root.windowHeight / 1080
                                     readonly property bool subIsRtl: lineItem.swapped ? lineItem.rtlLine : lineItem.pronIsRtl
                                     width: lineItem.width + 32
                                     height: Math.max(1, contentHeight) + 32
                                     padding: 16
+                                    centered: root.centered
                                     text: lineItem.swapped ? (lineItem.modelData.text || "") : lineItem.pronText
                                     words: lineItem.swapped ? lineItem.origWords : lineItem.pronWords
                                     fontFamily: subIsRtl ? root.theme.arabicFontFamily : root.theme.fontFamily
@@ -807,7 +922,7 @@ Item {
                                 font.letterSpacing: root.fontSize * 0.48 * 0.005
                                 lineHeight: (!lineItem.swapped && lineItem.pronIsRtl) ? 1.35 : 1.22
                                 wrapMode: Text.Wrap
-                                horizontalAlignment: lineItem.rightAligned ? Text.AlignRight : Text.AlignLeft
+                                horizontalAlignment: root.centered ? Text.AlignHCenter : lineItem.rightAligned ? Text.AlignRight : Text.AlignLeft
                             }
                         }
 
@@ -834,7 +949,7 @@ Item {
                                 font.letterSpacing: root.fontSize * 0.48 * 0.005
                                 lineHeight: 1.22
                                 wrapMode: Text.Wrap
-                                horizontalAlignment: lineItem.rightAligned ? Text.AlignRight : Text.AlignLeft
+                                horizontalAlignment: root.centered ? Text.AlignHCenter : lineItem.rightAligned ? Text.AlignRight : Text.AlignLeft
                             }
                         }
                     }
@@ -907,15 +1022,17 @@ Item {
                             width: lineItem.width
                             height: Math.max(1, bgWordLine.contentHeight)
                             visible: false
-                            transformOrigin: lineItem.rightAligned ? Item.TopRight : Item.TopLeft
+                            transformOrigin: root.centered ? Item.Top : lineItem.rightAligned ? Item.TopRight : Item.TopLeft
 
                             LyricLineItem {
                                 censor: appSettings.explicitFilter
-                                iosMotion: appSettings.iosLyrics
+                                wholeLine: appSettings.lineByLine
+                                iosMotion: !root.tvLook
                                 tvMotion: root.tvLook
                                 pointScale: root.windowHeight / 1080
                                 id: bgWordLine
                                 x: -16
+                                centered: root.centered
                                 y: -16
                                 width: bgBox.width + 32
                                 height: Math.max(1, contentHeight) + 32
@@ -951,9 +1068,10 @@ Item {
                     MouseArea {
                         anchors.fill: parent
                         anchors.margins: -6
-                        enabled: !root.controlsIdle
-                        hoverEnabled: !root.controlsIdle
-                        pressAndHoldInterval: 420
+                        // On a phone one tap picks a line, controls showing or not.
+                        enabled: !root.controlsIdle || Qt.platform.os === "android"
+                        hoverEnabled: !root.controlsIdle && Qt.platform.os !== "android"
+                        pressAndHoldInterval: Qt.platform.os === "android" ? 500 : 420
                         property bool heldForShare: false
                         property real holdStartX: 0
                         property real holdStartY: 0
@@ -964,6 +1082,7 @@ Item {
                         onEntered: if (!lineItem.isCredit && appSettings.tapToSeek) root.engine.setLineHovered(lineItem.index, true)
                         onExited: if (!lineItem.isCredit) root.engine.setLineHovered(lineItem.index, false)
                         onPressed: function (ev) {
+                            root.catchFling()
                             heldForShare = false
                             holdMoved = false
                             holdStartX = ev.x
@@ -1015,7 +1134,9 @@ Item {
                                 return
                             }
                             root.engine.setLinePressed(lineItem.index, false)
-                            if (containsMouse && appSettings.tapToSeek) {
+                            const stoppedScroll = root.flingCaught
+                            root.flingCaught = false
+                            if (containsMouse && appSettings.tapToSeek && !stoppedScroll) {
                                 scrollReturnTimer.stop()
                                 root.playFrom(lineItem.modelData)
                             }
@@ -1038,6 +1159,17 @@ Item {
                 }
             }
         }
+    }
+
+    // Over the lines where controls sit on top of them: neither the pointer nor a
+    // click gets through the gaps between those controls.
+    MouseArea {
+        x: -32
+        y: root.inputBottom
+        width: root.width + 64
+        height: Math.max(0, root.height - y + 12)
+        visible: height > 0 && root.inputBottom < root.height
+        hoverEnabled: true
     }
 
     // The picked line's time, just over the line. There are two, so one can fade out on
