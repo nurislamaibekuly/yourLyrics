@@ -170,7 +170,7 @@ int main(int argc, char *argv[])
 #ifdef YOURLYRICS_INSIDER_VERSION
     QGuiApplication::setApplicationVersion(QStringLiteral(YOURLYRICS_INSIDER_VERSION));
 #else
-    QGuiApplication::setApplicationVersion(QStringLiteral("27.3"));
+    QGuiApplication::setApplicationVersion(QStringLiteral("27.4"));
 #endif
     QGuiApplication::setOrganizationName(QStringLiteral("yourLyrics"));
     QGuiApplication::setOrganizationDomain(QStringLiteral("yourlyrics.necois.fun"));
