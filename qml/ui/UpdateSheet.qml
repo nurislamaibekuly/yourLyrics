@@ -89,7 +89,7 @@ SheetView {
                     label: "Remind Me Later",
                     tvValue: "",
                     remoteAction: function () {
-                        updateChecker.skipCurrentVersion()
+                        updateChecker.remindLater()
                         root.dismiss(0)
                     }
                 },
@@ -139,7 +139,7 @@ SheetView {
                     root.dismiss(0)
             }
             onLaterClicked: {
-                updateChecker.skipCurrentVersion()
+                updateChecker.remindLater()
                 root.dismiss(0)
             }
             onLearnMoreClicked: updateChecker.openReleasePage()

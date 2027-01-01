@@ -28,6 +28,7 @@ Item {
     // Lets the backdrop beat, for the pulse setting.
     property bool showPulse: false
     property bool running: visible
+    property string artwork: "qrc:/shared/preview/rainbow.jpg"
     // The music apps on the edge of the device: all of them, or just the one followed.
     property bool showApps: false
     property var apps: []
@@ -153,7 +154,7 @@ Item {
     // Stand-in for playerBackend, for the backdrop.
     QtObject {
         id: song
-        readonly property string artwork: "qrc:/shared/preview/rainbow.jpg"
+        readonly property string artwork: root.artwork
         readonly property bool artworkPending: false
         readonly property bool playing: root.running
         readonly property var lyrics: [1]
@@ -268,7 +269,7 @@ Item {
                         id: photo
                         width: parent.width
                         height: parent.height
-                        source: "qrc:/shared/preview/rainbow.jpg"
+                        source: root.artwork
                         sourceSize: Qt.size(737, 832)
                         fillMode: Image.PreserveAspectCrop
                         smooth: true

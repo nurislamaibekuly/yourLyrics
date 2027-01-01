@@ -42,6 +42,9 @@ public:
 
     // Asks the player what is on, every second while it plays.
     void follow(std::function<Now()> now, std::function<QImage()> cover);
+    // Tells which songs are starred, for the recap.
+    void setFavorites(std::function<bool(const QString &title, const QString &artist)> isFavorite)
+    { m_isFavorite = std::move(isFavorite); }
     void setPlaying(bool playing);
     // One look at the player, `seconds` after the last one.
     void heard(const Now &now, double seconds, const QDateTime &when = QDateTime::currentDateTime());
@@ -53,7 +56,10 @@ public:
 
     // The week that many weeks ago: 0 is this one.
     Q_INVOKABLE QVariantMap week(int back) const;
-    QVariantMap weekOf(const QDate &today) const;
+    // `now` matters for the week that isn't over: only as much of the one before is compared.
+    QVariantMap weekOf(const QDate &today, const QDateTime &now = QDateTime::currentDateTime()) const;
+    // How often this song was played, as far back as the history goes.
+    Q_INVOKABLE int plays(const QString &title, const QString &artist) const;
     Q_INVOKABLE void clear();
 
 signals:
@@ -87,6 +93,7 @@ private:
     bool m_coverKept = false;
     std::function<Now()> m_now;
     std::function<QImage()> m_cover;
+    std::function<bool(const QString &, const QString &)> m_isFavorite;
     QTimer m_timer;
     QElapsedTimer m_clock;
 };

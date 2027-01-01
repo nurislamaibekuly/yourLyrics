@@ -42,6 +42,7 @@ Item {
     signal toggleLyrics()
     signal openSources()
     signal openAmbient()
+    signal openFavorites()
 
     readonly property bool isIos: uiStyle === "ios"
     readonly property bool isPhoneLandscape: uiStyle === "phone_landscape"
@@ -50,36 +51,86 @@ Item {
     readonly property bool isOldMac: uiStyle === "macos_old"
     readonly property bool isMacos: !isIos && !isPhoneLandscape && !isIpados && !isTvos && !isOldMac
     readonly property bool iosCompact: isIos && lyricsVisible
-    // One shared critically damped spring (0.32 s response, 1.0 damping) drives
-    // artwork, extended animated artwork morph, title, artist, and menu together.
-    property real iosCompactProgress: iosCompact ? 1.0 : 0.0
+    // Portrait iOS, opening and closing the lyrics as Apple Music does it. The cover and the
+    // lyrics (in Main.qml) move on one spring. The title block moves straight up or down on
+    // its own, a little slower on the way back to the big cover. There are two of them, one
+    // for each place: they travel together while one fades into the other.
+    // Plain values: a binding would jump to the end before the animation starts.
+    property real iosCompactProgress: 0
+    property real iosMetaProgress: 0
+    property real _bigMetaAlpha: 1
+    property real _smallMetaAlpha: 0
     property var _compactSpring: null
-    onIosCompactChanged: {
+    property var _metaSpring: null
+    function _placeCompact() {
         const target = iosCompact ? 1.0 : 0.0
-        if (!isIos) {
-            _compactSpring = null
-            iosCompactProgress = target
+        metaSwap.stop()
+        _compactSpring = null
+        _metaSpring = null
+        iosCompactProgress = target
+        iosMetaProgress = target
+        _bigMetaAlpha = 1.0 - target
+        _smallMetaAlpha = target
+    }
+    onIosCompactChanged: {
+        // Turning the phone swaps the whole layout at once.
+        if (!isIos || !_settled || _bleedStyle !== uiStyle) {
+            _placeCompact()
             return
         }
-        if (_compactSpring)
-            Springs.retargetAnalyticalSpring(_compactSpring, target, 0.32, 1.0)
-        else
-            _compactSpring = Springs.makeAnalyticalSpring(iosCompactProgress, target, 0.32, 1.0)
+        const target = iosCompact ? 1.0 : 0.0
+        metaSwap.stop()
+        _compactSpring = Springs.springTo(_compactSpring, iosCompactProgress, target, 450, 45)
+        _metaSpring = Springs.springTo(_metaSpring, iosMetaProgress, target,
+            iosCompact ? 450 : 350, iosCompact ? 45 : 40)
         compactAnim.running = true
+
+        metaOut.property = iosCompact ? "_bigMetaAlpha" : "_smallMetaAlpha"
+        metaIn.property = iosCompact ? "_smallMetaAlpha" : "_bigMetaAlpha"
+        // Turned around halfway: only what is left of each fade.
+        // Opening, the new one waits until the old one is gone, as in Apple Music. Closing, it
+        // comes in as soon as it is clear of the cover: waiting there too looks like a delay.
+        metaOut.duration = 100 * root[metaOut.property]
+        metaWait.duration = iosCompact ? metaOut.duration : 60 * root[metaOut.property]
+        metaIn.duration = (iosCompact ? 180 : 140) * (1.0 - root[metaIn.property])
+        metaSwap.start()
+    }
+    ParallelAnimation {
+        id: metaSwap
+        NumberAnimation {
+            id: metaOut
+            target: root
+            to: 0
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: [0.42, 0, 0.58, 1, 1, 1]
+        }
+        SequentialAnimation {
+            PauseAnimation { id: metaWait }
+            NumberAnimation {
+                id: metaIn
+                target: root
+                to: 1
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: [0.42, 0, 0.58, 1, 1, 1]
+            }
+        }
     }
     FrameAnimation {
         id: compactAnim
+        function step(spring) {
+            if (!spring)
+                return null
+            Springs.stepAnalyticalSpring(spring, Math.min(frameTime, 0.05))
+            return Springs.isAnalyticalSettled(spring, 0.0005, 0.002) ? null : spring
+        }
         onTriggered: {
-            const s = root._compactSpring
-            if (!s) { running = false; return }
-            Springs.stepAnalyticalSpring(s, Math.min(frameTime, 0.05))
-            if (Springs.isAnalyticalSettled(s, 0.0005, 0.002)) {
-                root.iosCompactProgress = s.target
-                root._compactSpring = null
+            const target = root.iosCompact ? 1.0 : 0.0
+            root._compactSpring = step(root._compactSpring)
+            root._metaSpring = step(root._metaSpring)
+            root.iosCompactProgress = root._compactSpring ? root._compactSpring.value : target
+            root.iosMetaProgress = root._metaSpring ? root._metaSpring.value : target
+            if (!root._compactSpring && !root._metaSpring)
                 running = false
-            } else {
-                root.iosCompactProgress = s.value
-            }
         }
     }
 
@@ -87,23 +138,26 @@ Item {
 
     // iOS metrics (full-width on widescreen with 460px phone cluster)
     readonly property real iosCluster: Math.min(width, 460)
-    readonly property real iosInset: width * 0.085
-    readonly property real iosContentW: width * 0.83
+    readonly property real iosInset: width * 0.082
+    readonly property real iosContentW: width * 0.836
     readonly property real iosClusterLeft: Math.min((width - iosCluster) / 2, iosInset)
-    readonly property real iosCompactArtSize: iosCluster * 0.174
-    readonly property real iosExpandedArtSize: Math.min(width * 0.855, height * 0.46)
-    readonly property real iosCompactArtLeft: Math.min(iosClusterLeft + iosCluster * 0.085, iosInset)
+    readonly property real iosCompactArtSize: iosCluster * 0.183
+    readonly property real iosExpandedArtSize: Math.min(width * 0.88, height * 0.46)
+    readonly property real iosCompactArtLeft: Math.min(iosClusterLeft + iosCluster * 0.085, width * 0.0813)
     readonly property real iosExpandedArtLeft: (width - iosExpandedArtSize) / 2
-    readonly property real iosCompactArtTop: height * 0.08
+    readonly property real iosCompactArtTop: height * 0.15 - iosCompactArtSize / 2
+    readonly property real iosCompactTitleSize: 17
+    readonly property real iosCompactArtistSize: 16
+    readonly property real iosCompactFade: 12 // just short of the cover
     readonly property real iosExpandedArtTop: height * 0.311 - iosExpandedArtSize / 2
-    readonly property real iosExpandedTitleSize: theme.clamp(18, width * 0.049, 21)
-    readonly property real iosExpandedArtistSize: theme.clamp(17, width * 0.047, 20)
-    readonly property real iosExpandedBlockH: iosExpandedTitleSize * 1.24 + 2 + iosExpandedArtistSize * 1.24
-    readonly property real iosCompactTitleX: iosCompactArtLeft + iosCluster * 0.217
-    readonly property real iosCompactTitleY: iosCompactArtTop + iosCompactArtSize / 2 - (17 * 1.24 + 2 + 17 * 1.24) / 2
-    readonly property real iosCompactArtistY: iosCompactTitleY + 17 * 1.24 + 2
-    readonly property real iosExpandedTitleY: Math.min(height * 0.565, height * 0.655 - iosExpandedBlockH - Math.max(14, height * 0.024))
-    readonly property real iosExpandedArtistY: iosExpandedTitleY + iosExpandedTitleSize * 1.24 + 2
+    readonly property real iosExpandedTitleSize: theme.clamp(18, width * 0.0498, 21)
+    readonly property real iosExpandedArtistSize: iosExpandedTitleSize
+    readonly property real iosExpandedBlockH: iosExpandedTitleSize * 1.24 + iosExpandedArtistSize * 1.24
+    readonly property real iosCompactTitleX: iosCompactArtLeft + iosCompactArtSize + iosCluster * 0.0304
+    readonly property real iosCompactTitleY: iosCompactArtTop + iosCompactArtSize / 2 - 20
+    readonly property real iosCompactArtistY: iosCompactTitleY + 20
+    readonly property real iosExpandedTitleY: Math.min(height * 0.563, height * 0.655 - iosExpandedBlockH - Math.max(14, height * 0.024))
+    readonly property real iosExpandedArtistY: iosExpandedTitleY + iosExpandedTitleSize * 1.24
 
     // iPhone landscape, from Apple Music on iOS 27: the cover fills the height between 38 pt
     // margins, or half the width if that is less, and the column beside it keeps the same
@@ -138,15 +192,21 @@ Item {
         || immersiveIdle || oldMacIdle
     property real phoneControlsAlpha: isIos ? Math.max(0, Math.min(1, iosShown)) : (controlsHidden ? 0.0 : 1.0)
 
-    // Apple Music on iOS (MediaCoreUI). Leaving, idle controls fade on interpolatingSpring(mass 1,
-    // stiffness 986, damping 62) and drop 40 pt on the slower (300, 40), so they are gone before
-    // they have moved far. Coming back, both run on (300, 40). In landscape only the footer
-    // leaves: it slides out below on (300, 40).
+    // Apple Music on iOS. Leaving, idle controls fade on a spring (mass 1, stiffness 986, damping
+    // 62) and sink on the slower (300, 40). Coming back, both run on (300, 40). The time bar sinks
+    // all the way to the bottom edge; the rows under it go less far, so they close up on the way.
+    // What floats over the lyrics only fades, and comes back 0.15 s later. In landscape only the
+    // footer leaves: it slides out below on (300, 40).
     property bool phoneIdle: false
     readonly property bool springHidden: isPhoneLandscape ? phoneIdle : controlsHidden
     readonly property real iosShown: fadeSpring.value
     readonly property real iosSettled: moveSpring.value
-    readonly property real iosDrop: isIos ? 40 * (1 - iosSettled) : 0
+    readonly property real iosFloating: floatSpring.value
+    readonly property real iosDrop: isIos
+        ? Math.max(0, height - 34 - (timeY + timeSize * 1.2)) * (1 - iosSettled) : 0
+    readonly property real iosButtonsDrop: iosDrop * 0.9
+    readonly property real iosVolumeDrop: iosDrop * 0.8
+    readonly property real iosFooterDrop: iosDrop * 0.4
     readonly property real phoneFooterDrop: isPhoneLandscape ? (height - phoneFooterTop) * (1 - iosSettled) : 0
     // Turned around halfway it keeps its speed, as Apple's does.
     component ControlsSpring: FrameAnimation {
@@ -184,10 +244,22 @@ Item {
     }
     ControlsSpring { id: fadeSpring }
     ControlsSpring { id: moveSpring }
+    ControlsSpring { id: floatSpring }
+    Timer {
+        id: floatWait
+        interval: 150
+        onTriggered: floatSpring.go(1, 300, 40)
+    }
     onSpringHiddenChanged: {
         const to = springHidden ? 0 : 1
         fadeSpring.go(to, springHidden ? 986 : 300, springHidden ? 62 : 40)
         moveSpring.go(to, 300, 40)
+        if (springHidden) {
+            floatWait.stop()
+            floatSpring.go(0, 986, 62)
+        } else {
+            floatWait.restart()
+        }
     }
     Behavior on phoneControlsAlpha {
         enabled: root.isPhoneLandscape || root.isTvos || root.isOldMac || root.bleedArtwork
@@ -235,11 +307,12 @@ Item {
     readonly property real ipadBottomStackH: ipadArtSize * 0.5
     readonly property real ipadColLeft: (width * 0.43 - ipadArtSize) / 2
     // The AirPlay icon under the volume bar, starting where the progress bar does while the
-    // lyrics are open. It stays there when the column moves to the middle.
+    // lyrics are open. It stays there when the column moves to the middle. Without the
+    // volume bar it takes its place.
     readonly property real ipadAirplaySize: Math.max(18, ipadArtSize * 0.035)
     readonly property real ipadAirplayX: ipadColLeft + ipadAirplaySize / 2
     readonly property real ipadAirplayY: Math.min(height - 24,
-        inlineVolumeBar.y + inlineVolumeBar.height / 2 + Math.max(34, ipadArtSize * 0.118))
+        inlineVolumeBar.y + inlineVolumeBar.height / 2 + (appSettings.volumeShown ? Math.max(34, ipadArtSize * 0.118) : 0))
     readonly property real ipadArtTop: Math.max(ipadMargin, (height - (ipadArtSize + ipadBottomStackH)) / 2)
     readonly property real ipadArtBottom: ipadArtTop + ipadArtSize
 
@@ -284,7 +357,7 @@ Item {
         return height * theme.artworkTopRatio
     }
     readonly property real artworkRadius: {
-        if (isIos) return 10 + (5 - 10) * iosCompactProgress
+        if (isIos) return 13.5 + (10 - 13.5) * iosCompactProgress
         if (isPhoneLandscape) return 10 * phoneUnit
         if (isIpados) return 10
         if (isTvos) return height * 0.018
@@ -308,28 +381,21 @@ Item {
         if (isOldMac) return oldText
         return Math.max(14, height * theme.artistSizeRatio)
     }
-    // Portrait iOS keeps two metadata blocks instead of morphing one: the big
-    // block rides under the artwork and fades out early, the small block rides
-    // with the shrinking artwork into its spot beside it and fades in late.
     readonly property real iosTitleScale: isIos ? iosExpandedTitleSize / 17 : 1.0
     readonly property real iosArtistScale: isIos ? iosExpandedArtistSize / 17 : 1.0
     function _smooth(a, b, x) {
         const t = Math.max(0, Math.min(1, (x - a) / (b - a)))
         return t * t * (3 - 2 * t)
     }
-    readonly property real iosExpandedMetaAlpha: isIos ? 1.0 - _smooth(0.08, 0.55, iosCompactProgress) : 1.0
-    readonly property real iosCompactMetaAlpha: isIos ? _smooth(0.6, 0.93, iosCompactProgress) : 0.0
-    // How much bigger the artwork is than its compact size right now
-    readonly property real iosArtGrowth: artworkSize - iosCompactArtSize
-    // Big block: fixed x, sits the same gap below the artwork's bottom edge
-    readonly property real iosExpandedMetaY: artworkTop + artworkSize
-        + (iosExpandedTitleY - iosExpandedArtTop - iosExpandedArtSize)
-    // Small block: rests beside the artwork; while the artwork is bigger it is
-    // pulled back over it (1.42x the growth leftwards, 0.77x downwards)
-    readonly property real iosCompactMetaX: artworkLeft + artworkSize
-        + (iosCompactTitleX - iosCompactArtLeft - iosCompactArtSize) - 1.42 * iosArtGrowth
-    readonly property real iosCompactMetaDY: (artworkTop + artworkSize / 2)
-        - (iosCompactArtTop + iosCompactArtSize / 2) + 0.77 * iosArtGrowth
+    readonly property real iosExpandedMetaAlpha: isIos ? _bigMetaAlpha : 1.0
+    readonly property real iosCompactMetaAlpha: isIos ? _smallMetaAlpha : 0.0
+    // The star and the dots belong to whichever is showing, and glide between the two.
+    readonly property real iosSmallMix: _smallMetaAlpha + _bigMetaAlpha > 0
+        ? _smallMetaAlpha / (_smallMetaAlpha + _bigMetaAlpha) : iosCompact ? 1 : 0
+    // How far each block is from its own place. Both are always at the same height.
+    readonly property real iosMetaTravel: iosCompactTitleY - iosExpandedTitleY
+    readonly property real iosExpandedMetaDY: iosMetaTravel * iosMetaProgress
+    readonly property real iosCompactMetaDY: -iosMetaTravel * (1.0 - iosMetaProgress)
     readonly property real timeSize: {
         if (isIos) return 12
         if (isPhoneLandscape) return Math.max(11, 12 * phoneUnit)
@@ -344,7 +410,7 @@ Item {
     readonly property real timeBaseline: height * theme.timeBaselineRatio
 
     readonly property real progressTopY: {
-        if (isIos) return height * 0.655
+        if (isIos) return height * 0.6585
         if (isPhoneLandscape) return phoneArtTop + phoneArtSize * 0.351 - progressHeight / 2
         if (isIpados) return Math.max(ipadArtBottom + ipadArtSize * 0.226, artistY + artistSize * 1.28 + 10)
         if (isTvos) return height * 0.8385
@@ -367,14 +433,22 @@ Item {
         return Math.max(19, height * 0.025)
     }
 
+    // The star stands left of the dots. Apple TV and macOS 15 have it in the menu.
+    readonly property bool starShows: !isTvos && !isOldMac && appSettings.starShown
+    readonly property real starRoom: !starShows ? 0 : isIos ? 49 : isPhoneLandscape ? 49 * phoneUnit
+        : metadataSize + Math.max(4, metadataSize * 0.22)
+
     // Where the cover is on screen, for scenes that open out of it.
     readonly property rect coverRect: Qt.rect(artworkGroup.shownX, artworkGroup.shownY,
                                               artworkGroup.shownSize, artworkGroup.shownSize)
     // Immersive artwork beside the lyrics runs into the window's corner.
-    readonly property real coverCornered: bleedProgress * (1.0 - slideProgress)
+    readonly property real coverCornered: bleedProgress * (1.0 - openProgress)
 
     // Slide to center when lyrics are hidden (macOS, iPadOS, tvOS)
     property real slideProgress: 0
+    // How far immersive artwork has opened to the whole window. In iPhone landscape the controls
+    // are beside the cover, so it stays as it is and only a wide photo fills the window.
+    readonly property real openProgress: isPhoneLandscape ? slideProgress * wideArt.mix : slideProgress
     NumberAnimation {
         id: slideAnim
         target: root
@@ -430,9 +504,10 @@ Item {
     Glide { id: bleedGlide; host: root; name: "bleedProgress" }
     // Without lyrics, a cover whose subject runs off one side sits against that side of the
     // window: -1 left, 0 centred, 1 right.
+    // Not in iPhone landscape: the controls take the right side, so every cover stays on the left.
     property real artLean: 0
     readonly property real wantedLean: nowPlaying.artworkLean || 0
-    readonly property bool _leanShows: _settled && slideProgress > 0.01 && bleedProgress > 0.01 && wideArt.mix < 0.99
+    readonly property bool _leanShows: !isPhoneLandscape && _settled && slideProgress > 0.01 && bleedProgress > 0.01 && wideArt.mix < 0.99
     onWantedLeanChanged: {
         if (!_leanShows)
             _setLean()
@@ -475,7 +550,8 @@ Item {
     // Title & artist computed positions (synchronized with iosCompactProgress)
     // Marquee labels extend this far past the text column on each side; the
     // scrolling text fades out over it.
-    readonly property real marqueeInset: 15
+    readonly property real marqueeInset: 16
+    readonly property bool phoneText: isIos || isPhoneLandscape
     readonly property real titleX: {
         if (isIos) return iosInset
         if (isPhoneLandscape) return phoneRightX
@@ -485,15 +561,15 @@ Item {
         return artworkLeft + columnSlideX
     }
     readonly property real titleW: {
-        if (isIos) return Math.max(100, (iosInset + iosContentW - 44 - titleX) / Math.max(0.5, iosTitleScale))
-        if (isPhoneLandscape) return Math.max(100, phoneRightW - 48 * phoneUnit)
-        if (isIpados) return Math.max(100, ipadArtSize - 36)
+        if (isIos) return Math.max(100, (iosInset + iosContentW - 39 - starRoom - marqueeInset - titleX) / Math.max(0.5, iosTitleScale))
+        if (isPhoneLandscape) return Math.max(100, phoneRightW - 48 * phoneUnit - starRoom)
+        if (isIpados) return Math.max(100, ipadArtSize - 36 - starRoom)
         if (isTvos) return tvArtSize
         if (isOldMac) return oldBarW
-        return Math.max(80, artworkSize - metadataSize - 8)
+        return Math.max(80, artworkSize - metadataSize - 8 - starRoom)
     }
     readonly property real titleY: {
-        if (isIos) return iosExpandedMetaY
+        if (isIos) return iosExpandedTitleY + iosExpandedMetaDY
         if (isPhoneLandscape) // Without an artist the title sits in the middle of the header.
             return phoneHeaderMid - phoneTitleSize * 0.62 - (shownArtist.length > 0 ? phoneLinePitch / 2 : 0)
         if (isIpados) return ipadArtBottom + ipadMetaGap
@@ -502,7 +578,7 @@ Item {
         return Math.max(artworkTop + artworkSize + 14, titleBaseline - titleSize * 0.8554)
     }
     readonly property real artistY: {
-        if (isIos) return iosExpandedMetaY + (iosExpandedArtistY - iosExpandedTitleY)
+        if (isIos) return iosExpandedArtistY + iosExpandedMetaDY
         if (isPhoneLandscape) return phoneHeaderMid - phoneArtistSize * 0.62 + phoneLinePitch / 2
         if (isIpados) return titleY + titleSize * 1.24 + 1
         if (isTvos) return titleY + titleSize * 1.3
@@ -510,9 +586,23 @@ Item {
         return Math.max(titleY + titleSize * 1.24, artistBaseline - artistSize * 0.8554)
     }
 
-    readonly property bool bleedArtwork: appSettings.bleedArtwork && (isMacos || isOldMac || isIpados || isTvos)
+    readonly property bool bleedArtwork: appSettings.bleedArtwork && (isMacos || isOldMac || isIpados || isTvos || isPhoneLandscape)
     property real bleedProgress: 0
-    onBleedArtworkChanged: if (_settled) bleedGlide.go(bleedArtwork ? 1 : 0)
+    // Turning the phone swaps the whole layout at once, so the picture doesn't glide in or out.
+    property string _bleedStyle: ""
+    function _noteStyle() { _bleedStyle = uiStyle }
+    onUiStyleChanged: Qt.callLater(_noteStyle)
+    onBleedArtworkChanged: {
+        if (!_settled)
+            return
+        const phone = ["ios", "phone_landscape"]
+        if (_bleedStyle !== uiStyle && phone.includes(_bleedStyle) && phone.includes(uiStyle)) {
+            bleedGlide.halt()
+            bleedProgress = bleedArtwork ? 1 : 0
+        } else {
+            bleedGlide.go(bleedArtwork ? 1 : 0)
+        }
+    }
     // The card's edges go soft early on the way, and get crisp late on the way back.
     readonly property real bleedSoftness: _smooth(0.0, 0.4, bleedProgress)
 
@@ -528,7 +618,7 @@ Item {
     readonly property bool supportsExtendedArt: isIos && (width > height || animatedFrameAspect < 0.99)
     readonly property bool extendedAnimatedArt: supportsExtendedArt && animatedVideoReady && !heldVideo.leaving
     // Crossfades the extended animated artwork in when a track's video first becomes ready;
-    // collapse/uncollapse itself is driven exclusively by iosCompactProgress (0.32 s spring).
+    // collapse/uncollapse itself is driven exclusively by iosCompactProgress.
     property real extendedReadyMix: extendedAnimatedArt ? 1.0 : 0.0
     Behavior on extendedReadyMix {
         NumberAnimation { duration: 320; easing.type: Easing.OutCubic }
@@ -557,6 +647,9 @@ Item {
     Component.onCompleted: {
         slideProgress = lyricsVisible ? 0 : 1
         bleedProgress = bleedArtwork ? 1 : 0
+        _setLean()
+        _noteStyle()
+        _placeCompact()
         _settled = true
         syncAnimatedArt()
         syncWideArt()
@@ -636,10 +729,10 @@ Item {
         parent: root.immersiveHost || root
         anchors.fill: parent
         opacity: root._smooth(0.0, 0.05, root.bleedProgress)
-            * Math.max(root._smooth(0.0, 0.04, root.slideProgress), 1.0 - root._smooth(0.93, 1.0, root.bleedProgress))
+            * Math.max(root._smooth(0.0, 0.04, root.openProgress), 1.0 - root._smooth(0.93, 1.0, root.bleedProgress))
         visible: opacity > 0.001
 
-        readonly property real opened: root._smooth(0.02, 0.94, root.slideProgress) * root._smooth(0.0, 0.94, root.bleedProgress)
+        readonly property real opened: root._smooth(0.02, 0.94, root.openProgress) * root._smooth(0.0, 0.94, root.bleedProgress)
         readonly property real density: Math.min(Screen.devicePixelRatio * appSettings.uiScale, 4096 / Math.max(1, width))
         layer.enabled: visible && opened < 1
         layer.smooth: true
@@ -652,8 +745,8 @@ Item {
             property real open: immersiveLayer.opened
             // Out of a card it opens to all sides alike. Beside the lyrics it goes for the
             // window's corner first, so the cover never shows an edge on its way there.
-            property real begin: 0.45 - 0.47 * root.bleedProgress * root.slideProgress
-                - 1.5 * root._smooth(0.0, 0.35, root.bleedProgress) * (1.0 - root.slideProgress)
+            property real begin: 0.45 - 0.47 * root.bleedProgress * root.openProgress
+                - 1.5 * root._smooth(0.0, 0.35, root.bleedProgress) * (1.0 - root.openProgress)
             vertexShader: "qrc:/shaders/default_300es.vert.qsb"
             fragmentShader: "qrc:/shaders/immersive_open.frag.qsb"
         }
@@ -747,8 +840,10 @@ Item {
         Rectangle {
             anchors.fill: parent
             // On macOS 15 there is always something at the bottom: the title or the buttons.
-            opacity: (root.isOldMac ? 1.0 : root.immersiveAlpha) * root._smooth(0.0, 0.8, root.slideProgress) * root._smooth(0.1, 0.9, root.bleedProgress)
+            opacity: (root.isOldMac ? 1.0 : root.immersiveAlpha) * root._smooth(0.0, 0.8, root.openProgress) * root._smooth(0.1, 0.9, root.bleedProgress)
             gradient: Gradient {
+                // Under the controls: at the bottom, or on the right in iPhone landscape.
+                orientation: root.isPhoneLandscape ? Gradient.Horizontal : Gradient.Vertical
                 GradientStop { position: 0.0; color: "transparent" }
                 // Eased in: a straight ramp shows a line where it starts on bright pictures.
                 GradientStop { position: 0.20; color: "transparent" }
@@ -769,11 +864,13 @@ Item {
         readonly property real baseX: root.artworkLeft + root.albumSlideX
         // Immersive art is always the whole square cover. Beside the lyrics it sits in the
         // top-left corner; hiding them moves it to where the extended art draws it.
-        readonly property real bleedSide: Math.min(root.width * (root.isIpados || root.isOldMac ? 0.49 : 0.54), root.height * 0.78)
-        readonly property real fullSide: Math.min(root.width, root.height)
+        // In iPhone landscape nothing is under it, so it takes the height up to the column.
+        readonly property real bleedSide: root.isPhoneLandscape ? Math.min(root.height, root.phoneRightX)
+            : Math.min(root.width * (root.isIpados || root.isOldMac ? 0.49 : 0.54), root.height * 0.78)
+        readonly property real fullSide: root.isPhoneLandscape ? bleedSide : Math.min(root.width, root.height)
         // Leaves its corner a moment after the full-window picture is there to cover the gap.
-        readonly property real travel: 1.06 * root.slideProgress * root.slideProgress / (Math.abs(root.slideProgress) + 0.06)
-        readonly property real bleedX: (root.width - fullSide) / 2 * (1.0 + root.artLean) * travel
+        readonly property real travel: 1.06 * root.openProgress * root.openProgress / (Math.abs(root.openProgress) + 0.06)
+        readonly property real bleedX: root.isPhoneLandscape ? 0 : (root.width - fullSide) / 2 * (1.0 + root.artLean) * travel
         readonly property real bleedW: bleedSide + (fullSide - bleedSide) * travel
         readonly property real bleedH: bleedW
         // Between the card and the corner, landing a moment before the switch is complete.
@@ -797,7 +894,7 @@ Item {
         // shrinking extended canvas so it arrives cleanly as the compact thumbnail.
         opacity: (root.isIos && root.supportsExtendedArt)
             ? (1.0 - root.extendedReadyMix * (1.0 - Springs.clamp(root.iosCompactProgress, 0.0, 1.0)))
-            : 1.0 - root._smooth(0.15, 0.5, root.bleedProgress) * root._smooth(0.06, 0.22, root.slideProgress)
+            : 1.0 - root._smooth(0.15, 0.5, root.bleedProgress) * root._smooth(0.06, 0.22, root.openProgress)
 
         property real springVelocity: 0
         property bool moving: false
@@ -825,7 +922,7 @@ Item {
             }
         }
         readonly property real shadowProgress: Math.max(0, (playbackScale - 0.73) / 0.27)
-        readonly property real shadowUnit: root.artworkRadius / 10 / Math.max(0.5, scale)
+        readonly property real shadowUnit: (root.isIos ? 1 - 0.5 * root.iosCompactProgress : root.artworkRadius / 10) / Math.max(0.5, scale)
         readonly property real effectiveRadius: root.artworkRadius * (1.0 - root.bleedProgress)
         readonly property real surfaceAlphaMask: 1.0 - root.bleedSoftness
 
@@ -849,7 +946,7 @@ Item {
             height: parent.height * extent.y
             visible: root.bleedProgress > 0.001
             property real boxed: 1.0 - root.bleedProgress
-            opacity: root.bleedProgress * (1.0 - root._smooth(0.0, 0.4, root.slideProgress))
+            opacity: root.bleedProgress * (1.0 - root._smooth(0.0, 0.4, root.openProgress))
             vertexShader: "qrc:/shaders/default_300es.vert.qsb"
             fragmentShader: "qrc:/shaders/immersive_glow.frag.qsb"
             // All low detail: draw it small, and only again when the art changes.
@@ -949,6 +1046,7 @@ Item {
         centered: root.isOldMac
         text: root.shownTitle
         changeKey: root.nowPlaying.title + "\n" + root.nowPlaying.artist
+        changeAtOnce: root.isIos || root.isPhoneLandscape
         fontFamily: root.theme.fontFamily
         pixelSize: root.titleSize
         weight: root.isOldMac ? Font.Bold : root.isIos ? Font.DemiBold : Font.Medium
@@ -980,11 +1078,12 @@ Item {
         text: root.isOldMac && root.shownArtist.length > 0 && root.nowPlaying.album
             ? root.shownArtist + " — " + root.nowPlaying.album : root.shownArtist
         changeKey: root.nowPlaying.title + "\n" + root.nowPlaying.artist
+        changeAtOnce: root.isIos || root.isPhoneLandscape
         changeDelay: 70
         fontFamily: root.theme.fontFamily
         pixelSize: root.artistSize
         weight: root.isIos || root.isPhoneLandscape ? Font.Normal : Font.Medium
-        color: root.isOldMac ? "#8cffffff" : "#66ffffff"
+        color: root.isOldMac ? "#8cffffff" : root.phoneText ? "#77ffffff" : "#66ffffff"
         layer.enabled: true
         layer.smooth: true
         layer.textureSize: Qt.size(
@@ -999,19 +1098,20 @@ Item {
     // Compact title/artist beside the small artwork (portrait iOS only)
     MarqueeLabel {
         id: compactTitleMarquee
-        badgeSize: root.explicit ? Math.round(17 * 0.8) : 0
+        badgeSize: root.explicit ? Math.round(root.iosCompactTitleSize * 0.8) : 0
         visible: root.isIos && opacity > 0.001
         opacity: root.iosCompactMetaAlpha
-        x: root.iosCompactMetaX - inset
+        x: root.iosCompactTitleX - inset
         y: root.iosCompactTitleY + root.iosCompactMetaDY
-        width: Math.max(100, root.iosInset + root.iosContentW - 44 - root.iosCompactTitleX) + 2 * inset
-        inset: root.marqueeInset
+        width: Math.max(100, root.iosInset + root.iosContentW - 39 - root.starRoom - inset - root.iosCompactTitleX) + 2 * inset
+        inset: root.iosCompactFade
         syncGroup: [compactArtistMarquee]
-        height: Math.ceil(17 * 1.35)
+        height: Math.ceil(root.iosCompactTitleSize * 1.35)
         text: root.shownTitle
         changeKey: root.nowPlaying.title + "\n" + root.nowPlaying.artist
+        changeAtOnce: root.isIos || root.isPhoneLandscape
         fontFamily: root.theme.fontFamily
-        pixelSize: 17
+        pixelSize: root.iosCompactTitleSize
         weight: Font.DemiBold
         color: "#ffffff"
         layer.enabled: true
@@ -1026,21 +1126,46 @@ Item {
         id: compactArtistMarquee
         visible: root.isIos && opacity > 0.001
         opacity: root.iosCompactMetaAlpha
-        x: root.iosCompactMetaX - inset
+        x: root.iosCompactTitleX - inset
         y: root.iosCompactArtistY + root.iosCompactMetaDY
-        width: Math.max(100, root.iosInset + root.iosContentW - 44 - root.iosCompactTitleX) + 2 * inset
-        inset: root.marqueeInset
+        width: Math.max(100, root.iosInset + root.iosContentW - 39 - root.starRoom - inset - root.iosCompactTitleX) + 2 * inset
+        inset: root.iosCompactFade
         syncGroup: [compactTitleMarquee]
-        height: Math.ceil(17 * 1.35)
+        height: Math.ceil(root.iosCompactArtistSize * 1.35)
         text: root.shownArtist
         changeKey: root.nowPlaying.title + "\n" + root.nowPlaying.artist
+        changeAtOnce: root.isIos || root.isPhoneLandscape
         changeDelay: 70
         fontFamily: root.theme.fontFamily
-        pixelSize: 17
+        pixelSize: root.iosCompactArtistSize
         weight: Font.Normal
-        color: "#66ffffff"
+        color: "#77ffffff"
         layer.enabled: true
         layer.smooth: true
+        layer.effect: ShaderEffect {
+            vertexShader: "qrc:/shaders/default_300es.vert.qsb"
+            fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
+        }
+    }
+
+    // The bar at the top of Apple's player. Only for looks: there is nothing to pull down here.
+    Rectangle {
+        objectName: "topBar"
+        // In a short window the cover reaches up to it.
+        visible: root.isIos && root.iosExpandedArtTop > y + height + 8
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: Math.round(root.height * 0.0797 - height / 2)
+        width: Math.round(root.iosCluster * 0.1527)
+        height: 4
+        radius: 2
+        color: "#48ffffff"
+        antialiasing: true
+        z: 6
+        layer.enabled: visible
+        layer.smooth: true
+        layer.textureSize: Qt.size(
+            Math.max(1, Math.ceil(width * Screen.devicePixelRatio * appSettings.uiScale)),
+            Math.max(1, Math.ceil(height * Screen.devicePixelRatio * appSettings.uiScale)))
         layer.effect: ShaderEffect {
             vertexShader: "qrc:/shaders/default_300es.vert.qsb"
             fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
@@ -1125,7 +1250,7 @@ Item {
     MetadataMenu {
         id: metadataMenu
         x: {
-            if (root.isIos) return root.iosInset + root.iosContentW - width + 8
+            if (root.isIos) return root.iosInset + root.iosContentW - width + 5.5
             if (root.isPhoneLandscape) return root.phoneRightX + root.phoneRightW - 15 * root.phoneUnit - width / 2
             if (root.isIpados) return root.ipadColLeft + root.ipadArtSize - width + root.columnSlideX
             if (root.isOldMac) return progressBar.x + 6.5 - width / 2 // the dots line up with the bar
@@ -1135,9 +1260,9 @@ Item {
         y: {
             if (root.isIos) {
                 // Rides with whichever metadata block is showing
-                if (root.iosCompactProgress < 0.58)
-                    return root.iosExpandedMetaY + root.iosExpandedBlockH / 2 - height / 2
-                return root.iosCompactArtTop + root.iosCompactArtSize / 2 - height / 2 + root.iosCompactMetaDY
+                const big = root.iosExpandedTitleY + root.iosExpandedMetaDY + root.iosExpandedBlockH / 2 + 1 - height / 2
+                const small = root.iosCompactArtTop + root.iosCompactArtSize / 2 - height / 2 + root.iosCompactMetaDY
+                return big + (small - big) * root.iosSmallMix
             }
             if (root.isPhoneLandscape) return root.phoneHeaderMid - height / 2
             if (root.isIpados) return root.titleY + (root.titleSize * 1.24 + root.artistSize) / 2 - height / 2
@@ -1146,12 +1271,13 @@ Item {
             return (root.titleY + root.artistY + root.artistSize * 1.24) / 2 - height / 2
         }
         opacity: root.isTvos || root.isOldMac ? root.phoneControlsAlpha
-            : (root.isIos ? (root.iosCompactProgress < 0.58 ? root.iosExpandedMetaAlpha : root.iosCompactMetaAlpha) : root.immersiveAlpha)
+            : (root.isIos ? Math.max(root.iosCompactMetaAlpha, root.iosExpandedMetaAlpha) : root.immersiveAlpha)
         visible: opacity > 0.001
         enabled: !(root.isTvos && root.tvosControlsIdle) && !root.immersiveIdle && !root.oldMacIdle
         buttonSize: root.metadataSize
         // On tvOS the dots are as wide as Apple's 28 pt symbol.
-        iconSize: root.isIos ? 17 : (root.isPhoneLandscape ? Math.max(16, Math.round(17 * root.phoneUnit))
+        iconSource: root.isIos || root.isPhoneLandscape ? "qrc:/icons/phone-dots.svg" : "qrc:/shared/icons/dots.svg"
+        iconSize: root.isIos ? 24 : (root.isPhoneLandscape ? 24 * root.phoneUnit
             : (root.isIpados ? 14 : (root.isTvos ? root.metadataSize * 0.5 : -1)))
         transparentBackground: root.isIos || root.isPhoneLandscape || root.isOldMac
         extraItems: root.menuExtras
@@ -1168,6 +1294,23 @@ Item {
         onOpenLyrics: root.openLyrics()
         onOpenSources: root.openSources()
         onOpenAmbient: root.openAmbient()
+        z: 16
+    }
+
+    FavoriteButton {
+        id: favoriteButton
+        objectName: "favoriteButton"
+        x: metadataMenu.x - root.starRoom
+        y: metadataMenu.y
+        opacity: metadataMenu.opacity
+        visible: root.starShows && available && opacity > 0.001
+        enabled: metadataMenu.enabled
+        buttonSize: metadataMenu.buttonSize
+        iconSize: root.isIos || root.isPhoneLandscape ? metadataMenu.iconSize
+            : root.isIpados ? 18 : metadataMenu.buttonSize * 0.75
+        plain: metadataMenu.hideBackground
+        nowPlaying: root.nowPlaying
+        onListRequested: root.openFavorites()
         z: 16
     }
 
@@ -1219,13 +1362,15 @@ Item {
         : root.nowPlaying.position
 
     readonly property real timeY: {
-        if (isIos) return progressTopY + 16
+        if (isIos) return progressTopY + 18.5
         if (isPhoneLandscape) return phoneArtTop + phoneArtSize * 0.411 - timeSize * 0.62
         if (isIpados) return progressTopY + Math.max(12, ipadArtSize * 0.026)
         if (isTvos) return height * 0.8815 - timeSize * 0.8554
         if (isOldMac) return progressTopY - 11.5 - timeSize * 1.2 // above the bar
         return Math.max(progressTopY + progressHeight + 6, timeBaseline - timeSize * 0.8554)
     }
+
+    readonly property string minus: phoneText ? "\u2013" : "-"
 
     NumericTextItem {
         id: elapsedClock
@@ -1248,11 +1393,12 @@ Item {
         animate: false
         countsDown: false
         trailingAnchor: false
-        color: progressBar.elasticActive ? "#ffffff" : root.isOldMac ? "#8cffffff" : (progressBar.elastic ? "#7affffff" : "#3effffff")
+        color: progressBar.elasticActive ? "#ffffff" : root.isOldMac ? "#8cffffff" : (progressBar.elastic ? "#41ffffff" : "#3effffff")
         Behavior on color { ColorAnimation { duration: 220 } }
         fontFamily: root.theme.fontFamily
         fontSize: root.timeSize
-        fontWeight: root.isOldMac ? Font.Medium : Font.Normal
+        fontWeight: root.phoneText ? Font.Medium : root.isOldMac ? Font.Medium : Font.Normal
+        letterSpacing: root.phoneText ? root.timeSize * 0.055 : 0
         plusLighter: !root.isOldMac
         stiffness: 210
         damping: 20.8
@@ -1288,15 +1434,16 @@ Item {
             x: progressBar.trailingLabelShift
             y: root.iosDrop
         }
-        text: "-" + root.theme.formatTime(Math.max(0, root.nowPlaying.duration - root.displayedPosition))
+        text: root.minus + root.theme.formatTime(Math.max(0, root.nowPlaying.duration - root.displayedPosition))
         animate: false
         countsDown: false
         trailingAnchor: true
-        color: progressBar.elasticActive ? "#ffffff" : root.isOldMac ? "#8cffffff" : (progressBar.elastic ? "#7affffff" : "#3effffff")
+        color: progressBar.elasticActive ? "#ffffff" : root.isOldMac ? "#8cffffff" : (progressBar.elastic ? "#41ffffff" : "#3effffff")
         Behavior on color { ColorAnimation { duration: 220 } }
         fontFamily: root.theme.fontFamily
         fontSize: root.timeSize
-        fontWeight: root.isOldMac ? Font.Medium : Font.Normal
+        fontWeight: root.phoneText ? Font.Medium : root.isOldMac ? Font.Medium : Font.Normal
+        letterSpacing: root.phoneText ? root.timeSize * 0.055 : 0
         plusLighter: !root.isOldMac
         stiffness: 210
         damping: 20.8
@@ -1309,13 +1456,13 @@ Item {
         function onTrackChanged() {
             elapsedClock.snapText(root.theme.formatTime(root.displayedPosition), root.displayedPosition)
             const rem = Math.max(0, root.nowPlaying.duration - root.displayedPosition)
-            remainingClock.snapText("-" + root.theme.formatTime(rem), -rem)
+            remainingClock.snapText(root.minus + root.theme.formatTime(rem), -rem)
         }
     }
 
     TransportControls {
         id: transportControls
-        transform: Translate { y: root.iosDrop }
+        transform: Translate { y: root.iosButtonsDrop }
         opacity: root.phoneControlsAlpha
         visible: !root.isTvos && opacity > 0.001
         enabled: !root.controlsHidden
@@ -1328,8 +1475,9 @@ Item {
             return root.artworkLeft + root.columnSlideX
         }
         y: {
-            if (root.isIos) return root.height * 0.767 - height / 2
-            if (root.isPhoneLandscape) return root.phoneArtTop + root.phoneArtSize * 0.536 - height / 2
+            // Without the volume bar they sit halfway between the times and the row below.
+            if (root.isIos) return root.height * (appSettings.volumeShown ? 0.7625 : 0.806) - height / 2
+            if (root.isPhoneLandscape) return root.phoneArtTop + root.phoneArtSize * (appSettings.volumeShown ? 0.536 : 0.615) - height / 2
             if (root.isIpados) return Math.max(root.ipadArtBottom + root.ipadArtSize * 0.340 - height / 2, root.timeY + root.timeSize + 8)
             if (root.isOldMac) return root.oldRowMid - height / 2
             return Math.max(root.timeY + root.timeSize * 1.2 + 6, root.height * (root.theme.timeBaselineRatio + 0.005))
@@ -1354,9 +1502,9 @@ Item {
 
     InlineVolumeBar {
         id: inlineVolumeBar
-        transform: Translate { y: root.iosDrop }
+        transform: Translate { y: root.iosVolumeDrop }
         opacity: root.phoneControlsAlpha
-        visible: (root.isIos || root.isPhoneLandscape || root.isIpados) && opacity > 0.001
+        visible: appSettings.volumeShown && (root.isIos || root.isPhoneLandscape || root.isIpados) && opacity > 0.001
         enabled: !root.controlsHidden
         x: {
             if (root.isPhoneLandscape) return root.phoneRightX
@@ -1366,7 +1514,7 @@ Item {
         y: {
             if (root.isPhoneLandscape) return root.phoneArtTop + root.phoneArtSize * 0.721 - height / 2
             if (root.isIpados) return Math.max(root.ipadArtBottom + root.ipadArtSize * 0.447 - 20, transportControls.y + transportControls.height + 2)
-            return root.height * 0.86 - 20
+            return root.height * 0.862 - 20
         }
         width: {
             if (root.isPhoneLandscape) return root.phoneRightW
@@ -1374,7 +1522,7 @@ Item {
             return root.iosContentW
         }
         visualHeight: root.progressHeight
-        iconSize: root.isPhoneLandscape ? Math.max(32, 36 * root.phoneUnit) : 36
+        iconSize: root.isPhoneLandscape ? Math.max(28, 31 * root.phoneUnit) : root.isIos ? 31 : 36
         wide: root.isIpados
         elastic: root.isIos || root.isPhoneLandscape
         value: root.nowPlaying.volume

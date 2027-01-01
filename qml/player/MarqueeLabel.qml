@@ -1,10 +1,11 @@
 import QtQuick
 
-// Single-line label that scrolls when its text doesn't fit.
-// The text is drawn twice, `gap` apart. After `pauseMs` it slides left by one
-// copy at a constant `speed` and snaps back seamlessly, then pauses again.
-// `inset` is where the text rests and how far the edges fade while scrolling.
-// Labels listed in `syncGroup` wait for each other and start every pass together.
+// Single-line label that scrolls when its text doesn't fit, the way Apple Music does it.
+// The text is drawn twice, `gap` apart. One round is the pause and the slide to the second copy
+// together, run through a single ease in and out: the text gathers speed and slows down again.
+// Labels listed in `syncGroup` start every round together. Each slides at the same speed, so
+// the shorter one arrives first and waits for the other.
+// `inset` is where the text rests and how far the edges fade while it doesn't fit.
 Item {
     id: root
 
@@ -13,9 +14,9 @@ Item {
     property real pixelSize: 20
     property int weight: Font.Normal
     property color color: "#ffffff"
-    property real gap: 40
-    property real speed: 60          // px per second
-    property int pauseMs: 2000
+    property real gap: 32
+    property real speed: 30          // px per second, before the easing
+    property int pauseMs: 3000
     property real inset: 0
     // In the middle while the text fits.
     property bool centered: false
@@ -29,8 +30,9 @@ Item {
     implicitHeight: label.implicitHeight
 
     readonly property real textWidth: label.implicitWidth + (badgeSize > 0 ? badgeGap + badgeSize : 0)
-    readonly property bool overflows: textWidth > Math.max(0, width - 2 * inset)
+    readonly property bool overflows: textWidth > Math.max(0, width - (centered ? 2 : 1) * inset)
     readonly property real overflowsBy: overflows ? textWidth + gap : 0
+    readonly property real slideMs: overflowsBy / Math.max(1, speed) * 1000
     readonly property bool active: animate && overflows && visible && width > 0
     readonly property real fade: overflows ? Math.max(0, Math.min(width / 2, inset)) : 0
 
@@ -38,12 +40,22 @@ Item {
     // and the new one rises in; other changes to the text show at once.
     property string changeKey: ""
     property int changeDelay: 0
+    // Apple Music's player on a phone swaps the text without any animation.
+    property bool changeAtOnce: false
     property string shownText: ""
     property string shownKey: ""
     property real changeFade: 1
     property real changeShift: 0
 
     function applyText() {
+        if (changeAtOnce) {
+            changeAnim.stop()
+            changeFade = 1
+            changeShift = 0
+            shownKey = changeKey
+            shownText = text
+            return
+        }
         if (changeAnim.running && !changeAnim.swapped)
             return // still leaving; the latest text comes in after
         if (changeKey === shownKey || shownText === text || !visible) {
@@ -82,8 +94,10 @@ Item {
         }
     }
 
-    property bool waiting: false
-    property real offset: 0
+    property real roundMs: 1
+    property real round: 0 // 0 to 1, eased
+    readonly property real offset: !active ? 0
+        : -overflowsBy * Math.max(0, Math.min(1, (round * roundMs - pauseMs) / Math.max(1, slideMs)))
 
     Item {
         id: strip
@@ -156,59 +170,37 @@ Item {
     NumberAnimation {
         id: pass
         target: root
-        property: "offset"
+        property: "round"
         from: 0
-        to: -root.overflowsBy
-        duration: Math.max(1, root.overflowsBy / Math.max(1, root.speed) * 1000)
-        easing.type: Easing.Linear
-        onFinished: {
-            root.offset = 0
-            if (root.active) pause.restart()
-        }
-    }
-
-    Timer {
-        id: pause
-        interval: root.pauseMs
-        onTriggered: {
-            root.waiting = true
-            root.tryStart()
-        }
+        to: 1
+        loops: Animation.Infinite
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: [0.42, 0, 0.58, 1, 1, 1]
     }
 
     function members() {
         const list = [root]
         for (const m of (syncGroup || []))
             if (m && m !== root && list.indexOf(m) < 0) list.push(m)
-        return list.filter(m => m.active)
+        return list
     }
 
-    // Start the pass once every scrolling label in the group has finished its pause.
-    function tryStart() {
+    // Everyone in the group starts over together.
+    function restart() {
         const list = members()
-        if (list.length === 0 || !list.every(m => m.waiting)) return
-        for (const m of list) m.beginPass()
+        const longest = Math.max(1, ...list.filter(m => m.active).map(m => m.pauseMs + m.slideMs))
+        for (const m of list) m.run(longest)
     }
-
-    function beginPass() {
-        waiting = false
-        pause.stop()
-        pass.restart()
-    }
-
-    function resetMarquee() {
+    function run(ms) {
         pass.stop()
-        pause.stop()
-        waiting = false
-        offset = 0
-        if (active) pause.restart()
-        // A partner that stopped scrolling may be the one others were waiting on.
-        for (const m of (syncGroup || [])) if (m && m !== root && m.waiting) m.tryStart()
+        round = 0
+        roundMs = ms
+        pass.duration = ms
+        if (active) pass.start()
     }
 
     onTextChanged: Qt.callLater(applyText)
-    onShownTextChanged: Qt.callLater(resetMarquee)
-    onActiveChanged: Qt.callLater(resetMarquee)
-    onGapChanged: Qt.callLater(resetMarquee)
-    onBadgeSizeChanged: Qt.callLater(resetMarquee)
+    onShownTextChanged: Qt.callLater(restart)
+    onActiveChanged: Qt.callLater(restart)
+    onSlideMsChanged: Qt.callLater(restart)
 }

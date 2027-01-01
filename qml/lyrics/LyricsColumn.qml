@@ -31,6 +31,8 @@ Item {
     // engine instance with settings that are not saved yet.
     property var engine: lyricsEngine
     property int fontWeight: appSettings.lyricsWeight
+    // iPhone layouts set text and break Japanese lines as iOS does.
+    readonly property bool phoneText: uiStyle === "ios" || uiStyle === "phone_landscape"
     property bool useLineBlur: appSettings.lineBlur
     readonly property string themeFontFamily: theme.fontFamily
     onFontWeightChanged: scheduleLayout()
@@ -38,6 +40,13 @@ Item {
     readonly property bool swapPronunciation: appSettings.swapPronunciation
 
     signal shareLyricRequested(int lineIndex, var sourceGeom)
+    // Scrolled on purpose, and which way: on to later lines, or back.
+    signal scrolled(bool forward)
+    // A tap beside the lyrics, or where the controls were, while those are away.
+    signal controlsRequested()
+    readonly property bool phoneStyle: uiStyle === "ios" || uiStyle === "phone_landscape"
+    property real controlsTop: height
+    property real sideRoom: 0
 
     // The lines on screen. A song's old lines leave before the next ones come in.
     property var lines: []
@@ -111,7 +120,7 @@ Item {
             return fontSizeOverride
         const vh = appSettings.lyricsFontVh / 100.0
         if (uiStyle === "ios")
-            return Math.max(18, Math.min(34, width * 0.094) * (appSettings.lyricsFontVh / 5.0))
+            return Math.max(18, Math.min(34, width * 0.1012) * (appSettings.lyricsFontVh / 5.0))
         if (uiStyle === "phone_landscape")
             // The same share of the column as in portrait: 34 pt on an iPhone.
             return Math.max(18, Math.min(windowHeight * 0.085, width * 0.094) * (appSettings.lyricsFontVh / 5.0))
@@ -129,14 +138,15 @@ Item {
                      windowWidth * (appSettings.lyricsFontVh * 1030.0 / 1376.0 / 100.0)))
     }
     readonly property real effectiveLineHeight: {
-        if (uiStyle === "ios" || uiStyle === "phone_landscape") return 1.18
+        if (uiStyle === "ios") return 1.21 // 34 pt on 41
+        if (uiStyle === "phone_landscape") return 1.18
         if (uiStyle === "ipados") return 1.0833
         if (uiStyle === "tvos") return 1.2
         if (uiStyle === "macos_old") return 1.19
         return theme.lyricsLineHeight
     }
     readonly property real lineSpacing: {
-        if (uiStyle === "ios") return Math.max(18, fontSize * 0.72) * appSettings.lyricsSpacing
+        if (uiStyle === "ios") return Math.max(18, fontSize * 0.765) * appSettings.lyricsSpacing
         if (uiStyle === "phone_landscape") return Math.max(16, fontSize * 0.68) * appSettings.lyricsSpacing
         if (uiStyle === "ipados") return Math.max(24, fontSize * 0.85) * appSettings.lyricsSpacing
         if (uiStyle === "tvos") return fontSize * 1.316 * appSettings.lyricsSpacing
@@ -154,7 +164,7 @@ Item {
         if (anchorOverride >= 0)
             return anchorOverride
         if (uiStyle === "ios")
-            return Math.max(0, windowHeight * 0.265 - y)
+            return Math.max(0, windowHeight * 0.2736 - y)
         if (uiStyle === "phone_landscape") {
             if (phoneAnchor > 0)
                 return phoneAnchor
@@ -175,7 +185,8 @@ Item {
     // The iOS 27 lyrics style keeps lines to 0.85 of the width on phone layouts too.
     // Every line in the middle of the view, whoever sings it.
     property bool centered: false
-    readonly property real lineWidth: centered ? root.width : (uiStyle === "ios" || uiStyle === "phone_landscape")
+    // In portrait the margins are all there is to spare.
+    readonly property real lineWidth: centered || uiStyle === "ios" ? root.width : uiStyle === "phone_landscape"
         ? root.width * (appSettings.iosLyrics ? root.theme.lyricsWidthCoefficient : 1.0)
         : uiStyle === "macos_old" ? windowWidth * 0.38 - 20
         : (uiStyle === "tvos" ? root.width * 0.94 : root.width * root.theme.lyricsWidthCoefficient)
@@ -204,7 +215,7 @@ Item {
             const topSolid = Math.max(12, Math.min(48, anchorCenter))
             const midBottom = Math.max(topSolid + 20, windowHeight * 0.52 - y)
             const controlsFade = Math.max(midBottom + 20, windowHeight * 0.65 - y)
-            const fullFadeStart = Math.max(controlsFade + 20, windowHeight * 0.88 - y)
+            const fullFadeStart = Math.max(controlsFade + 20, windowHeight * 0.77 - y)
             return Qt.vector4d(topSolid, midBottom, controlsFade, fullFadeStart)
         }
         if (uiStyle === "tvos") {
@@ -299,6 +310,26 @@ Item {
             }
             root.engine.updatePlayback(root.lyricsPosition(), nowPlaying.playing, false)
         }
+    }
+
+    // How big what is sung now is, for hosts that fit something around it, and how much of
+    // that is above the middle of the first line. Null when nothing is.
+    function sungBox() {
+        let first = null
+        let end = 0
+        let wide = 0
+        for (let i = 0; i < linesRepeater.count; ++i) {
+            const item = linesRepeater.itemAt(i)
+            if (!item || !item.lineActive || item.isCredit)
+                continue
+            first = first || item
+            end = Math.max(end, item.y + item.height + (item.bgIsBefore ? 0 : item.bgExtraHeight))
+            wide = Math.max(wide, item.textWidth)
+        }
+        if (!first || wide <= 0)
+            return null
+        const above = first.height / 2 + (first.bgIsBefore ? first.bgExtraHeight : 0)
+        return { width: wide, above: above, height: above + end - first.y - first.height / 2 }
     }
 
     // Picking a line with the remote (tvOS layout).
@@ -493,7 +524,18 @@ Item {
                 return
             root.engine.wheelScroll(deltaY)
             scrollReturnTimer.restart()
+            // Told once it clearly goes one way.
+            const now = Date.now()
+            if (now - lastMs > 200 || deltaY * travel < 0)
+                travel = 0
+            lastMs = now
+            const before = Math.abs(travel)
+            travel += deltaY
+            if (before < 24 && Math.abs(travel) >= 24)
+                root.scrolled(travel < 0)
         }
+        property real travel: 0
+        property real lastMs: 0
     }
 
     // Touch & pointer vertical drag scrolling for Android / touchscreens
@@ -517,6 +559,9 @@ Item {
                 byFinger = centroid.device !== null && centroid.device.type === PointerDevice.TouchScreen
                 scrollReturnTimer.stop()
             } else {
+                // Let go while moving.
+                if (Date.now() - lastMs < 80 && Math.abs(speed) > 50)
+                    root.scrolled(speed < 0)
                 // A flick carries on; a finger that came to rest first does not.
                 if (byFinger && Date.now() - lastMs < 80 && Math.abs(speed) > 150) {
                     fling.speed = Math.max(-6000, Math.min(6000, speed))
@@ -758,6 +803,11 @@ Item {
                     readonly property bool bgIsBefore: Boolean(modelData.backgroundBefore)
                     property real lineOpacity: 0.55
                     property bool lineActive: false
+                    readonly property real textWidth: Math.max(wordLine.contentWidth,
+                        !pronVisible || useWordPronunciation ? 0 : hasTimedSubLine && pronWordLoader.item
+                            ? pronWordLoader.item.contentWidth : pronPlainText.contentWidth,
+                        transVisible ? transPlainText.contentWidth : 0,
+                        bgExtraHeight > 1 && bgRenderer ? bgRenderer.contentWidth : 0)
                     property real blurPx: 0.0
                     readonly property bool useBlur: root.useLineBlur
 
@@ -850,6 +900,7 @@ Item {
                             arabicFontFamily: root.theme.arabicFontFamily
                             fontSize: root.fontSize
                             fontWeight: root.fontWeight
+                            systemSpacing: root.phoneText
                             textCase: appSettings.lyricsTextCase
                             lineHeightFactor: root.effectiveLineHeight
                             lineWidth: lineItem.width
@@ -891,6 +942,7 @@ Item {
                                     arabicFontFamily: root.theme.arabicFontFamily
                                     fontSize: root.fontSize * (lineItem.swapped ? (subIsRtl ? 0.56 : 0.52) : (subIsRtl ? 0.56 : 0.48))
                                     fontWeight: root.fontWeight
+                                    systemSpacing: root.phoneText
                                     textCase: appSettings.lyricsTextCase
                                     lineHeightFactor: subIsRtl ? 1.35 : 1.22
                                     lineWidth: lineItem.width
@@ -1043,6 +1095,7 @@ Item {
                                 arabicFontFamily: root.theme.arabicFontFamily
                                 fontSize: root.fontSize * 0.5417
                                 fontWeight: root.fontWeight
+                                systemSpacing: root.phoneText
                                 textCase: appSettings.lyricsTextCase
                                 lineHeightFactor: root.effectiveLineHeight
                                 lineWidth: bgBox.width
@@ -1069,7 +1122,7 @@ Item {
                         anchors.fill: parent
                         anchors.margins: -6
                         // On a phone one tap picks a line, controls showing or not.
-                        enabled: !root.controlsIdle || Qt.platform.os === "android"
+                        enabled: !root.controlsIdle || root.phoneStyle || Qt.platform.os === "android"
                         hoverEnabled: !root.controlsIdle && Qt.platform.os !== "android"
                         pressAndHoldInterval: Qt.platform.os === "android" ? 500 : 420
                         property bool heldForShare: false
@@ -1170,6 +1223,36 @@ Item {
         height: Math.max(0, root.height - y + 12)
         visible: height > 0 && root.inputBottom < root.height
         hoverEnabled: true
+    }
+
+    // With the controls away, a tap where they were or beside the lyrics brings them back. A tap
+    // on a line still plays from it, and leaves them away.
+    component WakeArea: MouseArea {
+        enabled: root.phoneStyle && root.controlsIdle
+        visible: enabled
+        onPressed: root.catchFling()
+        onCanceled: root.flingCaught = false
+        onClicked: {
+            const stoppedScroll = root.flingCaught
+            root.flingCaught = false
+            if (!stoppedScroll)
+                root.controlsRequested()
+        }
+    }
+    WakeArea {
+        y: root.controlsTop
+        width: root.width
+        height: Math.max(0, root.height - y)
+    }
+    WakeArea {
+        x: -width
+        width: root.sideRoom
+        height: root.height
+    }
+    WakeArea {
+        x: root.width
+        width: root.sideRoom
+        height: root.height
     }
 
     // The picked line's time, just over the line. There are two, so one can fade out on

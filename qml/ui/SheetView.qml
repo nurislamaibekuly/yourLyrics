@@ -114,14 +114,21 @@ Item {
         }
     }
 
+    // What going back does from a page that was opened from another page.
+    property var subPageAbove: null
+
     function pushSubPage(pageTitle) {
+        subPageAbove = null
         subPageTitle = pageTitle
         subScrollView.contentY = 0
         showingSubPage = true
     }
 
     function popSubPage() {
-        showingSubPage = false
+        if (subPageAbove)
+            subPageAbove()
+        else
+            showingSubPage = false
     }
 
     readonly property real viewportHeight: Math.max(0, sheetHeight - overshootPad - (headerBar.visible ? 8 : (grabberBar.visible ? 18 : 0)) - (headerBar.visible ? 64 : 8))

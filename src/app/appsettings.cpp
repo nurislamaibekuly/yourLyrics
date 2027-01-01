@@ -3,6 +3,8 @@
 #include "lyrics/profanity.h"
 
 #include <QClipboard>
+#include <QRegularExpression>
+#include <QFontDatabase>
 #include <QCoreApplication>
 #include <QDebug>
 #include <QDesktopServices>
@@ -82,6 +84,14 @@ QString normalizeUiStyle(const QString &value)
     return kAllowed.contains(value) ? value : defaultUiStyle();
 }
 
+constexpr QLatin1String kOwnFont("family:");
+
+QString plainName(QString name, int length)
+{
+    name.removeIf([](QChar c) { return c == QLatin1Char('<') || c == QLatin1Char('>') || !c.isPrint(); });
+    return name.trimmed().left(length);
+}
+
 QString normalizeFontFamily(const QString &value)
 {
     static const QStringList kAllowed = {
@@ -91,7 +101,27 @@ QString normalizeFontFamily(const QString &value)
         QStringLiteral("serif"),
         QStringLiteral("mono"),
     };
-    return kAllowed.contains(value) ? value : QStringLiteral("sf-pro");
+    if (kAllowed.contains(value))
+        return value;
+    // One of the computer's own. It is kept even if it isn't installed here. Angle brackets
+    // would be markup, and the name can come from someone else's look.
+    if (value.startsWith(kOwnFont)) {
+        const QString name = plainName(value.mid(kOwnFont.size()), 80);
+        if (!name.isEmpty())
+            return kOwnFont + name;
+    }
+    return QStringLiteral("sf-pro");
+}
+
+QStringList normalizeHiddenButtons(const QString &names)
+{
+    const QStringList asked = names.split(QLatin1Char(','));
+    QStringList hidden;
+    for (const char *known : {"star", "volume", "airplay", "queue"}) {
+        if (asked.contains(QLatin1String(known)))
+            hidden.append(QLatin1String(known));
+    }
+    return hidden;
 }
 
 int normalizeLyricsWeight(int weight)
@@ -114,6 +144,11 @@ QString normalizeAmbientScene(const QString &scene)
     return scene == QLatin1String("vinyl") || scene == QLatin1String("night") ? scene : QStringLiteral("drift");
 }
 
+QString normalizeFloatingStyle(const QString &style)
+{
+    return style == QLatin1String("light") || style == QLatin1String("cover") ? style : QStringLiteral("dark");
+}
+
 QString normalizeLyricsStyle(const QString &style)
 {
     for (const char *known : {"macos", "macos15", "ios", "tvos"}) {
@@ -131,7 +166,21 @@ constexpr const char *kLookSettings[] = {
     "backdropPulse", "animatedCovers", "bleedArtwork", "wideArtwork",
     "lineBlur", "lineScale", "lineFadeTransition", "enhancedLineContrast",
     "fadeCompletedLines", "lineByLine", "accelerateFill",
+    "hiddenButtons",
 };
+
+// A shared look is its name and its settings by position, in this order. Add new ones at the
+// end and never move one, or codes people have posted stop working.
+constexpr const char *kLookCode[] = {
+    "uiStyle", "lyricsStyle", "uiTheme", "liquidGlass", "glassAppearance",
+    "fontFamily", "lyricsWeight", "lyricsTextCase", "lyricsFontVh", "lyricsSpacing",
+    "backdropPulse", "animatedCovers", "bleedArtwork", "wideArtwork",
+    "lineBlur", "lineScale", "lineFadeTransition", "enhancedLineContrast",
+    "fadeCompletedLines", "lineByLine", "accelerateFill",
+    "hiddenButtons",
+};
+static_assert(std::size(kLookCode) == std::size(kLookSettings));
+constexpr QLatin1String kLookCodeStart("yourlyrics:look:");
 
 bool sameSetting(const QVariant &a, const QVariant &b)
 {
@@ -170,6 +219,9 @@ AppSettings::AppSettings(QObject *parent)
     , m_explicitFilter(m_settings.value(QStringLiteral("lyrics/explicitFilter"), false).toBool())
     , m_explicitBadge(m_settings.value(QStringLiteral("lyrics/explicitBadge"), true).toBool())
     , m_backdropPulse(m_settings.value(QStringLiteral("backdrop/pulse"), true).toBool())
+    , m_floatingLyrics(m_settings.value(QStringLiteral("lyrics/floating"), false).toBool())
+    , m_floatingStyle(normalizeFloatingStyle(m_settings.value(QStringLiteral("lyrics/floatingStyle")).toString()))
+    , m_floatingSize(std::clamp(m_settings.value(QStringLiteral("lyrics/floatingSize"), 20.0).toDouble(), 14.0, 48.0))
     , m_desktopWallpaper(m_settings.value(QStringLiteral("backdrop/wallpaper"), false).toBool())
     , m_loudnessGain(std::clamp(m_settings.value(QStringLiteral("backdrop/loudnessGain"), 0.25).toDouble(), 0.0, 1.0))
     , m_animatedCovers(m_settings.value(QStringLiteral("artwork/animatedCovers"), true).toBool())
@@ -185,6 +237,7 @@ AppSettings::AppSettings(QObject *parent)
     , m_animatePronunciation(m_settings.value(QStringLiteral("lyrics/animatePronunciation"), false).toBool())
     , m_compactPronunciation(m_settings.value(QStringLiteral("lyrics/compactPronunciation"), true).toBool())
     , m_pronounceLatinWords(m_settings.value(QStringLiteral("lyrics/pronounceLatinWords"), true).toBool())
+    , m_hiddenButtons(normalizeHiddenButtons(m_settings.value(QStringLiteral("appearance/hiddenButtons")).toString()))
     , m_singButton(m_settings.value(QStringLiteral("lyrics/singButton"), true).toBool())
     , m_singVocalsOnly(m_settings.value(QStringLiteral("lyrics/singVocalsOnly"), false).toBool())
     , m_autoMix(m_settings.value(QStringLiteral("playback/autoMix"), false).toBool())
@@ -471,6 +524,25 @@ void AppSettings::setExplicitBadge(bool enabled)
     emit explicitBadgeChanged();
 }
 
+void AppSettings::setHiddenButtons(const QString &names)
+{
+    const QStringList hidden = normalizeHiddenButtons(names);
+    if (m_hiddenButtons == hidden)
+        return;
+    m_hiddenButtons = hidden;
+    m_settings.setValue(QStringLiteral("appearance/hiddenButtons"), hiddenButtons());
+    emit hiddenButtonsChanged();
+}
+
+void AppSettings::showButton(const QString &name, bool shown)
+{
+    QStringList hidden = m_hiddenButtons;
+    hidden.removeAll(name);
+    if (!shown)
+        hidden.append(name);
+    setHiddenButtons(hidden.join(QLatin1Char(',')));
+}
+
 void AppSettings::setSingButton(bool enabled)
 {
     if (m_singButton == enabled)
@@ -515,6 +587,31 @@ void AppSettings::copyToClipboard(const QString &text) const
 {
     if (QClipboard *clipboard = QGuiApplication::clipboard())
         clipboard->setText(text);
+}
+
+QString AppSettings::clipboardText() const
+{
+    const QClipboard *clipboard = QGuiApplication::clipboard();
+    return clipboard ? clipboard->text() : QString();
+}
+
+QStringList AppSettings::installedFonts() const
+{
+    static const QStringList fonts = [] {
+        QStringList list;
+        for (const QString &family : QFontDatabase::families(QFontDatabase::Latin)) {
+            if (!family.startsWith(QLatin1Char('.')) && !family.startsWith(QLatin1Char('@'))
+                && !QFontDatabase::isPrivateFamily(family) && plainName(family, 80) == family)
+                list.append(family);
+        }
+        return list;
+    }();
+    return fonts;
+}
+
+bool AppSettings::hasFont(const QString &name) const
+{
+    return QFontDatabase::hasFamily(name);
 }
 
 void AppSettings::setDeveloperMode(bool enabled)
@@ -583,6 +680,35 @@ void AppSettings::setPinned(bool enabled)
     m_pinned = enabled;
     m_settings.setValue(QStringLiteral("window/pinned"), m_pinned);
     emit pinnedChanged();
+}
+
+void AppSettings::setFloatingLyrics(bool enabled)
+{
+    if (m_floatingLyrics == enabled)
+        return;
+    m_floatingLyrics = enabled;
+    m_settings.setValue(QStringLiteral("lyrics/floating"), m_floatingLyrics);
+    emit floatingLyricsChanged();
+}
+
+void AppSettings::setFloatingStyle(const QString &style)
+{
+    const QString next = normalizeFloatingStyle(style);
+    if (m_floatingStyle == next)
+        return;
+    m_floatingStyle = next;
+    m_settings.setValue(QStringLiteral("lyrics/floatingStyle"), m_floatingStyle);
+    emit floatingStyleChanged();
+}
+
+void AppSettings::setFloatingSize(double size)
+{
+    size = std::isfinite(size) ? std::clamp(size, 14.0, 48.0) : 20.0;
+    if (std::abs(m_floatingSize - size) < 0.001)
+        return;
+    m_floatingSize = size;
+    m_settings.setValue(QStringLiteral("lyrics/floatingSize"), m_floatingSize);
+    emit floatingSizeChanged();
 }
 
 void AppSettings::setDesktopWallpaper(bool enabled)
@@ -972,6 +1098,101 @@ void AppSettings::removeLook(const QString &id)
     storeLooks();
 }
 
+QString AppSettings::lookCode(const QString &id) const
+{
+    const qsizetype at = lookIndex(id);
+    if (at < 0)
+        return {};
+    const QJsonObject look = m_looks.at(at).toObject();
+    const QJsonObject settings = look.value(QStringLiteral("settings")).toObject();
+    QJsonArray parts{look.value(QStringLiteral("name"))};
+    for (const char *name : kLookCode) {
+        const QJsonValue kept = settings.value(QLatin1String(name));
+        if (kept.isBool())
+            parts.append(kept.toBool() ? 1 : 0);
+        else if (kept.isDouble())
+            parts.append(std::round(kept.toDouble() * 10000) / 10000);
+        else
+            parts.append(kept.isUndefined() ? QJsonValue() : kept);
+    }
+    return kLookCodeStart + QString::fromLatin1(QJsonDocument(parts).toJson(QJsonDocument::Compact)
+        .toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+}
+
+QString AppSettings::addLookCode(const QString &text)
+{
+    static const QRegularExpression pattern(QStringLiteral("yourlyrics:look:([A-Za-z0-9_-]{20,4000})"));
+    const QRegularExpressionMatch match = pattern.match(text);
+    if (!match.hasMatch())
+        return {};
+    const QJsonArray parts = QJsonDocument::fromJson(
+        QByteArray::fromBase64(match.captured(1).toLatin1(), QByteArray::Base64UrlEncoding)).array();
+    if (parts.size() < 2 || !parts.at(0).isString() || !parts.at(1).isString())
+        return {};
+    QJsonObject settings;
+    for (qsizetype i = 0; i < qsizetype(std::size(kLookCode)) && i + 1 < parts.size(); ++i) {
+        const char *name = kLookCode[i];
+        const QJsonValue part = parts.at(i + 1);
+        if (!part.isString() && !part.isDouble())
+            continue;
+        // Kept the way this app would have saved it, and nothing it doesn't know.
+        QVariant value = part.toVariant();
+        const QMetaType type = metaObject()->property(metaObject()->indexOfProperty(name)).metaType();
+        if (part.isString() != (type.id() == QMetaType::QString) || !value.convert(type))
+            continue;
+        const QByteArray key(name);
+        if (key == "uiStyle")
+            value = normalizeUiStyle(value.toString());
+        else if (key == "fontFamily")
+            value = normalizeFontFamily(value.toString());
+        else if (key == "lyricsStyle")
+            value = normalizeLyricsStyle(value.toString());
+        else if (key == "lyricsTextCase")
+            value = normalizeTextCase(value.toString());
+        else if (key == "uiTheme")
+            value = value.toString() == QLatin1String("light") ? QStringLiteral("light") : QStringLiteral("dark");
+        else if (key == "hiddenButtons")
+            value = normalizeHiddenButtons(value.toString()).join(QLatin1Char(','));
+        else if (key == "lyricsWeight")
+            value = normalizeLyricsWeight(std::clamp(value.toInt(), 100, 1000));
+        else if (key == "glassAppearance")
+            value = std::round(std::clamp(value.toDouble(), 0.0, 1.0) * 20.0) * 0.05;
+        else if (key == "lyricsFontVh")
+            value = std::clamp(value.toDouble(), 3.5, 8.0);
+        else if (key == "lyricsSpacing")
+            value = std::clamp(value.toDouble(), 0.5, 1.8);
+        settings.insert(QLatin1String(name), QJsonValue::fromVariant(value));
+    }
+    if (settings.isEmpty())
+        return {};
+    // The same look again is still the one you have.
+    for (const QJsonValue &value : std::as_const(m_looks)) {
+        const QJsonObject mine = value.toObject().value(QStringLiteral("settings")).toObject();
+        const bool same = std::all_of(std::begin(kLookSettings), std::end(kLookSettings), [&](const char *name) {
+            const QJsonValue a = mine.value(QLatin1String(name)), b = settings.value(QLatin1String(name));
+            return a.isUndefined() == b.isUndefined() && sameSetting(a.toVariant(), b.toVariant());
+        });
+        if (same)
+            return value.toObject().value(QStringLiteral("id")).toString();
+    }
+    const QString id = QUuid::createUuid().toString(QUuid::Id128);
+    m_looks.append(QJsonObject{
+        {QStringLiteral("id"), id},
+        {QStringLiteral("name"), freeLookName(plainName(parts.at(0).toString(), 40))},
+        {QStringLiteral("settings"), settings},
+    });
+    storeLooks();
+    return id;
+}
+
+QString AppSettings::missingFont(const QString &id) const
+{
+    const qsizetype at = lookIndex(id);
+    const QString font = at < 0 ? QString() : m_looks.at(at).toObject().value(QStringLiteral("settings"))
+        .toObject().value(QStringLiteral("fontFamily")).toString();
+    return font.startsWith(kOwnFont) && !hasFont(font.mid(kOwnFont.size())) ? font.mid(kOwnFont.size()) : QString();
+}
+
 void AppSettings::resetDefaults()
 {
     // Every layout goes back, not just the one on screen. Saved looks stay.
@@ -988,6 +1209,7 @@ void AppSettings::resetDefaults()
     setFontFamily(QStringLiteral("sf-pro"));
     setLyricsWeight(700);
     setLyricsTextCase(QStringLiteral("original"));
+    setHiddenButtons({});
     setSingButton(true);
     setSingVocalsOnly(false);
     setAutoMix(false);
@@ -995,6 +1217,9 @@ void AppSettings::resetDefaults()
     setLyricsSpacing(1.0);
     setPinned(false);
     setBackdropPulse(true);
+    setFloatingLyrics(false);
+    setFloatingStyle(QStringLiteral("dark"));
+    setFloatingSize(20.0);
     setDesktopWallpaper(false);
     setLoudnessGain(0.25);
     setAnimatedCovers(true);

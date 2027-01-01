@@ -53,6 +53,11 @@ int main(int argc, char **argv)
         play(history, "Loop", "C", 199, noon);
         play(history, "Loop", "C", 40, noon);
         check(count(history.week(0), 0) == 3, "a song on repeat counts each time");
+        check(history.plays(QStringLiteral("LOOP"), QStringLiteral("c")) == 3, "and in all, the one on too");
+        history.setFavorites([](const QString &title, const QString &) { return title == QLatin1String("Loop") || title == QLatin1String("Once"); });
+        check(history.week(0).value(QStringLiteral("favoritePlays")).toInt() == 4
+                  && history.week(0).value(QStringLiteral("favoriteSongs")).toInt() == 2
+                  && songs(history.week(0)).first().toMap().value(QStringLiteral("favorite")).toBool(), "how often the favorites were played");
 
         // Winding back in the middle is still the same play.
         play(history, "Wound", "D", 60, noon);
@@ -112,6 +117,35 @@ int main(int argc, char **argv)
         check(QDir(dir.filePath(QStringLiteral("covers"))).entryList(QDir::Files).size() == 5, "and so are their covers");
         history.clear();
         check(songs(history.week(0)).isEmpty() && !QFile::exists(dir.filePath(QStringLiteral("plays.jsonl"))), "clearing removes it all");
+    }
+    {
+        // A Thursday at noon, against the week before up to its Thursday noon.
+        QTemporaryDir place;
+        PlayHistory history(place.path());
+        history.setEnabled(true);
+        const QDate first = QDate(2026, 11, 12).addDays(-((QDate(2026, 11, 12).dayOfWeek() - int(QLocale().firstDayOfWeek()) + 7) % 7));
+        const auto at = [&](int day, int hour) { return QDateTime(first.addDays(day), QTime(hour, 0)); };
+        play(history, "Known", "A", 180, at(-7, 9));
+        play(history, "Known", "A", 180, at(-5, 9));
+        play(history, "Later", "A", 180, at(-1, 20)); // after this moment a week ago
+        play(history, "Known", "A", 190, at(0, 20));
+        for (int i = 0; i < 4; ++i)
+            play(history, "Again", "B", 190, at(1, 19).addSecs(i * 200), 200);
+        play(history, "Fresh", "A", 190, at(2, 9));
+        history.finish();
+        const QVariantMap week = history.weekOf(first.addDays(3), at(3, 12));
+        check(week.value(QStringLiteral("minutesBefore")).toInt() == 6, "only as much of last week is compared");
+        check(history.weekOf(first.addDays(3), at(20, 12)).value(QStringLiteral("minutesBefore")).toInt() == 9, "all of it once the week is over");
+        check(week.value(QStringLiteral("newSongs")).toInt() == 2, "songs never played before");
+        check(week.value(QStringLiteral("streak")).toInt() == 4, "days in a row, from last week on, today still open");
+        check(week.value(QStringLiteral("dayPart")).toString() == QLatin1String("Evening") && week.value(QStringLiteral("dayPartShare")).toInt() == 83, "the time of day");
+        const QVariantMap repeat = week.value(QStringLiteral("onRepeat")).toMap();
+        check(repeat.value(QStringLiteral("title")).toString() == QLatin1String("Again") && repeat.value(QStringLiteral("count")).toInt() == 4
+                  && repeat.value(QStringLiteral("day")).toString() == QLocale().dayName(first.addDays(1).dayOfWeek()), "the song on repeat, and when");
+        const QVariantList artists = week.value(QStringLiteral("artists")).toList();
+        check(artists.size() == 2 && artists.first().toMap().value(QStringLiteral("artist")).toString() == QLatin1String("B")
+                  && artists.last().toMap().value(QStringLiteral("songCount")).toInt() == 2, "artists and how many of their songs");
+        check(history.weekOf(first.addDays(-4), at(3, 12)).value(QStringLiteral("newSongs")).toInt() == 0, "the first week has nothing to be new against");
     }
     QSettings().clear();
     std::printf("%d of %d failed\n", failed, checks);

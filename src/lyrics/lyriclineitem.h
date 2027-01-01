@@ -48,6 +48,8 @@ class LyricLineItem : public QQuickItem
     Q_PROPERTY(bool pronounceLatinWords READ pronounceLatinWords WRITE setPronounceLatinWords NOTIFY layoutChanged)
     // "iOS 27" word motion: a 2 pt lift, a fixed 5 pt glow and a fixed 30 pt feather.
     Q_PROPERTY(bool iosMotion READ iosMotion WRITE setIosMotion NOTIFY layoutChanged)
+    // Chinese and Japanese set as close as on iOS, and Japanese lines broken between phrases.
+    Q_PROPERTY(bool systemSpacing READ systemSpacing WRITE setSystemSpacing NOTIFY layoutChanged)
     // tvOS motion. Its points are those of a 1080 pt tall screen, scaled by pointScale.
     Q_PROPERTY(bool tvMotion READ tvMotion WRITE setTvMotion NOTIFY layoutChanged)
     Q_PROPERTY(qreal pointScale READ pointScale WRITE setPointScale NOTIFY layoutChanged)
@@ -133,6 +135,8 @@ public:
 
     bool tvMotion() const { return m_tvMotion; }
     void setTvMotion(bool tv);
+    bool systemSpacing() const { return m_systemSpacing; }
+    void setSystemSpacing(bool on);
     qreal pointScale() const { return m_pointScale; }
     void setPointScale(qreal scale);
 
@@ -289,6 +293,7 @@ private:
     bool m_animateMotion = true;
     bool m_iosMotion = false;
     bool m_tvMotion = false;
+    bool m_systemSpacing = false;
     qreal m_pointScale = 1.0;
     bool m_animatePronunciation = false;
     bool m_wholeLine = false;

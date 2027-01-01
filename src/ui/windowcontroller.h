@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QObject>
 #include <QHash>
 #include <QPointer>
@@ -22,6 +23,11 @@ public:
     Q_INVOKABLE void keepSquare(QWindow *window);
     static QRect resizedGeometry(const QRect &start, Qt::Edges edges, const QPoint &delta,
                                  const QSize &minimum, const QSize &maximum);
+    // The iPhone a window dragged from one phone size to another shape should become. Pulled
+    // well out of shape it turns over, otherwise it grows or shrinks the way it stands.
+    // seen: the window really had that shape, and one wider than tall has to stay so.
+    static QSize phoneSize(const QSize &dragged, const QSize &was, const QSize &minimum, const QSize &area,
+                           bool seen = false);
 protected:
     bool eventFilter(QObject *object, QEvent *event) override;
 private:
@@ -34,7 +40,13 @@ private:
         QRect desktop;
         Qt::WindowStates desktopState;
         quint64 generation = 0;
+        bool shapeQueued = false;
+        QSize phone;      // the last phone size it had
+        QSize shapedFrom; // what it was last corrected from, and when
+        QElapsedTimer shapedAt;
     };
+    void shapeSoon(QWindow *window);
+    void shapePhone(QWindow *window);
     void refreshShadowSoon(QWindow *window);
     void finishStyle(QWindow *window, const QString &style, quint64 generation);
     QHash<QWindow *, State> m_states;

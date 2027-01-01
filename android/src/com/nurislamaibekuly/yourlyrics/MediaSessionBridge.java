@@ -367,6 +367,8 @@ public final class MediaSessionBridge {
             obj.put("album", album);
             obj.put("source", source);
             obj.put("artworkUri", artworkUri);
+            String songLink = meta != null ? meta.getString(MediaMetadata.METADATA_KEY_MEDIA_ID) : null;
+            obj.put("songLink", songLink != null ? songLink : "");
             obj.put("hasArtworkBytes", hasArtworkBytes);
             obj.put("artworkRevision", sArtworkRevision);
             obj.put("durationMs", durationMs);

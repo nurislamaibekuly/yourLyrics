@@ -60,7 +60,7 @@ Item {
         maxStretch: 0
         blendMode: "plusLighter"
         minimumTrackInactiveColor: Qt.rgba(1, 1, 1, 0.62)
-        maximumTrackColor: Qt.rgba(1, 1, 1, 0.22)
+        maximumTrackColor: Qt.rgba(1, 1, 1, 0.19)
         value: Math.max(0, Math.min(1, root.progress))
         onPressedAt: function (v) { root.dragFraction = v; root.dragging = true }
         onMoved: function (v) { root.dragFraction = v }

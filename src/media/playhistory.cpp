@@ -249,12 +249,21 @@ void PlayHistory::clear()
     changed();
 }
 
+int PlayHistory::plays(const QString &title, const QString &artist) const
+{
+    const QString song = identity(title, artist);
+    const auto isIt = [&song](const Entry &entry) {
+        return entry.line.isEmpty() && identity(entry.title, entry.artist) == song;
+    };
+    return int(std::count_if(m_entries.cbegin(), m_entries.cend(), isIt)) + (counted() && isIt(m_current) ? 1 : 0);
+}
+
 QVariantMap PlayHistory::week(int back) const
 {
     return weekOf(QDate::currentDate().addDays(-7 * std::max(0, back)));
 }
 
-QVariantMap PlayHistory::weekOf(const QDate &today) const
+QVariantMap PlayHistory::weekOf(const QDate &today, const QDateTime &now) const
 {
     const QLocale locale;
     const QDate from = today.addDays(-((today.dayOfWeek() - int(locale.firstDayOfWeek()) + 7) % 7));
@@ -273,6 +282,15 @@ QVariantMap PlayHistory::weekOf(const QDate &today) const
     double seconds = 0;
     int plays = 0;
     bool earlier = false;
+    // The week before, up to the same moment.
+    const qint64 beforeFrom = from.addDays(-7).startOfDay().toSecsSinceEpoch();
+    const qint64 beforeTo = std::min(now, to.addDays(1).startOfDay()).addDays(-7).toSecsSinceEpoch();
+    double secondsBefore = 0;
+    QSet<QString> known;      // songs from before this week
+    QSet<QDate> listened;     // every day with a play, for days in a row
+    QHash<QString, Tally> inOneDay;
+    QHash<QString, QSet<QString>> songsOf;
+    QList<double> parts(4, 0.0); // night, morning, afternoon, evening
 
     const auto add = [](QHash<QString, Tally> &into, const QString &key, const Entry &entry) {
         Tally &tally = into[key];
@@ -284,21 +302,33 @@ QVariantMap PlayHistory::weekOf(const QDate &today) const
         tally.last = std::max(tally.last, entry.at);
     };
     const auto take = [&](const Entry &entry) {
-        const QDate day = QDateTime::fromSecsSinceEpoch(entry.at).date();
-        if (day < from) {
-            earlier = true;
-            return;
-        }
+        const QDateTime at = QDateTime::fromSecsSinceEpoch(entry.at);
+        const QDate day = at.date();
+        const QString song = identity(entry.title, entry.artist);
         if (day > to)
             return;
-        const QString song = identity(entry.title, entry.artist);
+        if (entry.line.isEmpty())
+            listened.insert(day);
+        if (day < from) {
+            earlier = true;
+            if (entry.line.isEmpty()) {
+                known.insert(song);
+                if (entry.at >= beforeFrom && entry.at < beforeTo)
+                    secondsBefore += entry.seconds;
+            }
+            return;
+        }
         if (!entry.line.isEmpty()) {
             add(lines, song + QLatin1Char('\x1f') + entry.line.toLower(), entry);
             return;
         }
         add(songs, song, entry);
         add(artists, entry.artist.trimmed().toLower(), entry);
+        add(inOneDay, song + QLatin1Char('\x1f') + QString::number(day.toJulianDay()), entry);
+        songsOf[entry.artist.trimmed().toLower()].insert(song);
         days[from.daysTo(day)] += entry.seconds;
+        const int hour = at.time().hour();
+        parts[hour < 5 || hour >= 22 ? 0 : hour < 12 ? 1 : hour < 17 ? 2 : 3] += entry.seconds;
         seconds += entry.seconds;
         ++plays;
     };
@@ -318,7 +348,16 @@ QVariantMap PlayHistory::weekOf(const QDate &today) const
         });
         return list.mid(0, limit);
     };
-    const auto shown = [this](const QList<Tally> &list) {
+    const auto starred = [this](const Tally &tally) { return m_isFavorite && m_isFavorite(tally.title, tally.artist); };
+    int favoritePlays = 0;
+    int favoriteSongs = 0;
+    for (const Tally &tally : std::as_const(songs)) {
+        if (!starred(tally))
+            continue;
+        favoritePlays += tally.count;
+        ++favoriteSongs;
+    }
+    const auto shown = [this, &starred](const QList<Tally> &list) {
         QVariantList rows;
         for (const Tally &tally : list) {
             const QString cover = coverFile(tally.title, tally.artist);
@@ -327,6 +366,7 @@ QVariantMap PlayHistory::weekOf(const QDate &today) const
                 {QStringLiteral("artist"), tally.artist},
                 {QStringLiteral("line"), tally.line},
                 {QStringLiteral("count"), tally.count},
+                {QStringLiteral("favorite"), starred(tally)},
                 {QStringLiteral("cover"), QFile::exists(cover) ? QUrl::fromLocalFile(cover).toString() : QString()},
             });
         }
@@ -339,6 +379,40 @@ QVariantMap PlayHistory::weekOf(const QDate &today) const
             {QStringLiteral("minutes"), days[i] / 60.0},
         });
 
+    // An artist is shown by the cover of their song that was played most.
+    const QList<Tally> ranked = top(songs, int(songs.size()));
+    QVariantList topArtists;
+    for (const Tally &artist : top(artists, 3)) {
+        const QString key = artist.artist.trimmed().toLower();
+        const auto best = std::find_if(ranked.cbegin(), ranked.cend(), [&key](const Tally &song) {
+            return song.artist.trimmed().toLower() == key;
+        });
+        QVariantMap row = shown({best != ranked.cend() ? *best : artist}).first().toMap();
+        row.insert(QStringLiteral("count"), artist.count);
+        row.insert(QStringLiteral("songCount"), int(songsOf.value(key).size()));
+        row.insert(QStringLiteral("minutes"), int(std::round(artist.seconds / 60.0)));
+        topArtists.append(row);
+    }
+
+    const int newSongs = int(std::count_if(ranked.cbegin(), ranked.cend(), [&known](const Tally &song) {
+        return !known.contains(identity(song.title, song.artist));
+    }));
+    // Today still has time to join in.
+    QDate last = std::min(to, now.date());
+    if (last == now.date() && !listened.contains(last))
+        last = last.addDays(-1);
+    int streak = 0;
+    while (listened.contains(last.addDays(-streak)))
+        ++streak;
+    const int part = int(std::max_element(parts.cbegin(), parts.cend()) - parts.cbegin());
+    QVariantMap onRepeat;
+    const QList<Tally> repeats = top(inOneDay, 1);
+    if (!repeats.isEmpty() && repeats.first().count >= 3) {
+        onRepeat = shown(repeats).first().toMap();
+        onRepeat.insert(QStringLiteral("day"), locale.dayName(
+            QDateTime::fromSecsSinceEpoch(repeats.first().last).date().dayOfWeek(), QLocale::LongFormat));
+    }
+
     const QString pattern = QStringLiteral("d MMM");
     return {
         {QStringLiteral("range"), locale.toString(from, pattern) + QStringLiteral(" – ") + locale.toString(to, pattern)},
@@ -347,8 +421,19 @@ QVariantMap PlayHistory::weekOf(const QDate &today) const
         {QStringLiteral("plays"), plays},
         {QStringLiteral("songCount"), int(songs.size())},
         {QStringLiteral("artistCount"), int(artists.size())},
+        {QStringLiteral("favoritePlays"), favoritePlays},
+        {QStringLiteral("favoriteSongs"), favoriteSongs},
         {QStringLiteral("songs"), shown(top(songs, 5))},
-        {QStringLiteral("artists"), shown(top(artists, 1))},
+        {QStringLiteral("artists"), topArtists},
+        {QStringLiteral("minutesBefore"), int(std::round(secondsBefore / 60.0))},
+        {QStringLiteral("newSongs"), earlier ? newSongs : 0},
+        {QStringLiteral("streak"), streak},
+        {QStringLiteral("dayPart"), QStringList{QStringLiteral("Night"), QStringLiteral("Morning"),
+                                                QStringLiteral("Afternoon"), QStringLiteral("Evening")}.at(part)},
+        {QStringLiteral("dayPartShare"), seconds > 0 ? int(std::round(parts[part] / seconds * 100)) : 0},
+        {QStringLiteral("onRepeat"), onRepeat},
+        {QStringLiteral("fromAt"), from.startOfDay().toSecsSinceEpoch()},
+        {QStringLiteral("toAt"), to.addDays(1).startOfDay().toSecsSinceEpoch()},
         {QStringLiteral("lines"), shown(top(lines, 2))},
         {QStringLiteral("days"), perDay},
         {QStringLiteral("earlier"), earlier},

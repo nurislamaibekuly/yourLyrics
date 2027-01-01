@@ -13,7 +13,6 @@ Item {
     property bool translationAvailable: false
     property bool translationEnabled: false
     property bool controlsIdle: false
-    property bool isAndroid: false
     property bool phoneLandscape: false
     property real barX: 0
     property real barWidth: windowWidth
@@ -22,11 +21,12 @@ Item {
     property real progressTop: windowHeight * 0.72
     property real windowWidth: 430
     property real windowHeight: 932
-    property string deviceLabel: isAndroid ? "Android" : "Mac"
 
     // How far the player's controls are showing, and how far they have dropped.
     property real shown: 1
     property real drop: 0
+    // The translation button floats over the lyrics: it fades on its own time and stays put.
+    property real floating: shown
     opacity: phoneLandscape ? 1.0 : shown
     transform: Translate { y: root.drop }
     enabled: opacity > 0.01
@@ -42,14 +42,13 @@ Item {
     readonly property real buttonSize: phoneLandscape ? Math.max(40, lyricsIconSize) : 40
     readonly property real buttonY: phoneLandscape
         ? (barCenterY - buttonSize / 2)
-        : Math.min(windowHeight * 0.922 - 20, windowHeight - 58)
-    readonly property real labelY: Math.min(windowHeight * 0.958 - 8, windowHeight - 22)
+        : Math.min(windowHeight * 0.923 - 20, windowHeight - 58)
     readonly property real lyricsIconSize: phoneLandscape
         ? Math.max(28, 32 * phoneUnit)
         : Math.min(36, iosCluster * 0.092)
     readonly property real auxIconSize: phoneLandscape
         ? Math.max(18, 20 * phoneUnit)
-        : (iosCluster * 0.056)
+        : (iosCluster * 0.05)
 
     // Standalone TTML translation / pronunciation toggle above the progress bar
     // Transparent background, crisp white outline icon matching Apple Music iOS style.
@@ -64,6 +63,8 @@ Item {
         y: Math.round(root.phoneLandscape ? root.barCenterY - height / 2 : root.progressTop - 52)
         width: root.phoneLandscape ? Math.round(38 * Math.max(1, root.phoneUnit)) : 38
         height: width
+        opacity: root.phoneLandscape ? 1.0 : root.shown > 0.001 ? Math.min(1, root.floating / root.shown) : 0
+        transform: Translate { y: root.phoneLandscape ? 0 : -root.drop }
 
         Image {
             anchors.centerIn: parent
@@ -96,6 +97,8 @@ Item {
         id: lyricsButton
         x: root.phoneLandscape
             ? Math.round(root.barX + 17 * root.phoneUnit - root.buttonSize / 2)
+            // In the middle when it is on its own.
+            : !appSettings.airplayShown && !appSettings.queueShown ? Math.round(root.windowWidth * 0.5 - 20)
             : Math.round(root.windowWidth * 0.5 - root.iosCluster * 0.286 - 20)
         y: Math.round(root.buttonY)
         width: root.buttonSize
@@ -134,8 +137,8 @@ Item {
             vertexShader: "qrc:/shaders/lyrics_cutout.vert.qsb"
             fragmentShader: "qrc:/shaders/lyrics_cutout.frag.qsb"
             property real discRadius: 1.0
-            // Same brightness as the AirPlay and queue icons (0.6).
-            property real tint: 0.6
+            // Same brightness as the AirPlay and queue icons.
+            property real tint: 0.45
             layer.enabled: true
             layer.smooth: true
             layer.effect: ShaderEffect {
@@ -146,13 +149,13 @@ Item {
 
         Image {
             anchors.centerIn: parent
-            width: root.lyricsIconSize * 0.64
+            width: root.lyricsIconSize * (root.phoneLandscape ? 0.64 : 0.6)
             height: width
             source: "qrc:/shared/icons/lyricsoff.svg"
             fillMode: Image.PreserveAspectFit
             smooth: true
             visible: !root.lyricsVisible
-            opacity: root.lyricsAvailable ? 0.6 : 0.24
+            opacity: root.lyricsAvailable ? 0.45 : 0.18
             Behavior on opacity { NumberAnimation { duration: 180 } }
             layer.enabled: true
             layer.smooth: true
@@ -170,10 +173,12 @@ Item {
         }
     }
 
-    // Center: AirPlay / Audio Output
+    // Center: AirPlay / Audio Output. On the right when the queue button is hidden.
     AirplayButton {
         id: airplayButton
-        x: root.phoneLandscape
+        visible: appSettings.airplayShown
+        x: !appSettings.queueShown ? queueButton.x
+            : root.phoneLandscape
             ? Math.round(root.barX + root.barWidth * 0.5 - root.buttonSize / 2)
             : Math.round(root.windowWidth * 0.5 - 20)
         y: Math.round(root.buttonY)
@@ -185,30 +190,10 @@ Item {
         onOpenSources: root.openSources(airplayButton)
     }
 
-    // External output device label
-    Text {
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: Math.round(root.labelY)
-        text: root.deviceLabel
-        color: Qt.rgba(1, 1, 1, 0.56)
-        font.family: root.theme.fontFamily
-        font.pixelSize: root.theme.clamp(11.5, root.windowWidth * 0.031, 13)
-        font.weight: Font.DemiBold
-        visible: !root.phoneLandscape && text.length > 0
-        layer.enabled: true
-        layer.smooth: true
-        layer.textureSize: Qt.size(
-            Math.max(1, Math.ceil(width * Screen.devicePixelRatio * appSettings.uiScale)),
-            Math.max(1, Math.ceil(height * Screen.devicePixelRatio * appSettings.uiScale)))
-        layer.effect: ShaderEffect {
-            vertexShader: "qrc:/shaders/default_300es.vert.qsb"
-            fragmentShader: "qrc:/shaders/plus_lighter.frag.qsb"
-        }
-    }
-
     // Right: Playing Next / Queue
     Item {
         id: queueButton
+        visible: appSettings.queueShown
         x: root.phoneLandscape
             ? Math.round(root.barX + root.barWidth - 17 * root.phoneUnit - root.buttonSize / 2)
             : Math.round(root.windowWidth * 0.5 + root.iosCluster * 0.289 - 20)
@@ -218,12 +203,12 @@ Item {
 
         Image {
             anchors.centerIn: parent
-            width: root.auxIconSize
+            width: root.auxIconSize * (root.phoneLandscape ? 1 : 1.04)
             height: width * (28.736 / 38.911)
             source: "qrc:/icons/ios-queue.svg"
             fillMode: Image.PreserveAspectFit
             smooth: true
-            opacity: 0.6
+            opacity: 0.45
             layer.enabled: true
             layer.smooth: true
             layer.effect: ShaderEffect {

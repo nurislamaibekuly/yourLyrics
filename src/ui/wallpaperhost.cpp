@@ -1,11 +1,15 @@
 #include "ui/wallpaperhost.h"
 
+#include <QCursor>
 #include <QGuiApplication>
 #include <QScreen>
 
 #if defined(Q_OS_MACOS)
 void wallpaperMacAttach(QWindow *window);
 bool wallpaperMacCovered(QWindow *window);
+void floatingMacAttach(QWindow *window);
+void floatingMacGlass(QWindow *window, const QRectF &box, double radius, double opacity, bool light);
+void floatingMacClickThrough(QWindow *window, bool through);
 #endif
 
 #if defined(Q_OS_WIN)
@@ -279,5 +283,94 @@ bool WallpaperHost::isCovered(QWindow *window) const
         && r.right >= info.rcMonitor.right && r.bottom >= info.rcMonitor.bottom;
 #else
     return false;
+#endif
+}
+
+void WallpaperHost::showFloating(QWindow *window)
+{
+    if (!window || !supported())
+        return;
+#if defined(YOURLYRICS_HAVE_LAYERSHELLQT)
+    if (isWayland()) {
+        // Wayland has no windows on top; the overlay layer is above full screen ones too.
+        auto *layer = LayerShellQt::Window::get(window);
+        layer->setLayer(LayerShellQt::Window::LayerOverlay);
+        layer->setAnchors(LayerShellQt::Window::Anchors(
+            LayerShellQt::Window::AnchorTop | LayerShellQt::Window::AnchorLeft));
+        layer->setExclusiveZone(-1);
+        layer->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
+        layer->setScope(QStringLiteral("yourlyrics-floating"));
+    }
+#endif
+    window->show();
+#if defined(Q_OS_MACOS)
+    // After show(), so Qt does not put the normal level back.
+    floatingMacAttach(window);
+#endif
+#if defined(YOURLYRICS_HAVE_XCB)
+    if (isX11()) {
+        if (auto *c = xcbConnection()) {
+            addNetWmState(c, xcb_window_t(window->winId()), internAtom(c, "_NET_WM_STATE_STICKY"),
+                          internAtom(c, "_NET_WM_STATE_ABOVE"));
+            xcb_flush(c);
+        }
+    }
+#endif
+}
+
+void WallpaperHost::moveFloating(QWindow *window, int x, int y)
+{
+    if (!window)
+        return;
+#if defined(YOURLYRICS_HAVE_LAYERSHELLQT)
+    if (isWayland()) {
+        // A layer can't choose its place, only its distance from the edges of its screen.
+        if (QScreen *screen = QGuiApplication::screenAt(QPoint(x, y)); screen && !window->handle())
+            window->setScreen(screen);
+        const QPoint origin = window->screen() ? window->screen()->geometry().topLeft() : QPoint();
+        LayerShellQt::Window::get(window)->setMargins(QMargins(x - origin.x(), y - origin.y(), 0, 0));
+        window->requestUpdate();
+        return;
+    }
+#endif
+    window->setPosition(x, y);
+}
+
+bool WallpaperHost::canSeePointer() const { return !isWayland(); }
+
+bool WallpaperHost::hasGlass() const
+{
+#if defined(Q_OS_MACOS)
+    return true;
+#else
+    return false;
+#endif
+}
+
+void WallpaperHost::setGlass(QWindow *window, const QRectF &box, double radius, double opacity, bool light)
+{
+#if defined(Q_OS_MACOS)
+    if (window)
+        floatingMacGlass(window, box, radius, opacity, light);
+#else
+    Q_UNUSED(window); Q_UNUSED(box); Q_UNUSED(radius); Q_UNUSED(opacity); Q_UNUSED(light);
+#endif
+}
+
+QPoint WallpaperHost::pointer() const { return QCursor::pos(); }
+
+void WallpaperHost::letClicksThrough(QWindow *window, bool through)
+{
+    if (!window || !window->handle())
+        return;
+#if defined(Q_OS_MACOS)
+    floatingMacClickThrough(window, through);
+#elif defined(Q_OS_WIN)
+    // Changing Qt's flag would hide the window for a moment.
+    HWND hwnd = reinterpret_cast<HWND>(window->winId());
+    const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) | WS_EX_LAYERED;
+    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, through ? style | WS_EX_TRANSPARENT : style & ~LONG_PTR(WS_EX_TRANSPARENT));
+#else
+    window->setFlag(Qt::WindowTransparentForInput, through);
 #endif
 }

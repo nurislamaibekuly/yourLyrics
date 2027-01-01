@@ -366,7 +366,7 @@ void NumericTextItem::setText(const QString &t)
         const QString trimmed = s.trimmed();
         if (trimmed.isEmpty())
             return 0.0;
-        const bool neg = trimmed.startsWith(QLatin1Char('-')) || trimmed.startsWith(QChar(0x2212));
+        const bool neg = trimmed.startsWith(QLatin1Char('-')) || trimmed.startsWith(QChar(0x2212)) || trimmed.startsWith(QChar(0x2013));
         const QString body = neg ? trimmed.mid(1) : trimmed;
         if (body.contains(QLatin1Char(':'))) {
             const QStringList parts = body.split(QLatin1Char(':'));
@@ -457,6 +457,17 @@ void NumericTextItem::setFontWeight(int w)
     if (m_fontWeight == w)
         return;
     m_fontWeight = w;
+    m_atlasDirty = true;
+    emit styleChanged();
+    polish();
+    update();
+}
+
+void NumericTextItem::setLetterSpacing(qreal spacing)
+{
+    if (qFuzzyCompare(1 + m_letterSpacing, 1 + spacing))
+        return;
+    m_letterSpacing = spacing;
     m_atlasDirty = true;
     emit styleChanged();
     polish();
@@ -599,11 +610,11 @@ void NumericTextItem::rebuildAtlas()
     qreal maxDigitAdv = 0.0;
     for (char c = '0'; c <= '9'; ++c)
         maxDigitAdv = std::max(maxDigitAdv, fm.horizontalAdvance(QChar(c)));
-    m_digitAdvance = std::max<qreal>(4.0, maxDigitAdv);
+    m_digitAdvance = std::max<qreal>(4.0, maxDigitAdv) + m_letterSpacing;
 
     // Characters rasterized into the dual (crisp + blurred) glyph atlas.
     // Big text is a clock: without the rest, the texture still fits on every phone.
-    const QString kCharset = m_fontSize > 40 ? QStringLiteral("0123456789:.") : QStringLiteral("0123456789:-,./+ ");
+    const QString kCharset = m_fontSize > 40 ? QStringLiteral("0123456789:.") : QStringLiteral("0123456789:-,./+ \u2013");
     const qreal dpr = m_dpr;
     const int padCss = static_cast<int>(std::ceil(maxBlur() * 2.2)) + 2; // room for blur(4px) halo
     const int padPx = static_cast<int>(std::ceil(padCss * dpr));
@@ -617,7 +628,7 @@ void NumericTextItem::rebuildAtlas()
 
     int totalW = gapPx;
     for (const QChar ch : kCharset) {
-        const qreal adv = ch.isDigit() && !m_proportional ? m_digitAdvance : fm.horizontalAdvance(ch);
+        const qreal adv = ch.isDigit() && !m_proportional ? m_digitAdvance : fm.horizontalAdvance(ch) + m_letterSpacing;
         const int cw = std::max(4, static_cast<int>(std::ceil(adv * dpr))) + padPx * 2;
         advances.append(adv);
         cellWidthsPx.append(cw);
@@ -646,9 +657,9 @@ void NumericTextItem::rebuildAtlas()
             const QChar ch = kCharset[i];
             const int cw = cellWidthsPx[i];
             const qreal adv = advances[i];
-            // Center each digit within tabular advance box.
+            // Center each digit within tabular advance box, and every character in its spacing.
             const qreal glyphW = fm.horizontalAdvance(ch);
-            const qreal centerOffPx = ch.isDigit() ? ((adv - glyphW) * 0.5 * dpr) : 0.0;
+            const qreal centerOffPx = (adv - glyphW) * 0.5 * dpr;
             const qreal drawX = cursorX + padPx + centerOffPx;
             // Between digits a colon belongs halfway up them, not on the ground.
             const qreal lift = m_proportional && ch == QLatin1Char(':')

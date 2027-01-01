@@ -191,20 +191,21 @@ Item {
             layer.effect: root.isOldMac ? null : plusLighter
             ToggleSymbol {
                 visible: button.toggle
-                source: root.isOldMac ? "qrc:/icons/oldmac-play.svg" : "qrc:/icons/play.svg"
+                source: root.isOldMac ? "qrc:/icons/oldmac-play.svg" : root.isCompactMobile ? "qrc:/icons/phone-play.svg" : "qrc:/icons/play.svg"
                 shown: !root.nowPlaying.playing
             }
             ToggleSymbol {
                 visible: button.toggle
-                source: root.isOldMac ? "qrc:/icons/oldmac-pause.svg" : "qrc:/icons/pause.svg"
+                source: root.isOldMac ? "qrc:/icons/oldmac-pause.svg" : root.isCompactMobile ? "qrc:/icons/phone-pause.svg" : "qrc:/icons/pause.svg"
                 shown: root.nowPlaying.playing
             }
             Item {
                 id: arrows
                 // Each arrow's share of the width, and where the first one starts.
-                readonly property real share: root.isOldMac ? 0.5 : 0.3125
-                readonly property real start: root.isOldMac ? 0 : 0.1875
-                readonly property string icon: root.isOldMac ? "qrc:/icons/oldmac-skip.svg" : "qrc:/icons/skip-arrow.svg"
+                readonly property real share: root.isOldMac || root.isCompactMobile ? 0.5 : 0.3125
+                readonly property real start: root.isOldMac || root.isCompactMobile ? 0 : 0.1875
+                readonly property string icon: root.isOldMac ? "qrc:/icons/oldmac-skip.svg"
+                    : root.isCompactMobile ? "qrc:/icons/phone-skip.svg" : "qrc:/icons/skip-arrow.svg"
                 anchors.fill: parent
                 visible: !button.toggle
                 transform: Scale { origin.x: arrows.width/2; xScale: button.backward ? -1 : 1 }
@@ -348,12 +349,12 @@ Item {
                 ? Math.round(root.width / 6 - width / 2)
                 : root.isOldMac ? playButton.x - root.gap - width : Math.round(playButton.x - root.gap - width)
             backward: true
-            iconWidth: root.isIos ? (root.iosCluster * 0.145)
-                     : root.isPhoneLandscape ? (root.playerSize * 0.88)
+            iconWidth: root.isIos ? (root.iosCluster * 0.1005)
+                     : root.isPhoneLandscape ? (root.playerSize * 0.61)
                      : root.isIpados ? (root.playerSize * 0.78)
                      : root.isOldMac ? 22.5 : (root.playerSize * 0.70)
-            iconHeight: root.isIos ? (root.iosCluster * 0.097)
-                      : root.isPhoneLandscape ? (root.playerSize * 0.59)
+            iconHeight: root.isIos ? (root.iosCluster * 0.0595)
+                      : root.isPhoneLandscape ? (root.playerSize * 0.361)
                       : root.isIpados ? (root.playerSize * 0.62)
                       : root.isOldMac ? 13 : (root.playerSize * 0.44)
             available: root.nowPlaying.controlsAvailable
@@ -384,12 +385,12 @@ Item {
             x: root.isCompactMobile
                 ? Math.round((root.width * 5) / 6 - width / 2)
                 : root.isOldMac ? playButton.x + playButton.width + root.gap : Math.round(playButton.x + playButton.width + root.gap)
-            iconWidth: root.isIos ? (root.iosCluster * 0.145)
-                     : root.isPhoneLandscape ? (root.playerSize * 0.88)
+            iconWidth: root.isIos ? (root.iosCluster * 0.1005)
+                     : root.isPhoneLandscape ? (root.playerSize * 0.61)
                      : root.isIpados ? (root.playerSize * 0.78)
                      : root.isOldMac ? 22.5 : (root.playerSize * 0.70)
-            iconHeight: root.isIos ? (root.iosCluster * 0.097)
-                      : root.isPhoneLandscape ? (root.playerSize * 0.59)
+            iconHeight: root.isIos ? (root.iosCluster * 0.0595)
+                      : root.isPhoneLandscape ? (root.playerSize * 0.361)
                       : root.isIpados ? (root.playerSize * 0.62)
                       : root.isOldMac ? 13 : (root.playerSize * 0.44)
             available: root.nowPlaying.controlsAvailable

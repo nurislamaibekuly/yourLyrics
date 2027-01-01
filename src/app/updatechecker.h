@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QByteArray>
+#include <QDateTime>
 #include <QNetworkAccessManager>
 #include <QObject>
 #include <QPointer>
@@ -23,12 +25,13 @@ class UpdateChecker final : public QObject
     Q_PROPERTY(QString sizeText READ sizeText NOTIFY stateChanged)
     Q_PROPERTY(QString releaseUrl READ releaseUrl NOTIFY stateChanged)
     Q_PROPERTY(QString downloadUrl READ downloadUrl NOTIFY stateChanged)
-    Q_PROPERTY(QString skippedVersion READ skippedVersion NOTIFY skippedVersionChanged)
     // In-place install: "idle", "preparing", "downloading", "installing", "ready", "failed"
     Q_PROPERTY(bool canInstall READ canInstall NOTIFY stateChanged)
     Q_PROPERTY(QString installState READ installState NOTIFY installChanged)
     Q_PROPERTY(double installProgress READ installProgress NOTIFY installChanged)
     Q_PROPERTY(QString installError READ installError NOTIFY installChanged)
+    // Something to know before pressing the button, such as why it opens the browser.
+    Q_PROPERTY(QString installHint READ installHint NOTIFY installChanged)
     Q_PROPERTY(bool installBusy READ installBusy NOTIFY installChanged)
     Q_PROPERTY(QString actionText READ actionText NOTIFY installChanged)
 
@@ -43,8 +46,8 @@ public:
     QString sizeText() const { return m_sizeText; }
     QString releaseUrl() const { return m_releaseUrl; }
     QString downloadUrl() const { return m_downloadUrl; }
-    QString skippedVersion() const { return m_skippedVersion; }
-    bool canInstall() const { return !m_manifestUrl.isEmpty() && m_installer.supported(); }
+    bool canInstall() const;
+    QString installHint() const;
     QString installState() const;
     double installProgress() const { return m_installer.progress(); }
     QString installError() const { return m_installer.error(); }
@@ -54,7 +57,12 @@ public:
     Q_INVOKABLE void check(bool manual = false);
     Q_INVOKABLE void openDownload();
     Q_INVOKABLE void openReleasePage();
-    Q_INVOKABLE void skipCurrentVersion();
+    // Whether to bring the update up unasked: once a day for each version.
+    Q_INVOKABLE bool reminderDue() const;
+    // The update was shown or put off, so it stays quiet for a day.
+    Q_INVOKABLE void remindLater();
+    // Checks again if the last check is a few hours old, and says so with checkFinished.
+    Q_INVOKABLE void checkIfStale();
     // The "Update Now" button: installs in place when possible, restarts once
     // installed, and falls back to the download page otherwise.
     Q_INVOKABLE void startUpdate();
@@ -63,7 +71,6 @@ public:
 
 signals:
     void stateChanged();
-    void skippedVersionChanged();
     void installChanged();
     void checkFinished(bool manual, bool ok, bool updateAvailable);
 
@@ -82,7 +89,10 @@ private:
     QString m_sizeText;
     QString m_releaseUrl;
     QString m_downloadUrl;
-    QString m_skippedVersion;
+    QDateTime m_lastCheck;
     QUrl m_manifestUrl;
+    // Android: the APK for this device, with the hash GitHub lists for it.
+    QByteArray m_packageHash;
+    qint64 m_packageSize = 0;
     UpdateInstaller m_installer;
 };

@@ -806,6 +806,7 @@ void MediaRemoteBackend::publishPayload(const QJsonObject &payload, bool hasElap
     if (newSong)
         loadSavedArtwork();
     m_source = nextSource;
+    m_songLink = payload.value(QStringLiteral("songLink")).toString();
     m_artworkUrl = nextArtwork;
     m_artworkHold.update(shownArtwork, songArtwork(), newSong);
     m_duration = nextDur;

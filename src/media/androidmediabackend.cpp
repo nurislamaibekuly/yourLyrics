@@ -283,6 +283,7 @@ void AndroidMediaBackend::applyStateJson(const QString &json)
     if (newSong)
         loadSavedArtwork();
     m_source = nextSource;
+    m_songLink = obj.value(QStringLiteral("songLink")).toString();
     m_artworkUrl = nextArtwork;
     m_artworkHold.update(shownArtwork, songArtwork(), newSong);
     m_duration = nextDur;

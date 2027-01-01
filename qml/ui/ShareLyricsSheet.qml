@@ -59,6 +59,11 @@ SheetView {
     readonly property int maxChars: 300
 
     property var selectableLines: []
+    // The song the lines are from, even if the next one starts meanwhile.
+    property string songTitle: ""
+    property string songArtist: ""
+    readonly property string selectedText: selectedSlice().map(line => line.text).join("\n")
+    readonly property bool lyricSaved: (favorites.revision, favorites.hasLyric(songTitle, songArtist, selectedText))
     property int rangeStart: -1
     property int rangeEnd: -1
     property int anchorPos: 0
@@ -216,6 +221,13 @@ SheetView {
         return out
     }
 
+    function toggleSaved() {
+        const lines = selectedSlice()
+        if (lines.length === 0) return
+        const saved = favorites.toggleLyric(songTitle, songArtist, selectedText, lines[0].time)
+        showLimitToast(saved ? "Saved to Favorites" : "Removed from Favorites")
+    }
+
     function isUsableGeom(from) {
         return Boolean(from) && (from.right - from.left) > 1 && (from.bottom - from.top) > 1
     }
@@ -238,6 +250,7 @@ SheetView {
             list.push({
                 index: i,
                 text: text,
+                time: Number(line.time) || 0,
                 arabic: arabic,
                 rtl: rtl,
                 duet: duet,
@@ -255,6 +268,8 @@ SheetView {
         copyLabel = "Copy Image"
         saveLabel = "Save Image"
 
+        songTitle = nowPlaying.title
+        songArtist = nowPlaying.artist
         anchorPos = targetPos
         anchorRowItem = null
         rangeStart = targetPos
@@ -340,6 +355,7 @@ SheetView {
             row.isFlying = false
         }
 
+        starGlass.syncSourceRect()
         copyGlass.syncSourceRect()
         saveGlass.syncSourceRect()
 
@@ -1049,7 +1065,7 @@ SheetView {
             }
         }
 
-        // 5. Pinned 2-Column Liquid Glass Action Buttons (.share-lyrics-actions)
+        // 5. Pinned Liquid Glass Action Buttons (.share-lyrics-actions)
         Row {
             id: actionsRow
             anchors.left: parent.left
@@ -1062,10 +1078,90 @@ SheetView {
             spacing: 10
             z: 2
 
+            // Keeps the picked lines in Favorites
+            Item {
+                id: starBtn
+                objectName: "saveLyricButton"
+                width: 46
+                height: 46
+                Accessible.role: Accessible.CheckBox
+                Accessible.name: "Save lyric"
+                Accessible.checked: root.lyricSaved
+                Accessible.onPressAction: root.toggleSaved()
+
+                transform: [
+                    Scale {
+                        origin.x: starBtn.width * 0.5
+                        origin.y: starBtn.height * 0.5
+                        xScale: root.liquidGlass ? starGlass.hostScaleX : (starMouse.pressed ? 0.94 : 1.0)
+                        yScale: root.liquidGlass ? starGlass.hostScaleY : (starMouse.pressed ? 0.94 : 1.0)
+                    },
+                    Translate {
+                        x: root.liquidGlass ? starGlass.hostTx : 0
+                        y: root.liquidGlass ? starGlass.hostTy : 0
+                    }
+                ]
+
+                LiquidGlassView {
+                    id: starGlass
+                    anchors.fill: parent
+                    visible: root.liquidGlass
+                    backdropSource: glassBackdropHost
+                    material: "regular"
+                    dark: root.isDark
+                    cornerRadius: 23
+                    capturePad: 18
+                    pressScaleAmount: 0.1
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    visible: !root.liquidGlass
+                    radius: 23
+                    color: starMouse.pressed
+                        ? (root.isDark ? "#40787880" : "#2e787880")
+                        : root.groupBgColor
+                    antialiasing: true
+                }
+
+                Image {
+                    anchors.centerIn: parent
+                    width: 21
+                    height: 21
+                    source: root.lyricSaved ? "qrc:/icons/star-filled.svg" : "qrc:/icons/star.svg"
+                    sourceSize: Qt.size(84, 84)
+                    layer.enabled: true
+                    layer.smooth: true
+                    layer.textureSize: Qt.size(84, 84)
+                    layer.effect: MultiEffect { colorization: 1; colorizationColor: root.inkColor }
+                }
+
+                MouseArea {
+                    preventStealing: true
+                    id: starMouse
+                    anchors.fill: parent
+                    enabled: root.selectedCount > 0
+                    hoverEnabled: true
+                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onPressed: function (ev) {
+                        const g = mapToItem(root, ev.x, ev.y)
+                        starGlass.beginPress(g.x, g.y, ev.x, ev.y)
+                    }
+                    onPositionChanged: function (ev) {
+                        if (!pressed) return
+                        const g = mapToItem(root, ev.x, ev.y)
+                        starGlass.updatePress(g.x, g.y, ev.x, ev.y)
+                    }
+                    onReleased: starGlass.endPress()
+                    onCanceled: starGlass.endPress()
+                    onClicked: root.toggleSaved()
+                }
+            }
+
             // Secondary button: Copy Image
             Item {
                 id: copyBtn
-                width: (actionsRow.width - 10) * 0.5
+                width: (actionsRow.width - starBtn.width - 20) * 0.5
                 height: 46
                 opacity: root.actionBusy ? 0.5 : 1.0
                 Behavior on opacity { NumberAnimation { duration: 140 } }
@@ -1110,6 +1206,7 @@ SheetView {
                     spacing: 9
 
                     Canvas {
+                        visible: copyBtn.width > 124 // else the words need the room
                         width: 19
                         height: 19
                         anchors.verticalCenter: parent.verticalCenter
@@ -1188,7 +1285,7 @@ SheetView {
             // Primary button: Save Image
             Item {
                 id: saveBtn
-                width: (actionsRow.width - 10) * 0.5
+                width: copyBtn.width
                 height: 46
                 opacity: root.actionBusy ? 0.5 : 1.0
                 Behavior on opacity { NumberAnimation { duration: 140 } }
@@ -1232,6 +1329,7 @@ SheetView {
                     spacing: 9
 
                     Canvas {
+                        visible: copyBtn.width > 124 // else the words need the room
                         width: 19
                         height: 19
                         anchors.verticalCenter: parent.verticalCenter

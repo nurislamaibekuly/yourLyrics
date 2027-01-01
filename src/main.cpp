@@ -10,11 +10,13 @@
 #include "lyrics/lyricsspringengine.h"
 #include "lyrics/sharelyricsexporter.h"
 #include "media/animatedartprovider.h"
+#include "media/catalogsearch.h"
 #include "media/wideartprovider.h"
 #include "media/artworkprovider.h"
 #include "media/loudnesstap.h"
 #include "media/singmode.h"
 #include "media/singmodel.h"
+#include "media/favorites.h"
 #include "media/playhistory.h"
 #include "media/songfiles.h"
 #ifdef Q_OS_ANDROID
@@ -48,6 +50,9 @@
 #include <QMutex>
 #include <QMutexLocker>
 #include <QPlatformSurfaceEvent>
+#ifdef Q_OS_MACOS
+#include <QProcess>
+#endif
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQmlEngine>
@@ -258,7 +263,35 @@ int main(int argc, char *argv[])
     followPlaying();
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &playHistory, &PlayHistory::finish);
 
+    Favorites favorites;
+    favorites.follow([backend]() {
+        return Favorites::Now{backend->title(), backend->artist(), backend->album(), backend->duration(), backend->source(),
+                              backend->songLink(), !backend->artworkPending() && !backend->artwork().isEmpty(),
+                              backend->playing(), backend->livePosition()};
+    }, [artworkProvider]() { return artworkProvider->currentImage(); });
+    const auto stopLookups = std::make_shared<std::atomic<bool>>(false);
+    favorites.setFetch([stopLookups](const QUrl &url) { return Catalog::download(url, 4 * 1024 * 1024, stopLookups); });
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &favorites, [stopLookups]() { stopLookups->store(true); });
+    favorites.setOpen([](const QUrl &url) { return QDesktopServices::openUrl(url); });
+#ifdef Q_OS_MACOS
+    favorites.setScript([&favorites](const QString &source, const QStringList &arguments, const Favorites::Done &done) {
+        auto *process = new QProcess(&favorites);
+        QObject::connect(process, &QProcess::finished, &favorites, [process, done](int code, QProcess::ExitStatus status) {
+            const bool ok = status == QProcess::NormalExit && code == 0;
+            if (!ok)
+                qWarning().noquote() << "[favorites]" << QString::fromUtf8(process->readAllStandardError()).trimmed();
+            process->deleteLater();
+            done(ok ? QString::fromUtf8(process->readAllStandardOutput()) : QString());
+        });
+        process->start(QStringLiteral("/usr/bin/osascript"), QStringList{QStringLiteral("-e"), source} + arguments);
+    });
+#endif
+    playHistory.setFavorites([&favorites](const QString &title, const QString &artist) { return favorites.has(title, artist); });
+
     AppSettings appSettings;
+    favorites.setControls([backend, &appSettings](double seconds) {
+        backend->seek(std::max(0.0, seconds - appSettings.lyricsOffsetMs() / 1000.0));
+    }, [backend]() { backend->play(); });
     QTimer providerReloadTimer;
     providerReloadTimer.setSingleShot(true);
     providerReloadTimer.setInterval(200);
@@ -360,6 +393,7 @@ int main(int argc, char *argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("singModel"), &singModel);
     engine.rootContext()->setContextProperty(QStringLiteral("songFiles"), &songFiles);
     engine.rootContext()->setContextProperty(QStringLiteral("playHistory"), &playHistory);
+    engine.rootContext()->setContextProperty(QStringLiteral("favorites"), &favorites);
     engine.rootContext()->setContextProperty(QStringLiteral("animatedArtProvider"), &animatedArtProvider);
     engine.rootContext()->setContextProperty(QStringLiteral("wideArtProvider"), &wideArtProvider);
     engine.rootContext()->setContextProperty(QStringLiteral("updateChecker"), &updateChecker);

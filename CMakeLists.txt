@@ -58,6 +58,8 @@ qt_add_executable(yourLyrics
     src/media/singmodel.h
     src/media/songfiles.cpp
     src/media/songfiles.h
+    src/media/favorites.cpp
+    src/media/favorites.h
     src/media/playhistory.cpp
     src/media/playhistory.h
     src/ui/appiconprovider.cpp
@@ -205,6 +207,10 @@ qt_add_shaders(yourLyrics "amlbg_shaders"
         assets/shaders/smooth_rect.frag
         assets/shaders/header_blur.frag
         assets/shaders/mini_blur.frag
+        assets/shaders/tv_down.frag
+        assets/shaders/floating_words.frag
+        assets/shaders/floating_pill.frag
+        assets/shaders/tv_material.frag
         assets/shaders/header_blur_composite.frag
         assets/shaders/marquee_fade.frag
         assets/shaders/cover_melt.frag
@@ -272,7 +278,9 @@ qt_add_resources(yourLyrics "qt_assets"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-motion.png"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-looks.png"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-recap.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-star.png"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-gear.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-buttons.png"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-resync.png"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-clock.png"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/sym-pencil.png"
@@ -298,6 +306,10 @@ qt_add_resources(yourLyrics "qt_assets"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/oldmac-lyrics.svg"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/ios-device.svg"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/star.svg"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/phone-play.svg"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/phone-pause.svg"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/phone-skip.svg"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/phone-dots.svg"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/star-filled.svg"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.icon/Assets/icon.svg"
 )
@@ -328,14 +340,18 @@ qt_add_resources(yourLyrics "qml_sources"
         qml/chrome/AirplayButton.qml
         qml/chrome/WallpaperWindows.qml
         qml/chrome/WindowChrome.qml
+        qml/lyrics/FloatingLyrics.qml
+        qml/lyrics/FloatingWords.qml
         qml/lyrics/LyricsColumn.qml
         qml/lyrics/LyricsSpinner.qml
+        qml/lyrics/Sung.js
         qml/player/AnimatedArtworkLayer.qml
         qml/player/WideArtwork.qml
         qml/player/CoverImage.qml
         qml/player/HeldVideo.qml
         qml/player/InlineVolumeBar.qml
         qml/player/MarqueeLabel.qml
+        qml/player/FavoriteButton.qml
         qml/player/MetadataMenu.qml
         qml/player/PlaybackMotion.js
         qml/player/PlayerColumn.qml
@@ -374,8 +390,12 @@ qt_add_resources(yourLyrics "qml_sources"
         qml/ui/SourceHeader.qml
         qml/ui/SettingsSheet.qml
         qml/ui/ShareLyricsSheet.qml
+        qml/ui/FavoritesSheet.qml
+        qml/ui/FavoritesView.qml
         qml/ui/RecapSheet.qml
+        qml/ui/RecapView.qml
         qml/ui/RecapCard.qml
+        qml/ui/TvBlur.qml
         qml/ui/TvSettingsView.qml
         qml/ui/SheetView.qml
         qml/ui/SmoothRect.qml
@@ -421,7 +441,7 @@ if(APPLE)
     set_source_files_properties(src/ui/controllerinput_mac.mm PROPERTIES
         COMPILE_OPTIONS -fobjc-arc SKIP_PRECOMPILE_HEADERS ON)
     target_link_libraries(yourLyrics PRIVATE "-framework AppKit" "-framework AudioToolbox" "-framework CoreAudio"
-        "-framework GameController" "-framework IOKit")
+        "-framework GameController" "-framework IOKit" "-framework QuartzCore")
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
     # Desktop wallpaper mode: X11 via xcb, Wayland via layer-shell (both optional)
     find_package(PkgConfig QUIET)

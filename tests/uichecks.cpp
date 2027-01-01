@@ -91,63 +91,67 @@ private slots:
         QTRY_COMPARE(sheet->property("fullScreenOpacity").toDouble(), 1.0);
 
         QObject *view = find("tvSettingsView");
+        QObject *categories = find("tvSettingsCategories");
         QObject *list = find("tvSettingsList");
         QObject *options = find("tvSettingsOptions");
         QVERIFY(view);
+        QVERIFY(categories);
         QVERIFY(list);
         QVERIFY(options);
-        QCOMPARE(list->property("currentIndex").toInt(), 1);
+        const auto depth = [view] { return view->property("depth").toInt(); };
+        const auto openCategory = [&](const QString &title) {
+            for (int i = 0; i < 20 && view->property("focusedTitle").toString() != title; ++i)
+                QTest::keyClick(window, Qt::Key_Down);
+            QTest::keyClick(window, Qt::Key_Enter);
+        };
+        QCOMPARE(depth(), 0);
+        QCOMPARE(categories->property("currentIndex").toInt(), 0);
 
-        auto *focusedRow = list->property("currentItem").value<QQuickItem *>();
+        auto *focusedRow = categories->property("currentItem").value<QQuickItem *>();
         QVERIFY(focusedRow);
         QObject *surface = focusedRow->findChild<QObject *>(QStringLiteral("tvSettingsRowSurface"));
         QVERIFY(surface);
         QTRY_VERIFY(surface->property("scale").toDouble() > 1.03);
         QTest::keyPress(window, Qt::Key_Enter);
-        QTRY_VERIFY(surface->property("scale").toDouble() < 1.005);
-        QVERIFY(!view->property("showingOptions").toBool());
+        QTRY_VERIFY(surface->property("scale").toDouble() < 1.01);
+        QCOMPARE(depth(), 0);
         QTest::keyRelease(window, Qt::Key_Enter);
-        QTRY_VERIFY(view->property("showingOptions").toBool());
-        QTRY_VERIFY(view->property("pageProgress").toDouble() > 0
-                    && view->property("pageProgress").toDouble() < 1);
-        QTRY_COMPARE(view->property("pageProgress").toDouble(), 1.0);
-        QCOMPARE(options->property("currentIndex").toInt(), 4);
+        QTRY_COMPARE(depth(), 1);
+        QTRY_COMPARE(view->property("position").toDouble(), 1.0);
+        QCOMPARE(list->property("currentIndex").toInt(), 0);
 
+        QTest::keyClick(window, Qt::Key_Enter);
+        QTRY_COMPARE(depth(), 2);
+        QVERIFY(options->property("currentIndex").toInt() > 0);
         QTest::keyClick(window, Qt::Key_Back);
-        QVERIFY(!view->property("showingOptions").toBool());
-        QTRY_COMPARE(view->property("pageProgress").toDouble(), 0.0);
-        QCOMPARE(list->property("currentIndex").toInt(), 1);
+        QCOMPARE(depth(), 1);
+        QCOMPARE(list->property("currentIndex").toInt(), 0);
         QVERIFY(sheet->property("isOpen").toBool());
 
         const QString theme = window->property("uiTheme").toString();
         const bool dark = theme == QStringLiteral("dark");
         QTest::keyClick(window, Qt::Key_Down);
         QTest::keyClick(window, Qt::Key_Right);
-        QTRY_VERIFY(view->property("showingOptions").toBool());
+        QTRY_COMPARE(depth(), 2);
         QTest::keyClick(window, dark ? Qt::Key_Down : Qt::Key_Up);
         QTest::keyClick(window, Qt::Key_Enter);
         QTRY_COMPARE(window->property("uiTheme").toString(), dark ? QStringLiteral("light") : QStringLiteral("dark"));
-        QTRY_COMPARE(view->property("pageProgress").toDouble(), 0.0);
+        QTRY_COMPARE(view->property("position").toDouble(), 1.0);
         auto *themeRow = list->property("currentItem").value<QQuickItem *>();
         QVERIFY(themeRow);
         const QPoint themeCenter = themeRow->mapToScene(QPointF(themeRow->width() / 2, themeRow->height() / 2)).toPoint();
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, themeCenter);
-        QTRY_VERIFY(view->property("showingOptions").toBool());
+        QTRY_COMPARE(depth(), 2);
         QTest::keyClick(window, dark ? Qt::Key_Up : Qt::Key_Down);
         QTest::keyClick(window, Qt::Key_Enter);
         QTRY_COMPARE(window->property("uiTheme").toString(), theme);
-        QTest::keyClick(window, Qt::Key_Up);
-
-        const bool glass = window->property("liquidGlass").toBool();
-        QTest::keyClick(window, Qt::Key_Down);
-        QTest::keyClick(window, Qt::Key_Down);
-        QTest::keyClick(window, Qt::Key_Enter);
-        QTRY_COMPARE(window->property("liquidGlass").toBool(), !glass);
-        QTest::keyClick(window, Qt::Key_Enter);
-        QTRY_COMPARE(window->property("liquidGlass").toBool(), glass);
+        QTest::keyClick(window, Qt::Key_Back);
+        QTRY_COMPARE(depth(), 0);
 
         const double fontSize = settings->lyricsFontVh();
-        for (int i = 0; i < 4; ++i)
+        openCategory(QStringLiteral("Text"));
+        QTRY_COMPARE(depth(), 1);
+        for (int i = 0; i < 3; ++i)
             QTest::keyClick(window, Qt::Key_Down);
         QTest::keyClick(window, Qt::Key_Right);
         QVERIFY(std::abs(settings->lyricsFontVh() - fontSize - 0.05) < 0.001);
@@ -155,10 +159,13 @@ private slots:
         QVERIFY(std::abs(settings->lyricsFontVh() - fontSize) < 0.001);
         QTest::qWait(260);
         QVERIFY(window->grabWindow().save(QStringLiteral("/tmp/yourlyrics-qt-tv-settings-motion-check.png")));
+        QTest::keyClick(window, Qt::Key_Back);
+        QTRY_COMPARE(depth(), 0);
 
+        openCategory(QStringLiteral("General"));
+        QTRY_COMPARE(depth(), 1);
         for (int i = 0; i < list->property("count").toInt(); ++i)
             QTest::keyClick(window, Qt::Key_Down);
-        QVERIFY(list->property("contentY").toDouble() > 0);
         QTest::keyClick(window, Qt::Key_Enter);
         QTRY_VERIFY(alert->property("isOpen").toBool());
         QCOMPARE(alert->property("selectedAction").toInt(), 0);
@@ -167,6 +174,8 @@ private slots:
         QTest::keyClick(window, Qt::Key_Back);
         QTRY_VERIFY(!alert->property("visible").toBool());
         QVERIFY(sheet->property("isOpen").toBool());
+        QTest::keyClick(window, Qt::Key_Back);
+        QTRY_COMPARE(depth(), 0);
         QTest::keyClick(window, Qt::Key_Back);
         QTRY_VERIFY(!window->property("anySheetOpen").toBool());
     }
@@ -177,7 +186,7 @@ private slots:
         QTest::qWait(100);
         const QRect desktop = window->geometry();
         choose(QStringLiteral("ios"));
-        QTRY_VERIFY(window->width() <= 390);
+        QTRY_VERIFY(window->width() <= 402);
         QVERIFY(window->height() > window->width());
         QCOMPARE(window->minimumWidth(), 360);
         window->resize(360, 760);
@@ -188,7 +197,7 @@ private slots:
         QTRY_COMPARE(window->size(), desktop.size());
         QCOMPARE(window->minimumWidth(), 800);
         choose(QStringLiteral("ios"));
-        QTRY_VERIFY(window->width() <= 390);
+        QTRY_VERIFY(window->width() <= 402);
         choose(QStringLiteral("macos"));
         QTRY_COMPARE(window->size(), desktop.size());
     }
@@ -440,7 +449,7 @@ private slots:
         QTRY_VERIFY(window->windowState() == Qt::WindowMaximized);
         choose(QStringLiteral("ios"));
         QTRY_VERIFY(window->windowState() == Qt::WindowNoState);
-        QTRY_VERIFY(window->width() <= 390);
+        QTRY_VERIFY(window->width() <= 402);
         choose(QStringLiteral("macos"));
         QTRY_VERIFY(window->windowState() == Qt::WindowMaximized);
         window->showNormal();

@@ -13,6 +13,7 @@ Item {
     required property var menuView
     property real buttonSize: 23
     property real iconSize: -1
+    property string iconSource: "qrc:/shared/icons/dots.svg"
     property bool transparentBackground: false
     property bool glassButton: false
     // macOS 15: three small dots in plain see-through white.
@@ -129,7 +130,7 @@ Item {
             anchors.centerIn: parent
             width: root.iconSize > 0 ? root.iconSize : root.buttonSize * 0.68
             height: width
-            source: "qrc:/shared/icons/dots.svg"
+            source: root.iconSource
             fillMode: Image.PreserveAspectFit
             smooth: true
             opacity: root.classic ? 0 : 0.92 * (1.0 - root.focusProgress)
@@ -147,7 +148,7 @@ Item {
             anchors.centerIn: parent
             width: root.iconSize > 0 ? root.iconSize : root.buttonSize * 0.68
             height: width
-            source: "qrc:/shared/icons/dots.svg"
+            source: root.iconSource
             fillMode: Image.PreserveAspectFit
             smooth: true
             opacity: root.focusProgress

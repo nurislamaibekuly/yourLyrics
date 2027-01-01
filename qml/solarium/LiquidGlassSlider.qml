@@ -63,14 +63,8 @@ Item {
         posTarget = targetCenterX
     }
 
-    onWidthChanged: {
-        if (!dragging && !posSpringing) {
-            thumbCenterX = targetCenterX
-            posTarget = targetCenterX
-        }
-    }
-
-    onValueChanged: {
+    // Not when the value or the width changes: this is still the old position then.
+    onTargetCenterXChanged: {
         if (!dragging && !posSpringing) {
             thumbCenterX = targetCenterX
             posTarget = targetCenterX

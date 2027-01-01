@@ -118,6 +118,35 @@ bool containsHanKana(const QString &s)
     return false;
 }
 
+// iOS sets Chinese and Japanese characters closer together. It also sets Latin letters a
+// little wider than the font this app comes with, but those keep the font's own spacing here.
+QFont spacedFont(QFont font, const QString &text, bool systemSpacing)
+{
+    if (systemSpacing && containsHanKana(text))
+        font.setLetterSpacing(QFont::AbsoluteSpacing, -0.05 * font.pixelSize());
+    return font;
+}
+
+// Whether a Japanese phrase plausibly starts here: after a space, where kanji or katakana
+// follow hiragana, or after the particles and verb endings that close a phrase.
+bool startsPhrase(const QString &before, const QString &text)
+{
+    if (before.isEmpty() || text.trimmed().isEmpty())
+        return false;
+    const QChar last = before.back();
+    const QChar first = text.trimmed().front();
+    if (last.isSpace() || text.front().isSpace())
+        return true;
+    const auto hiragana = [](QChar c) { return c.unicode() >= 0x3041 && c.unicode() <= 0x309F; };
+    if (!hiragana(last))
+        return false;
+    if (!hiragana(first))
+        return first.isLetterOrNumber() && first != QChar(0x30FC); // not a long vowel mark
+    // て and で also lead into ている, てく, てた, てしまう, てみる, ては, ても, でも.
+    return (last == QChar(0x3066) || last == QChar(0x3067) || last == QChar(0x3092))
+        && !QStringLiteral("いくたしみはもきるすおのねよ").contains(first);
+}
+
 bool containsRtl(const QString &s)
 {
     for (char32_t cp : s.toUcs4())
@@ -674,6 +703,14 @@ void LyricLineItem::setTvMotion(bool tv)
     markLayoutDirty();
 }
 
+void LyricLineItem::setSystemSpacing(bool on)
+{
+    if (m_systemSpacing == on)
+        return;
+    m_systemSpacing = on;
+    markLayoutDirty();
+}
+
 void LyricLineItem::setPointScale(qreal scale)
 {
     scale = std::max<qreal>(0.1, scale);
@@ -932,11 +969,36 @@ void LyricLineItem::ensureLayout()
                 ++next;
             while (next < cased.size() && cased[next].isSpace())
                 ++next;
-            WordData wd;
-            wd.text = cased.mid(pos, next - pos);
-            wd.trimmedLen = nonSpaceCodePoints(wd.text);
-            wd.rtl = containsRtl(wd.text);
-            words.append(wd);
+            // Chinese and Japanese have no spaces to wrap at, so any character may start a row,
+            // except closing marks and small letters.
+            const QString token = cased.mid(pos, next - pos);
+            QStringList parts;
+            if (containsHanKana(token)) {
+                static const QString kNeverFirst = QStringLiteral(
+                    "、。，．・：；？！」』）】〉》〕ーぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮ…‥～,.!?:;)]}'\"’”");
+                static const QString kNeverLast = QStringLiteral("「『（【〈《〔([{‘“");
+                for (const QString &letter : visibleLetters(token)) {
+                    const bool joins = !parts.isEmpty()
+                        && (letter.front().isSpace() || kNeverFirst.contains(letter.front())
+                            || kNeverLast.contains(parts.last().back())
+                            // Latin words inside stay whole.
+                            || (!containsHanKana(letter) && !containsHanKana(parts.last().right(1))
+                                && !parts.last().back().isSpace()));
+                    if (joins)
+                        parts.last() += letter;
+                    else
+                        parts.append(letter);
+                }
+            } else {
+                parts.append(token);
+            }
+            for (const QString &part : std::as_const(parts)) {
+                WordData wd;
+                wd.text = part;
+                wd.trimmedLen = nonSpaceCodePoints(wd.text);
+                wd.rtl = containsRtl(wd.text);
+                words.append(wd);
+            }
             pos = next;
         }
     }
@@ -1226,6 +1288,45 @@ void LyricLineItem::ensureLayout()
         chunkInfos.reserve(chunks.size());
 
     // 2. Wrap chunks into visual rows and create GlyphPieces
+    const auto advance = [&](const QString &t) {
+        return m_systemSpacing ? QFontMetricsF(spacedFont(font, t, true)).horizontalAdvance(t)
+                               : fm.horizontalAdvance(t);
+    };
+    // A Japanese row that is full ends at the last phrase instead of inside a word.
+    QVector<bool> breakBefore(chunks.size(), false);
+    if (m_systemSpacing) {
+        QVector<QString> texts;
+        QVector<double> widths;
+        for (const auto &chunk : chunks) {
+            QString t;
+            for (int wi : chunk)
+                t += words[wi].text;
+            texts.append(t);
+            widths.append(advance(t));
+        }
+        int rowStart = 0;
+        double x = 0.0;
+        for (int ci = 0; ci < chunks.size(); ++ci) {
+            if (ci > rowStart && x + advance(texts[ci].trimmed()) > m_lineWidth) {
+                int at = ci;
+                double left = x;
+                if (containsHanKana(texts[ci]) || containsHanKana(texts[ci - 1])) {
+                    for (int k = ci; k > rowStart && left > m_lineWidth * 0.45; left -= widths[--k]) {
+                        if (startsPhrase(texts[k - 1], texts[k])) {
+                            at = k;
+                            break;
+                        }
+                    }
+                }
+                breakBefore[at] = true;
+                rowStart = at;
+                x = 0.0;
+                for (int k = at; k < ci; ++k)
+                    x += widths[k];
+            }
+            x += widths[ci];
+        }
+    }
     double cursorX = 0.0;
     int runIdx = 0;
     m_runs.append(VisualRun{});
@@ -1239,7 +1340,7 @@ void LyricLineItem::ensureLayout()
         double chunkEnd = -1e18;
         int charTotal = 0;
         for (int wi : chunk) {
-            chunkWidth += fm.horizontalAdvance(words[wi].text);
+            chunkWidth += advance(words[wi].text);
             mergedText += words[wi].text;
             chunkStart = std::min(chunkStart, words[wi].start);
             chunkEnd = std::max(chunkEnd, words[wi].end);
@@ -1250,10 +1351,10 @@ void LyricLineItem::ensureLayout()
         const QString trimmedRight = mergedText;
         double visibleChunkWidth = chunkWidth;
         if (!trimmedRight.isEmpty() && trimmedRight.at(trimmedRight.size() - 1).isSpace()) {
-            visibleChunkWidth = fm.horizontalAdvance(trimmedRight.trimmed());
+            visibleChunkWidth = advance(trimmedRight.trimmed());
         }
 
-        if (cursorX > 0.0 && cursorX + visibleChunkWidth > m_lineWidth) {
+        if (cursorX > 0.0 && (breakBefore[ci] || cursorX + visibleChunkWidth > m_lineWidth)) {
             m_runs[runIdx].totalWidth = cursorX;
             ++runIdx;
             m_runs.append(VisualRun{});
@@ -1297,7 +1398,7 @@ void LyricLineItem::ensureLayout()
 
         int charOffset = 0;
         const double avgAdvance = charTotal > 0
-            ? fm.horizontalAdvance(mergedText.trimmed()) / charTotal
+            ? advance(mergedText.trimmed()) / charTotal
             : 0.0;
 
         for (int wi : chunk) {
@@ -1306,7 +1407,7 @@ void LyricLineItem::ensureLayout()
             QString drawText = w.text;
             if (cursorX == 0.0 && !drawText.isEmpty() && drawText.at(0).isSpace())
                 drawText = drawText.mid(1);
-            const double wordAdv = fm.horizontalAdvance(drawText);
+            const double wordAdv = advance(drawText);
             const double rowY = runIdx * rowHeight;
 
             VisualRun &run = m_runs[runIdx];
@@ -1349,9 +1450,9 @@ void LyricLineItem::ensureLayout()
                 int localCharIdx = 0;
                 for (const QString &ch : visibleLetters(drawText)) {
                     prefix += ch;
-                    const double nextAdv = fm.horizontalAdvance(prefix);
+                    const double nextAdv = advance(prefix);
                     const double step = std::max(0.0, nextAdv - prevAdv);
-                    const double chW = step > 0.0 ? fm.horizontalAdvance(ch) : step;
+                    const double chW = step > 0.0 ? advance(ch) : step;
                     const double chX = nextAdv - chW;
                     if (!ch.trimmed().isEmpty()) {
                         const int globalCharIdx = charOffset + localCharIdx;
@@ -1385,10 +1486,10 @@ void LyricLineItem::ensureLayout()
                 while (leadSpaces < drawText.size() && drawText.at(leadSpaces).isSpace())
                     ++leadSpaces;
                 const double leadAdv = leadSpaces > 0
-                    ? fm.horizontalAdvance(drawText.left(leadSpaces))
+                    ? advance(drawText.left(leadSpaces))
                     : 0.0;
                 const QString trimmedDraw = drawText.trimmed();
-                const double visWidth = fm.horizontalAdvance(trimmedDraw);
+                const double visWidth = advance(trimmedDraw);
 
                 GlyphPiece p;
                 p.text = trimmedDraw;
@@ -1702,7 +1803,8 @@ void LyricLineItem::ensureAtlas()
 
     for (int i = 0; i < m_pieces.size(); ++i) {
         const GlyphPiece &p = m_pieces[i];
-        const QFontMetricsF &pieceFm = p.isPronunciation ? pronFm : fm;
+        const QFontMetricsF pieceFm = p.isPronunciation ? pronFm
+            : m_systemSpacing ? QFontMetricsF(spacedFont(font, p.text, true)) : fm;
         const double pieceBase = p.isPronunciation ? pronBaseline : baselineInRow;
         const QRectF br = pieceFm.tightBoundingRect(p.text);
         const double minX = std::min(0.0, br.left()) - 2.0;
@@ -1741,7 +1843,7 @@ void LyricLineItem::ensureAtlas()
 
     for (const PackSlot &slot : slotsList) {
         GlyphPiece &p = m_pieces[slot.pieceIndex];
-        const QFont &pieceFont = p.isPronunciation ? pronFont : font;
+        const QFont pieceFont = p.isPronunciation ? pronFont : spacedFont(font, p.text, m_systemSpacing);
         const double pieceBase = p.isPronunciation ? pronBaseline : baselineInRow;
         if (!slot.isGlow) {
             const int padPx = p.censored ? glowPadPx : glyphPadPx;
@@ -1785,7 +1887,7 @@ void LyricLineItem::ensureAtlas()
                 QPainter gp(&glowImg);
                 gp.setRenderHint(QPainter::Antialiasing, true);
                 gp.setRenderHint(QPainter::TextAntialiasing, true);
-                gp.setFont(font);
+                gp.setFont(pieceFont);
                 gp.setPen(Qt::white);
                 gp.translate(glowPadPx, glowPadPx);
                 gp.scale(dpr, dpr);

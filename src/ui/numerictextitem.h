@@ -30,6 +30,7 @@ class NumericTextItem : public QQuickItem
     Q_PROPERTY(bool trailingAnchor READ trailingAnchor WRITE setTrailingAnchor NOTIFY styleChanged)
     // Digits as wide as they are drawn instead of all the same: for a clock, not for a running count.
     Q_PROPERTY(bool proportional READ proportional WRITE setProportional NOTIFY styleChanged)
+    Q_PROPERTY(qreal letterSpacing READ letterSpacing WRITE setLetterSpacing NOTIFY styleChanged)
     Q_PROPERTY(qreal stiffness READ stiffness WRITE setStiffness NOTIFY springChanged)
     Q_PROPERTY(qreal damping READ damping WRITE setDamping NOTIFY springChanged)
     Q_PROPERTY(qreal staggerMs READ staggerMs WRITE setStaggerMs NOTIFY springChanged)
@@ -60,6 +61,9 @@ public:
 
     bool proportional() const { return m_proportional; }
     void setProportional(bool on);
+
+    qreal letterSpacing() const { return m_letterSpacing; }
+    void setLetterSpacing(qreal spacing);
 
     qreal fontSize() const { return m_fontSize; }
     void setFontSize(qreal s);
@@ -185,6 +189,7 @@ private:
     QString m_fontFamily = QStringLiteral("SF Pro Display");
     qreal m_fontSize = 13.0;
     bool m_proportional = false;
+    qreal m_letterSpacing = 0;
     int m_fontWeight = 400;
     QColor m_color = QColor(255, 255, 255, 99);
     bool m_plusLighter = true;

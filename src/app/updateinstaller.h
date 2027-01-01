@@ -6,6 +6,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QString>
+#include <QTimer>
 #include <QUrl>
 
 class QFile;
@@ -31,9 +32,13 @@ public:
     static QString installRoot();
     // Removes what a previous update left behind (old files, downloads).
     static void cleanupAfterUpdate();
+    // Why this copy can't update itself where it is, or empty.
+    static QString blockedReason();
 
     bool supported() const;
     void start(const QUrl &manifestUrl, const QString &version);
+    // Android: downloads the whole APK, which restartApp() then gives to the system's installer.
+    void startPackage(const QUrl &url, const QString &version, const QByteArray &sha256, qint64 size);
     void restartApp();
 
     State state() const { return m_state; }
@@ -82,6 +87,7 @@ private:
     QString m_error;
     bool m_manualDownload = false;
 
+    QTimer m_packagePoll;
     QUrl m_manifestUrl;
     QString m_version;
     QString m_workDir;

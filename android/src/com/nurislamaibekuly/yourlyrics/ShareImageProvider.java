@@ -12,8 +12,17 @@ import android.provider.OpenableColumns;
 import java.io.File;
 import java.io.FileNotFoundException;
 
-public final class ShareImageProvider extends ContentProvider {
+public class ShareImageProvider extends ContentProvider {
     static final String SUBDIR = "shared_lyrics";
+
+    // The only folder in the cache this provider hands files out of.
+    protected String folder() {
+        return SUBDIR;
+    }
+
+    protected String type() {
+        return "image/png";
+    }
 
     @Override
     public boolean onCreate() {
@@ -29,7 +38,7 @@ public final class ShareImageProvider extends ContentProvider {
         if (name == null || name.isEmpty() || name.contains("/") || name.contains("\\") || name.contains("..")) {
             throw new FileNotFoundException("Invalid filename");
         }
-        File dir = new File(context.getCacheDir(), SUBDIR);
+        File dir = new File(context.getCacheDir(), folder());
         File file = new File(dir, name);
         try {
             String dirCanon = dir.getCanonicalPath();
@@ -50,16 +59,16 @@ public final class ShareImageProvider extends ContentProvider {
 
     @Override
     public String getType(Uri uri) {
-        return "image/png";
+        return type();
     }
 
     @Override
     public String[] getStreamTypes(Uri uri, String mimeTypeFilter) {
         if (mimeTypeFilter == null || mimeTypeFilter.isEmpty()
                 || mimeTypeFilter.equals("*/*")
-                || mimeTypeFilter.equals("image/*")
-                || mimeTypeFilter.equals("image/png")) {
-            return new String[] { "image/png" };
+                || mimeTypeFilter.equals(type().substring(0, type().indexOf('/')) + "/*")
+                || mimeTypeFilter.equals(type())) {
+            return new String[] { type() };
         }
         return null;
     }

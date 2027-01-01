@@ -4,12 +4,14 @@
 #include <QScreen>
 #include <QTimer>
 #include <algorithm>
+#include <cmath>
 #include <memory>
 
 #ifdef Q_OS_MACOS
 #include <IOKit/pwr_mgt/IOPMLib.h>
 void refreshMacWindowShadow(QWindow *window); // wallpaperhost_mac.mm
 void keepMacWindowSquare(QWindow *window); // wallpaperhost_mac.mm
+bool macMouseHeld(); // wallpaperhost_mac.mm
 #endif
 
 #ifdef Q_OS_WIN
@@ -32,6 +34,34 @@ namespace {
 bool normalWindow(const QWindow *window)
 {
     return !(window->windowStates() & (Qt::WindowMaximized | Qt::WindowFullScreen | Qt::WindowMinimized));
+}
+// An iPhone's screen in points.
+constexpr int kPhoneShort = 402;
+constexpr int kPhoneLong = 874;
+constexpr double kPhoneShape = double(kPhoneLong) / kPhoneShort;
+
+QSize phoneOf(double longSide, bool landscape)
+{
+    const int longer = qRound(longSide);
+    const int shorter = qRound(longSide / kPhoneShape);
+    return landscape ? QSize(longer, shorter) : QSize(shorter, longer);
+}
+bool phoneShaped(const QSize &size)
+{
+    const int longer = std::max(size.width(), size.height());
+    const int shorter = std::min(size.width(), size.height());
+    return std::abs(longer / kPhoneShape - shorter) <= 2;
+}
+// The system keeps the mouse to itself while it resizes a window, so Qt can't say.
+bool mouseHeld()
+{
+#if defined(Q_OS_MACOS)
+    return macMouseHeld();
+#elif defined(Q_OS_WIN)
+    return (GetAsyncKeyState(VK_LBUTTON) & 0x8000) || (GetAsyncKeyState(VK_RBUTTON) & 0x8000);
+#else
+    return false;
+#endif
 }
 QRect fitToScreen(QRect rect, const QRect &area)
 {
@@ -103,6 +133,7 @@ void WindowController::applyStyle(QWindow *window, const QString &style)
 {
     if (!window || !window->screen()) return;
     auto &state = m_states[window];
+    const bool first = !state.initialized;
     if (!state.initialized) {
         state.initialized = true;
         state.desktop = window->geometry();
@@ -112,6 +143,8 @@ void WindowController::applyStyle(QWindow *window, const QString &style)
     const bool portrait = style == QStringLiteral("ios");
     if (portrait == state.portrait && !state.restoring) return;
     endDrag();
+    // At launch, the phone you left, either way up.
+    if (first && portrait && normalWindow(window) && phoneShaped(window->size())) state.phone = window->size();
     if (portrait && !state.portrait) {
         if (normalWindow(window)) state.desktop = window->geometry();
         state.desktopState = window->windowStates();
@@ -152,11 +185,12 @@ void WindowController::finishStyle(QWindow *window, const QString &, quint64 gen
     auto &state = it.value();
     const QRect area = window->screen()->availableGeometry();
     if (state.portrait) {
-        const int height = std::min(844, area.height());
-        const int width = std::min({390, area.width(), qRound(height * 390.0 / 844.0)});
-        QRect portrait(QPoint(), QSize(width, height));
-        portrait.moveCenter(state.desktop.center());
-        window->setGeometry(fitToScreen(portrait, area));
+        // Back the way it was last held.
+        const QSize size = state.phone.isValid() ? state.phone : QSize(kPhoneShort, kPhoneLong);
+        QRect phone(QPoint(), phoneSize(size, size, window->minimumSize(), area.size()));
+        phone.moveCenter(state.desktop.center());
+        state.phone = phone.size();
+        window->setGeometry(fitToScreen(phone, area));
     } else {
         window->setGeometry(fitToScreen(state.desktop, area));
     }
@@ -177,6 +211,8 @@ bool WindowController::eventFilter(QObject *object, QEvent *event)
     if (it != m_states.end() && (event->type() == QEvent::Resize || event->type() == QEvent::Show
                                  || event->type() == QEvent::WindowStateChange))
         refreshShadowSoon(window);
+    if (it != m_states.end() && it->portrait && (event->type() == QEvent::Resize || event->type() == QEvent::Show))
+        shapeSoon(window);
     if (object == m_dragWindow && (event->type() == QEvent::Hide || event->type() == QEvent::WindowDeactivate))
         endDrag();
     return QObject::eventFilter(object, event);
@@ -229,6 +265,72 @@ QRect WindowController::resizedGeometry(const QRect &start, Qt::Edges edges, con
     return result;
 }
 
+QSize WindowController::phoneSize(const QSize &dragged, const QSize &was, const QSize &minimum, const QSize &area,
+                                  bool seen)
+{
+    constexpr double kTurn = 0.72; // how far towards square before it turns over
+    const bool lay = was.width() > was.height();
+    const double wide = double(dragged.width()) / std::max(1, dragged.height());
+    bool landscape = lay ? wide > (seen ? 1 : 1 / kTurn) : wide > kTurn;
+    // Shrunk both ways it passes through square without meaning to turn.
+    if (dragged.width() < was.width() && dragged.height() < was.height())
+        landscape = lay ? wide > kTurn : wide > 1 / kTurn;
+    const int wasLong = std::max(was.width(), was.height());
+    double longSide;
+    if (landscape != lay) {
+        longSide = std::max(landscape ? dragged.width() : dragged.height(), std::min(wasLong, kPhoneLong));
+    } else {
+        // Whichever side moved more leads.
+        const double byWidth = double(dragged.width()) / std::max(1, was.width());
+        const double byHeight = double(dragged.height()) / std::max(1, was.height());
+        longSide = wasLong * (std::abs(std::log(byWidth)) > std::abs(std::log(byHeight)) ? byWidth : byHeight);
+    }
+    longSide = std::max(longSide, std::max(minimum.width(), minimum.height()) * kPhoneShape);
+    // The screen has the last word.
+    longSide = std::min(longSide, landscape ? std::min<double>(area.width(), area.height() * kPhoneShape)
+                                            : std::min<double>(area.height(), area.width() * kPhoneShape));
+    return phoneOf(longSide, landscape);
+}
+
+void WindowController::shapeSoon(QWindow *window)
+{
+    auto &state = m_states[window];
+    if (state.shapeQueued) return;
+    state.shapeQueued = true;
+    const QPointer<QWindow> guarded(window);
+    QTimer::singleShot(200, this, [this, guarded] {
+        if (!guarded || !m_states.contains(guarded)) return;
+        m_states[guarded].shapeQueued = false;
+        shapePhone(guarded);
+    });
+}
+
+// The system resizes the window too, to any shape at all. Put it right once let go.
+void WindowController::shapePhone(QWindow *window)
+{
+    auto &state = m_states[window];
+    if (!state.portrait || state.restoring || !window->isVisible() || !window->screen() || !normalWindow(window)) return;
+    if (window == m_dragWindow || mouseHeld()) {
+        shapeSoon(window);
+        return;
+    }
+    const QSize now = window->size();
+    if (phoneShaped(now)) {
+        state.phone = now;
+        return;
+    }
+    // A tiling window manager puts its own size back. Leave it alone then.
+    if (now == state.shapedFrom && state.shapedAt.isValid() && state.shapedAt.elapsed() < 2000) return;
+    state.shapedFrom = now;
+    state.shapedAt.start();
+    const QRect area = window->screen()->availableGeometry();
+    QRect rect(QPoint(), phoneSize(now, state.phone.isValid() ? state.phone : QSize(kPhoneShort, kPhoneLong),
+                                   window->minimumSize(), area.size(), true));
+    rect.moveCenter(window->geometry().center());
+    state.phone = rect.size();
+    window->setGeometry(fitToScreen(rect, area));
+}
+
 bool WindowController::beginResize(QWindow *window, int edges, const QPointF &globalPosition)
 {
     endDrag();
@@ -260,8 +362,26 @@ void WindowController::updateDrag(const QPointF &globalPosition)
     if (!m_dragWindow) return;
     const QPoint delta = globalPosition.toPoint() - m_dragOrigin;
     if (!m_dragEdges) m_dragWindow->setPosition(m_dragStart.topLeft() + delta);
-    else m_dragWindow->setGeometry(resizedGeometry(m_dragStart, m_dragEdges, delta,
-        m_dragWindow->minimumSize(), m_dragWindow->maximumSize()));
+    else {
+        QRect rect = resizedGeometry(m_dragStart, m_dragEdges, delta,
+            m_dragWindow->minimumSize(), m_dragWindow->maximumSize());
+        const auto it = m_states.constFind(m_dragWindow);
+        if (it != m_states.constEnd() && it->portrait && m_dragWindow->screen()) {
+            // A phone all the way through the drag. The side across from the hand stays put,
+            // unless the other end would leave the screen.
+            const QRect area = m_dragWindow->screen()->availableGeometry();
+            // Measured from where the hand is, not from where a minimum stopped it.
+            const QSize free = resizedGeometry(m_dragStart, m_dragEdges, delta, QSize(1, 1), m_dragWindow->maximumSize()).size();
+            const QSize size = phoneSize(free, m_dragStart.size(), m_dragWindow->minimumSize(), area.size());
+            int x = m_dragStart.x(), y = m_dragStart.y();
+            if (m_dragEdges.testFlag(Qt::LeftEdge)) x = std::max(m_dragStart.right() - size.width() + 1, std::min(x, area.left()));
+            else x = std::min(x, std::max(area.left(), area.right() - size.width() + 1));
+            if (m_dragEdges.testFlag(Qt::TopEdge)) y = std::max(m_dragStart.bottom() - size.height() + 1, std::min(y, area.top()));
+            else y = std::min(y, std::max(area.top(), area.bottom() - size.height() + 1));
+            rect = QRect(QPoint(x, y), size);
+        }
+        m_dragWindow->setGeometry(rect);
+    }
 }
 
 void WindowController::endDrag() { m_dragWindow.clear(); }

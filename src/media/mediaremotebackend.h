@@ -81,6 +81,8 @@ public:
     QString artist() const { return m_artist; }
     QString album() const { return m_album; }
     QString source() const { return m_source; }
+    // What the player calls the song, where it tells: an address or an ID of its own.
+    QString songLink() const { return m_songLink; }
     // The person's own cover, else the player's, else the last song's while the new one loads.
     QString artwork() const
     {
@@ -253,6 +255,7 @@ private:
     QString m_artist;
     QString m_album;
     QString m_source;
+    QString m_songLink;
     QString m_artworkUrl;
     QString m_customArtworkUrl; // the person's own cover, shown instead
     ArtworkHold m_artworkHold{[this]() { emit trackChanged(); }};

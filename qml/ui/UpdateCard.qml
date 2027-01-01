@@ -188,6 +188,18 @@ SmoothRect {
             }
         }
 
+        Text {
+            visible: text.length > 0
+            width: parent.width
+            topPadding: 12
+            text: updateChecker.installHint
+            color: card.isDark ? "#a6ebebf5" : "#a63c3c43"
+            font.family: card.theme.fontFamily
+            font.pixelSize: 14
+            lineHeight: 1.2
+            wrapMode: Text.Wrap
+        }
+
         // Release notes blocks
         Column {
             width: parent.width

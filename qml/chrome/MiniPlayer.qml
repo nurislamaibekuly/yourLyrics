@@ -32,13 +32,16 @@ Window {
     signal sourcesRequested(Item anchor)
 
     function menuItems() {
-        return [
+        const star = nowPlaying.artist.length === 0 ? [] : [{
+            label: favorites.has(nowPlaying.title, nowPlaying.artist) ? "Undo favorite" : "Favorite",
+            symbol: "qrc:/icons/sym-star.png", onSelect: function () { favorites.toggleCurrent() } }]
+        return star.concat([
             { label: "Resync lyrics", symbol: "qrc:/icons/sym-resync.png", onSelect: function () {
                 if (typeof nowPlaying.refresh === "function") nowPlaying.refresh() } },
             { label: "Clock when paused", symbol: "qrc:/icons/sym-clock.png", checked: clockWhenPaused, onSelect: function () { clockWhenPaused = !clockWhenPaused } },
             { label: "Keep on top", symbol: "qrc:/icons/sym-pin.png", checked: pinned, onSelect: function () { setPinned(!pinned) } },
             { label: "Open full player", symbol: "qrc:/icons/sym-mini.png", onSelect: function () { expandRequested() } }
-        ]
+        ])
     }
     function showMenu(anchor, items) {
         menu.openAt(anchor, items, anchor.y < height / 2 ? "bottom-end" : "top-end")
@@ -349,14 +352,35 @@ Window {
             }
         }
 
-        // Drag anywhere that isn't a control. Below the content, so lyric lines
-        // get their presses first.
-        MouseArea {
-            anchors.fill: parent
-            onPressed: function (mouse) { windowController.beginMove(mini, mapToGlobal(mouse.x, mouse.y)) }
-            onPositionChanged: function (mouse) { if (pressed) windowController.updateDrag(mapToGlobal(mouse.x, mouse.y)) }
+        // Moves the window once the pointer has really moved. Windows and Linux keep the
+        // mouse for themselves from there on, and a plain press would never be let go.
+        component MoveArea: MouseArea {
+            property point from
+            property bool moved: false
+            onPressed: function (mouse) {
+                from = mapToGlobal(mouse.x, mouse.y)
+                moved = false
+            }
+            onPositionChanged: function (mouse) {
+                if (!pressed)
+                    return
+                const at = mapToGlobal(mouse.x, mouse.y)
+                if (moved) {
+                    windowController.updateDrag(at)
+                } else if (Math.hypot(at.x - from.x, at.y - from.y) > 5) {
+                    moved = true
+                    windowController.beginMove(mini, from)
+                    windowController.updateDrag(at)
+                }
+            }
             onReleased: windowController.endDrag()
             onCanceled: windowController.endDrag()
+        }
+
+        // Drag anywhere that isn't a control. Below the content, so lyric lines
+        // get their presses first.
+        MoveArea {
+            anchors.fill: parent
             onDoubleClicked: mini.expandRequested()
         }
 
@@ -470,28 +494,10 @@ Window {
                         }
 
                         // A press resizes the cover; a drag moves the window.
-                        MouseArea {
+                        MoveArea {
+                            objectName: "miniCoverArea"
                             anchors.fill: parent
-                            property point from
-                            property bool moved: false
-                            onPressed: function (mouse) {
-                                from = mapToGlobal(mouse.x, mouse.y)
-                                moved = false
-                                windowController.beginMove(mini, from)
-                            }
-                            onPositionChanged: function (mouse) {
-                                const at = mapToGlobal(mouse.x, mouse.y)
-                                if (Math.hypot(at.x - from.x, at.y - from.y) > 5)
-                                    moved = true
-                                if (moved)
-                                    windowController.updateDrag(at)
-                            }
-                            onReleased: {
-                                windowController.endDrag()
-                                if (!moved)
-                                    mini.artMaximized = !mini.artMaximized
-                            }
-                            onCanceled: windowController.endDrag()
+                            onClicked: if (!moved) mini.artMaximized = !mini.artMaximized
                         }
                     }
 

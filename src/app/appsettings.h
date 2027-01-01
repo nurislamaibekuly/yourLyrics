@@ -42,6 +42,11 @@ class AppSettings : public QObject
 
     // Backdrop & Artwork
     Q_PROPERTY(bool backdropPulse READ backdropPulse WRITE setBackdropPulse NOTIFY backdropPulseChanged)
+    // The current line on top of other apps.
+    Q_PROPERTY(bool floatingLyrics READ floatingLyrics WRITE setFloatingLyrics NOTIFY floatingLyricsChanged)
+    // "dark", "light" or "cover"
+    Q_PROPERTY(QString floatingStyle READ floatingStyle WRITE setFloatingStyle NOTIFY floatingStyleChanged)
+    Q_PROPERTY(double floatingSize READ floatingSize WRITE setFloatingSize NOTIFY floatingSizeChanged)
     Q_PROPERTY(bool desktopWallpaper READ desktopWallpaper WRITE setDesktopWallpaper NOTIFY desktopWallpaperChanged)
     Q_PROPERTY(double loudnessGain READ loudnessGain WRITE setLoudnessGain NOTIFY loudnessGainChanged)
     Q_PROPERTY(bool animatedCovers READ animatedCovers WRITE setAnimatedCovers NOTIFY animatedCoversChanged)
@@ -60,6 +65,12 @@ class AppSettings : public QObject
     Q_PROPERTY(bool backdropFlat READ backdropFlat WRITE setBackdropFlat NOTIFY backdropFlatChanged)
     Q_PROPERTY(bool showStats READ showStats WRITE setShowStats NOTIFY showStatsChanged)
 
+    // Player buttons that are left out, as a list with commas: star, volume, airplay, queue.
+    Q_PROPERTY(QString hiddenButtons READ hiddenButtons WRITE setHiddenButtons NOTIFY hiddenButtonsChanged)
+    Q_PROPERTY(bool starShown READ starShown NOTIFY hiddenButtonsChanged)
+    Q_PROPERTY(bool volumeShown READ volumeShown NOTIFY hiddenButtonsChanged)
+    Q_PROPERTY(bool airplayShown READ airplayShown NOTIFY hiddenButtonsChanged)
+    Q_PROPERTY(bool queueShown READ queueShown NOTIFY hiddenButtonsChanged)
     // Offers the Sing mode button (macOS only).
     Q_PROPERTY(bool singButton READ singButton WRITE setSingButton NOTIFY singButtonChanged)
     Q_PROPERTY(bool autoMix READ autoMix WRITE setAutoMix NOTIFY autoMixChanged)
@@ -138,6 +149,10 @@ public:
     void setExplicitFilter(bool enabled);
     Q_INVOKABLE bool hasProfanity(const QString &text) const;
     Q_INVOKABLE void copyToClipboard(const QString &text) const;
+    Q_INVOKABLE QString clipboardText() const;
+    // Fonts on this computer that can write Latin letters. "family:" and the name choose one.
+    Q_INVOKABLE QStringList installedFonts() const;
+    Q_INVOKABLE bool hasFont(const QString &name) const;
 
     bool developerMode() const { return m_developerMode; }
     void setDeveloperMode(bool enabled);
@@ -155,6 +170,12 @@ public:
 
     bool backdropPulse() const { return m_backdropPulse; }
     void setBackdropPulse(bool enabled);
+    bool floatingLyrics() const { return m_floatingLyrics; }
+    void setFloatingLyrics(bool enabled);
+    QString floatingStyle() const { return m_floatingStyle; }
+    void setFloatingStyle(const QString &style);
+    double floatingSize() const { return m_floatingSize; }
+    void setFloatingSize(double size);
     bool desktopWallpaper() const { return m_desktopWallpaper; }
     void setDesktopWallpaper(bool enabled);
 
@@ -198,6 +219,13 @@ public:
     int lyricsOffsetMs() const { return m_lyricsOffsetMs; }
     void setLyricsOffsetMs(int ms);
 
+    QString hiddenButtons() const { return m_hiddenButtons.join(QLatin1Char(',')); }
+    void setHiddenButtons(const QString &names);
+    Q_INVOKABLE void showButton(const QString &name, bool shown);
+    bool starShown() const { return !m_hiddenButtons.contains(QLatin1String("star")); }
+    bool volumeShown() const { return !m_hiddenButtons.contains(QLatin1String("volume")); }
+    bool airplayShown() const { return !m_hiddenButtons.contains(QLatin1String("airplay")); }
+    bool queueShown() const { return !m_hiddenButtons.contains(QLatin1String("queue")); }
     bool singButton() const { return m_singButton; }
     void setSingButton(bool enabled);
     bool autoMix() const { return m_autoMix; }
@@ -255,6 +283,12 @@ public:
     Q_INVOKABLE void updateLook(const QString &id);
     Q_INVOKABLE void renameLook(const QString &id, const QString &name);
     Q_INVOKABLE void removeLook(const QString &id);
+    // A look as a line of text to send to someone, and back. Takes the line out of whatever
+    // was copied with it. Returns the look's id, or nothing if there is no look in there.
+    Q_INVOKABLE QString lookCode(const QString &id) const;
+    Q_INVOKABLE QString addLookCode(const QString &text);
+    // The font a look asks for, if this computer doesn't have it.
+    Q_INVOKABLE QString missingFont(const QString &id) const;
 
     Q_INVOKABLE void resetDefaults();
     Q_INVOKABLE void openCacheFolder();
@@ -283,6 +317,9 @@ signals:
     void backdropFlatChanged();
     void showStatsChanged();
     void backdropPulseChanged();
+    void floatingLyricsChanged();
+    void floatingStyleChanged();
+    void floatingSizeChanged();
     void desktopWallpaperChanged();
     void loudnessGainChanged();
     void animatedCoversChanged();
@@ -300,6 +337,7 @@ signals:
     void lyricsOffsetMsChanged();
     void tapToSeekChanged();
     void lyricsStyleChanged();
+    void hiddenButtonsChanged();
     void singButtonChanged();
     void singVocalsOnlyChanged();
     void autoMixChanged();
@@ -350,6 +388,9 @@ private:
     bool m_explicitBadge = true;
 
     bool m_backdropPulse = true;
+    bool m_floatingLyrics = false;
+    QString m_floatingStyle = QStringLiteral("dark");
+    double m_floatingSize = 20.0;
     bool m_desktopWallpaper = false;
     double m_loudnessGain = 0.25;
     bool m_animatedCovers = true;
@@ -374,6 +415,7 @@ private:
 
     QString m_lyricsStyle = QStringLiteral("auto");
     QJsonArray m_looks;
+    QStringList m_hiddenButtons;
     bool m_singButton = true;
     bool m_singVocalsOnly = false;
     bool m_autoMix = false;

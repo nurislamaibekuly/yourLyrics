@@ -16,7 +16,7 @@ Item {
     signal airPlayRequested(Item anchor)
     signal airPlayHovered()
 
-    implicitWidth: 200
+    implicitWidth: appSettings.airplayShown && appSettings.volumeShown ? 200 : contents.implicitWidth + 26
     implicitHeight: 36
     width: implicitWidth
     height: implicitHeight
@@ -65,12 +65,14 @@ Item {
     }
 
     Row {
+        id: contents
         x: 13
         anchors.verticalCenter: parent.verticalCenter
         spacing: 11
 
         Item {
             id: airPlayButton
+            visible: appSettings.airplayShown
             width: 17
             height: 17
             anchors.verticalCenter: parent.verticalCenter
@@ -111,6 +113,7 @@ Item {
         }
 
         Rectangle {
+            visible: appSettings.airplayShown && appSettings.volumeShown
             width: 1
             height: 17
             anchors.verticalCenter: parent.verticalCenter
@@ -118,6 +121,7 @@ Item {
         }
 
         LiquidGlassSlider {
+            visible: appSettings.volumeShown
             width: 102
             height: 22
             anchors.verticalCenter: parent.verticalCenter
@@ -129,6 +133,7 @@ Item {
         }
 
         Item {
+            visible: appSettings.volumeShown
             width: 21
             height: 15
             anchors.verticalCenter: parent.verticalCenter

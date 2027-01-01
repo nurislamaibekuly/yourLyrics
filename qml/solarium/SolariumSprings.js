@@ -100,6 +100,17 @@ function retargetAnalyticalSpring(s, tgt, resp, zeta) {
     configureAnalyticalSpring(s, resp, zeta)
 }
 
+// The same spring given as stiffness and damping for a mass of 1, the way UIKit takes them.
+function springTo(s, from, tgt, stiffness, damping) {
+    const omega = Math.sqrt(stiffness)
+    const resp = 2.0 * Math.PI / omega
+    const zeta = damping / (2.0 * omega)
+    if (!s)
+        return makeAnalyticalSpring(from, tgt, resp, zeta)
+    retargetAnalyticalSpring(s, tgt, resp, zeta)
+    return s
+}
+
 function stepAnalyticalSpring(s, dt) {
     if (dt <= 0) return
     s.elapsed += dt
@@ -115,6 +126,17 @@ function stepAnalyticalSpring(s, dt) {
         const sn = Math.sin(wd * t)
         s.value = s.target + decay * (a * cs + b * sn)
         s.velocity = decay * ((b * wd - gamma * a) * cs - (a * wd + gamma * b) * sn)
+    } else if (s.zeta > 1.0 + 1e-6) {
+        const gamma = s.damping * 0.5
+        const root = Math.sqrt(gamma * gamma - s.stiffness)
+        const slow = root - gamma
+        const fast = -root - gamma
+        const b = (s.v0 - slow * dx0) / (fast - slow)
+        const a = dx0 - b
+        const es = Math.exp(slow * t)
+        const ef = Math.exp(fast * t)
+        s.value = s.target + a * es + b * ef
+        s.velocity = a * slow * es + b * fast * ef
     } else {
         const w0 = Math.sqrt(s.stiffness)
         const decay = Math.exp(-w0 * t)
@@ -123,6 +145,14 @@ function stepAnalyticalSpring(s, dt) {
         s.value = s.target + decay * (a + b * t)
         s.velocity = decay * (b - w0 * (a + b * t))
     }
+}
+
+// How far from 0 to 1 a spring of mass 1 has come after t seconds, starting at rest.
+function springResponse(t, stiffness, damping) {
+    if (t <= 0) return 0
+    const s = springTo(null, 0, 1, stiffness, damping)
+    stepAnalyticalSpring(s, t)
+    return s.value
 }
 
 function isAnalyticalSettled(s, posEps, velEps) {

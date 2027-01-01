@@ -3,11 +3,12 @@ import QtQuick.Effects
 import "../solarium"
 import "../solarium/SolariumSprings.js" as Springs
 
-// Sing mode button and vocal slider, ported from yourMusic's VoiceIsolationControl.
-// Three springy shapes, growing up and left from the bottom-right corner:
-//   off       round button with the microphone and sparkles
-//   on        tall capsule filled to the level of the part being turned down
-//   dragging  big capsule; dragging to the top (the full song) switches Sing mode off
+// Sing mode button and vocal slider, moving and sized the way Apple Music's does on iOS.
+// It grows up and left from the bottom-right corner:
+//   off   38 pt round button with the microphone and sparkles
+//   on    38 by 78 capsule filled to the level of the part being turned down
+//   held  the whole capsule twice as large; letting go at the top (the full song)
+//         switches Sing mode off
 Item {
     id: root
 
@@ -41,19 +42,31 @@ Item {
     readonly property real clampedLevel: Springs.clamp(level, 0, 1)
     property bool dragging: false
 
-    readonly property real targetWidth: active && enlarged ? 76 : 38
-    readonly property real targetHeight: active ? (enlarged ? 172 : 88) : 38
-    property real shapeWidth: 38
-    property real shapeHeight: 38
-    property var widthSpring: null
-    property var heightSpring: null
-    readonly property real grown: Springs.clamp((shapeWidth - 38) / 38, 0, 1)
-    readonly property real opened: Springs.clamp((shapeHeight - 38) / 50, 0, 1)
+    // 0 off, 1 on, 2 held.
+    readonly property int mode: !active ? 0 : enlarged ? 2 : 1
+    property int lastMode: 0
 
-    width: shapeWidth * unit
-    height: shapeHeight * unit
-    x: anchorRight - width
-    y: anchorBottom - height
+    // Each of these moves on its own spring or curve.
+    property real bodyHeight: 38   // 38 off, 78 on
+    property real grow: 1          // 2 while held
+    property real full: 1          // 1 fills the capsule whatever the level is
+    property real solid: 0         // how far the white is there
+    property real lifted: 0        // the shadow under a held capsule
+    property real overshoot: 0     // points dragged past an end, up is positive
+    property real tall: 1          // the stretch that gives
+    property real slim: 1
+    property var springs: ({})
+
+    readonly property real shownLevel: clampedLevel + (1 - clampedLevel) * full
+    // At its lowest the level still shows.
+    readonly property real lowest: 10 / 78
+    readonly property real restAlpha: liquidGlass ? 1.0 : 0.5
+
+    width: 38 * grow * slim * unit
+    height: bodyHeight * grow * tall * unit
+    x: anchorRight - width / 2 - 19 * grow * unit
+    // Stretched, it gets longer both ways and leans after the finger.
+    y: anchorBottom - height / 2 - bodyHeight * grow * unit / 2 - overshoot * 0.01 * grow * unit
 
     // At the top the song is as it is, so Sing mode has nothing to do.
     function settleLevel() {
@@ -62,46 +75,148 @@ Item {
         levelReset()
     }
 
-    function morph() {
-        const aim = function (spring, from, to) {
-            if (!spring)
-                return Springs.makeAnalyticalSpring(from, to, 0.34, 0.74)
-            Springs.retargetAnalyticalSpring(spring, to, 0.34, 0.74)
-            return spring
-        }
-        widthSpring = aim(widthSpring, shapeWidth, targetWidth)
-        heightSpring = aim(heightSpring, shapeHeight, targetHeight)
-        morphing.running = true
+    function springValue(name, to, stiffness, damping) {
+        springs[name] = Springs.springTo(springs[name], root[name], to, stiffness, damping)
+        moving.running = true
     }
-    onTargetWidthChanged: morph()
-    onTargetHeightChanged: morph()
-    Component.onCompleted: {
-        shapeWidth = targetWidth
-        shapeHeight = targetHeight
-        widthSpring = null
-        heightSpring = null
-        morphing.running = false
+    function place(name, value) {
+        delete springs[name]
+        root[name] = value
     }
-    FrameAnimation {
-        id: morphing
-        onTriggered: {
-            const w = root.widthSpring
-            const h = root.heightSpring
-            if (!w || !h) { running = false; return }
-            const dt = Math.min(frameTime, 0.05)
-            Springs.stepAnalyticalSpring(w, dt)
-            Springs.stepAnalyticalSpring(h, dt)
-            if (Springs.isAnalyticalSettled(w, 0.02, 0.05) && Springs.isAnalyticalSettled(h, 0.02, 0.05)) {
-                root.shapeWidth = w.target
-                root.shapeHeight = h.target
-                root.widthSpring = null
-                root.heightSpring = null
-                running = false
+
+    onModeChanged: {
+        const from = lastMode
+        lastMode = mode
+        dropping.stop()
+        closing.stop()
+        emptying.stop()
+        emptyingAlong.stop()
+        if (mode === 2) {
+            springValue("bodyHeight", 78, 288, 26.5)
+            springValue("grow", 2, 288, 26.5)
+            springValue("solid", 1, 300, 40)
+            springValue("lifted", 1, 300, 40)
+            if (from === 0) place("full", 0)
+            else springValue("full", 0, 300, 40)
+        } else if (mode === 1) {
+            springValue("solid", restAlpha, 300, 40)
+            springValue("lifted", 0, 300, 40)
+            if (from === 2) {
+                springValue("grow", 1, 250, 20)
+                springValue("full", 0, 300, 40)
             } else {
-                root.shapeWidth = w.value
-                root.shapeHeight = h.value
+                // Opens full, then comes down to the level.
+                springValue("bodyHeight", 78, 194, 24)
+                springValue("grow", 1, 194, 24)
+                place("full", 1)
+                dropping.start()
+            }
+            release()
+        } else {
+            delete springs.bodyHeight
+            delete springs.grow
+            if (from === 2) delete springs.solid
+            springValue("lifted", 0, 300, 40)
+            if (from === 2) {
+                place("full", 1)
+                release()
+            } else {
+                springValue("full", 1, 158, 25)
+            }
+            closing.wait = from === 2 ? 0 : 100
+            closing.start()
+            // Let go at the top, the white goes as it shrinks; switched off, after that.
+            if (from === 2) emptyingAlong.start()
+            else emptying.start()
+        }
+        if (mode === 0) {
+            iconOff.interval = from === 2 ? 600 : 700
+            iconOff.restart()
+        } else {
+            iconOff.stop()
+            if (from === 0) startIcon()
+        }
+    }
+    function release() {
+        overshoot = 0
+        springValue("tall", 1, 250, 20)
+        springValue("slim", 1, 250, 20)
+    }
+    function stretch(points) {
+        overshoot = points
+        place("tall", 1 + Math.abs(points) / 12 / 78)
+        place("slim", 1 - Math.min(0.3, Math.abs(points) / 75 / 38))
+    }
+
+    Component.onCompleted: {
+        if (active) {
+            springs = {}
+            dropping.stop()
+            bodyHeight = 78
+            full = 0
+            solid = restAlpha
+            lastMode = mode
+            startIcon()
+            iconTime = 1
+        }
+    }
+
+    FrameAnimation {
+        id: moving
+        onTriggered: {
+            const dt = Math.min(frameTime, 0.05)
+            let busy = false
+            for (const name in root.springs) {
+                const spring = root.springs[name]
+                Springs.stepAnalyticalSpring(spring, dt)
+                if (Springs.isAnalyticalSettled(spring, 0.0005, 0.005)) {
+                    root[name] = spring.target
+                    delete root.springs[name]
+                } else {
+                    root[name] = spring.value
+                    busy = true
+                }
+            }
+            running = busy
+        }
+    }
+    SequentialAnimation {
+        id: dropping
+        PauseAnimation { duration: 300 }
+        NumberAnimation {
+            target: root; property: "full"; to: 0; duration: 850
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: [0.35, 0, 0.25, 1, 1, 1]
+        }
+    }
+    SequentialAnimation {
+        id: closing
+        property int wait: 100
+        PauseAnimation { duration: closing.wait }
+        ParallelAnimation {
+            NumberAnimation {
+                target: root; property: "bodyHeight"; to: 38; duration: 750
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: [1, 0, 0.35, 1, 1, 1]
+            }
+            NumberAnimation {
+                target: root; property: "grow"; to: 1; duration: 750
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: [1, 0, 0.35, 1, 1, 1]
             }
         }
+    }
+    SequentialAnimation {
+        id: emptying
+        PauseAnimation { duration: 700 }
+        ScriptAction { script: delete root.springs.solid }
+        NumberAnimation { target: root; property: "solid"; to: 0; duration: 250; easing.type: Easing.InOutQuad }
+    }
+    NumberAnimation {
+        id: emptyingAlong
+        target: root; property: "solid"; to: 0; duration: 750
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: [1, 0, 0.35, 1, 1, 1]
     }
 
     transform: [
@@ -117,64 +232,155 @@ Item {
         }
     ]
 
+    SoftShadow {
+        anchors.fill: parent
+        offsetY: 5 * root.unit
+        radius: Math.min(width, height) / 2
+        blur: 18 * root.unit
+        color: "#4d000000"
+        opacity: root.lifted
+        visible: opacity > 0.001
+    }
+
     GlassPillSurface {
         id: platter
         anchors.fill: parent
         backdropSource: root.backdropSource
         liquidGlass: root.liquidGlass
         dark: true
-        pressScaleAmount: 0.06
-        pressTranslateAmount: 5.0
+        pressScaleAmount: 0.03
+        pressTranslateAmount: 3.0
     }
 
     // A microphone, or a note when the slider sets the music. Off, it is always the
-    // microphone. Three sparkles twinkle while Sing mode is on.
-    readonly property real symbolSize: (18 + 9 * grown) * unit
-    property real twinkle: 0.5
+    // microphone. Switched on, it pops and the sparkles fly off and come back; after a second
+    // they keep drifting away and returning while the whole symbol breathes.
+    // Everything is in points of a 28 pt symbol whose middle is 0, 0.
+    readonly property real iconUnit: 38 / 36 * 32 / 28 * grow * unit
     property real noted: active && vocalsOnly ? 1 : 0
     Behavior on noted { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
-    property real bounce: 0
-    SequentialAnimation on twinkle {
-        running: root.active && root.visible
-        loops: Animation.Infinite
-        NumberAnimation { to: 1; duration: 1350; easing.type: Easing.InOutQuad }
-        NumberAnimation { to: 0; duration: 1350; easing.type: Easing.InOutQuad }
+
+    property real iconTime: 0    // seconds since it was switched on
+    property real iconRest: 1    // 1 when the symbol lies still
+    property real iconRestTime: 0
+    property bool iconLeaving: true
+    readonly property real iconLoop: iconTime - 1
+
+    function startIcon() {
+        iconTime = 0
+        iconRest = 0
+        iconRestTime = 0
+        iconLeaving = false
     }
-    SequentialAnimation {
-        id: bounceAnim
-        NumberAnimation { target: root; property: "bounce"; to: 1; duration: 130; easing.type: Easing.OutQuad }
-        NumberAnimation { target: root; property: "bounce"; to: 0; duration: 320; easing.type: Easing.OutBack }
+    Timer {
+        id: iconOff
+        onTriggered: {
+            root.iconRestTime = 0
+            root.iconLeaving = true
+        }
+    }
+    FrameAnimation {
+        running: root.visible && (!root.iconLeaving || root.iconRest < 1)
+        onTriggered: {
+            const dt = Math.min(frameTime, 0.05)
+            if (!root.iconLeaving) {
+                root.iconTime += dt
+                return
+            }
+            root.iconRestTime += dt
+            root.iconRest = root.iconRestTime > 0.8 ? 1 : Springs.springResponse(root.iconRestTime, 168.344, 25.95)
+        }
     }
 
-    // The symbol files hold a 128 pt symbol in a 192 px square.
+    readonly property real micScale: {
+        const pop = iconLoop >= 0 ? 1
+            : (1 + 0.2 * Springs.springResponse(iconTime, 150, 25))
+              * (1 - 0.16667 * Springs.springResponse(iconTime - 0.25, 150, 25))
+        return pop + (1 - pop) * iconRest
+    }
+    readonly property real breath: {
+        if (iconLoop < 0) return 1
+        const wave = 0.5 - 0.5 * Math.cos(2 * Math.PI * (iconLoop % 3) / 3)
+        return 1 + 0.15 * wave * (1 - iconRest)
+    }
+
     component Sparkle: Image {
-        property real points: 0.4
-        property real dx: 0
-        property real dy: 0
-        property real glow: 1.0
-        width: root.symbolSize * points * 1.5
+        id: sparkle
+        property real points: 4
+        property real homeX: 0
+        property real homeY: 0
+        // Where it drifts off to and comes back from, and how much it turns and grows there.
+        property real outX: 0
+        property real outY: 0
+        property real backX: 0
+        property real backY: 0
+        property real outTurn: 0
+        property real backTurn: 0
+        property real outScale: 1.5
+        property real backScale: 0.5
+        // When it leaves and returns after switching on, and when its drifting starts.
+        property real leaves: 0
+        property real returns: 0.5
+        property real drifts: 0
+        property real flip: 1
+
+        readonly property var pose: {
+            let dx = 0, dy = 0, size = 1, turn = 0, seen = 1
+            const t = root.iconTime
+            if (root.iconLoop < 0) {
+                if (t < returns) {
+                    const gone = Springs.springResponse(t - leaves, 150, 25)
+                    size = 1 + gone
+                    turn = -10 * flip * gone
+                    seen = 1 - gone
+                } else {
+                    const back = Springs.springResponse(t - returns, 111 / 1.4, 11 / 1.4)
+                    size = 0.2 + 0.8 * back
+                    turn = 10 * flip * (1 - back)
+                    seen = Springs.springResponse(t - returns, 150, 25)
+                }
+            } else if (root.iconLoop > drifts) {
+                const p = ((root.iconLoop - drifts) % 2) / 2
+                const away = p < 0.5
+                const k = away ? p / 0.5 : 1 - Springs.clamp((p - 0.51) / 0.49, 0, 1)
+                dx = k * (away ? outX : backX)
+                dy = k * (away ? outY : backY)
+                size = 1 + k * ((away ? outScale : backScale) - 1)
+                turn = k * (away ? outTurn : backTurn)
+                seen = 1 - k
+            }
+            const r = 1 - root.iconRest
+            return { x: dx * r, y: dy * r, size: 1 + (size - 1) * r, turn: turn * r, seen: 1 + (seen - 1) * r }
+        }
+        // The symbol fills 130 of the picture's 192 pixels.
+        width: points * root.iconUnit * 192 / 130
         height: width
-        x: (parent.width - width) / 2 + dx * root.symbolSize
-        y: (parent.height - height) / 2 + dy * root.symbolSize
+        x: (parent.width - width) / 2 + (homeX + pose.x) * root.breath * root.iconUnit
+        y: (parent.height - height) / 2 + (homeY + pose.y) * root.breath * root.iconUnit
         source: "qrc:/icons/sf-sparkle.png"
         smooth: true
         mipmap: true
-        scale: root.active ? 0.8 + 0.38 * glow : 1.0
-        opacity: root.active ? 0.6 + 0.4 * glow : 0.92
+        scale: pose.size * root.breath
+        rotation: pose.turn
+        opacity: pose.seen
+    }
+    component Symbol: Image {
+        width: 15.46 * root.iconUnit * 192 / 131
+        height: width
+        x: (parent.width - width) / 2 - 0.555 * root.breath * root.iconUnit
+        y: (parent.height - height) / 2
+        smooth: true
+        mipmap: true
+        visible: opacity > 0.001
     }
     component Microphone: Item {
         id: mic
         property color tint: "#ffffff"
-        width: root.symbolSize * 1.6
+        width: 44 * root.iconUnit
         height: width
         x: (root.width - width) / 2
-        // Centred in the round button, resting near the bottom once it opens.
-        readonly property real restY: {
-            const centred = (root.height - height) / 2
-            const resting = root.height - height - (8 + 9 * root.grown) * root.unit
-            return centred + (resting - centred) * root.opened - root.bounce * root.symbolSize * 0.16
-        }
-        scale: 1.0 + 0.04 * root.grown + 0.12 * root.bounce
+        // In the middle of the round button, which is the bottom end of the capsule.
+        readonly property real restY: root.height - 19 * root.grow * root.tall * root.unit - height / 2
 
         layer.enabled: true
         layer.smooth: true
@@ -185,30 +391,32 @@ Item {
             colorizationColor: mic.tint
         }
 
-        Image {
-            anchors.centerIn: parent
-            width: root.symbolSize * 1.5
-            height: width
+        Symbol {
             source: "qrc:/icons/sf-music-mic.png"
-            smooth: true
-            mipmap: true
             opacity: 1.0 - root.noted
-            scale: 1.0 - 0.4 * root.noted
+            scale: (1.0 - 0.4 * root.noted) * root.micScale * root.breath
         }
-        Image {
-            anchors.centerIn: parent
-            width: root.symbolSize * 1.5
-            height: width
+        Symbol {
             source: "qrc:/icons/sf-music-note.png"
-            smooth: true
-            mipmap: true
-            visible: opacity > 0.001
             opacity: root.noted
-            scale: 0.6 + 0.4 * root.noted
+            scale: (0.6 + 0.4 * root.noted) * root.micScale * root.breath
         }
-        Sparkle { points: 0.44; dx: -0.44; dy: -0.34; glow: root.twinkle }
-        Sparkle { points: 0.38; dx: 0.06; dy: 0.48; glow: 1.0 - root.twinkle }
-        Sparkle { points: 0.30; dx: 0.44; dy: 0.14; glow: root.twinkle }
+        Sparkle {
+            points: 4.86; homeX: -5.315; homeY: -4.064
+            outX: -1; outY: -1.5; backX: 1; backY: 1.5; outTurn: 10; backTurn: -10
+            leaves: 0.09; returns: 0.585; drifts: 0.355
+        }
+        Sparkle {
+            points: 3.78; homeX: -0.401; homeY: 7.108
+            outY: 1; backY: -1; outTurn: -5; backTurn: 10
+            leaves: 0; returns: 0.49; drifts: 0
+        }
+        Sparkle {
+            points: 5.98; homeX: 5.112; homeY: 3.64
+            outX: 1.588; outY: 1; backX: -1; backY: -1; outTurn: -10; backTurn: 10
+            outScale: 1.4; backScale: 0.6
+            leaves: 0.195; returns: 0.745; drifts: 0.83; flip: -1
+        }
     }
 
     // Apple TV focus fill.
@@ -221,27 +429,21 @@ Item {
         antialiasing: true
     }
 
-    // White on the glass, down to the top of the fill.
-    Item {
-        width: root.width
-        height: root.height - (fill.visible ? fill.height : 0)
-        clip: fill.visible
-        Microphone {
-            y: restY
-            opacity: 0.95
-            tint: root.active ? "#ffffff" : Qt.tint("#ffffff", Qt.rgba(0.07, 0.07, 0.08, root.focusProgress))
-        }
+    // White on the glass. The fill covers it and has a dark one of its own.
+    Microphone {
+        y: restY
+        opacity: 0.95
+        tint: root.active ? "#ffffff" : Qt.tint("#ffffff", Qt.rgba(0.07, 0.07, 0.08, root.focusProgress))
     }
 
     // The vocal level: the bottom part of a full capsule, so its ends stay round.
-    // The microphone turns dark where the fill covers it.
     Item {
         id: fill
         width: root.width
         readonly property bool loading: root.download >= 0 && !root.active
-        height: root.height * (loading ? root.download : root.clampedLevel * root.opened)
+        height: root.height * (loading ? root.download : root.lowest + (1 - root.lowest) * root.shownLevel)
         y: root.height - height
-        visible: height > 0.5
+        visible: loading || root.solid > 0.001
         clip: true
 
         Rectangle {
@@ -250,62 +452,91 @@ Item {
             height: root.height
             radius: Math.min(width, height) / 2
             color: "#ffffff"
-            opacity: 0.62 + 0.34 * root.grown
+            opacity: fill.loading ? root.restAlpha : root.solid
             antialiasing: true
         }
-        Microphone { y: restY - fill.y; tint: "#000000"; opacity: 0.78 }
+        // Whole even where the white is see-through, or it could not be made out.
+        Microphone {
+            y: restY - fill.y
+            tint: root.liquidGlass ? "#666666" : "#404040"
+            opacity: fill.loading ? 1 : Math.min(1, root.solid / root.restAlpha)
+        }
     }
-    onActiveChanged: if (active) bounceAnim.restart()
 
     MouseArea {
+        id: touch
         anchors.fill: parent
+        // Easier to hit than it looks, except below, where other buttons can be.
+        anchors.margins: -14
+        anchors.bottomMargin: -4
         preventStealing: true
         cursorShape: Qt.ArrowCursor
         property real startX: 0
         property real startY: 0
         property real startLevel: 0
+        property real lastX: 0
+        property real lastY: 0
 
-        function start(p) {
-            startX = p.x
-            startY = p.y
-            startLevel = root.clampedLevel
-        }
         function glassPoint(ev) { return mapToItem(platter.glass, ev.x, ev.y) }
+
+        // Held for a moment, or moved: it grows and follows the finger.
+        function hold() {
+            holdTimer.stop()
+            // There is a question to answer first; a click asks it.
+            if (!root.active && !root.ready) return false
+            startX = lastX
+            startY = lastY
+            startLevel = root.active ? root.clampedLevel : 1
+            root.dragging = true
+            if (!root.active) {
+                // The song as it is, to be turned down from there.
+                root.toggled(true)
+                root.levelEdited(1)
+            }
+            return true
+        }
+        Timer {
+            id: holdTimer
+            interval: 250
+            onTriggered: touch.hold()
+        }
 
         onPressed: function (ev) {
             const p = mapToItem(root.parent, ev.x, ev.y)
-            start(p)
+            startX = lastX = p.x
+            startY = lastY = p.y
+            holdTimer.restart()
             if (root.liquidGlass)
                 platter.glass.beginPress(p.x, p.y, glassPoint(ev).x, glassPoint(ev).y)
         }
         onPositionChanged: function (ev) {
             if (!pressed) return
             const p = mapToItem(root.parent, ev.x, ev.y)
+            lastX = p.x
+            lastY = p.y
             if (root.liquidGlass)
                 platter.glass.updatePress(p.x, p.y, glassPoint(ev).x, glassPoint(ev).y)
-            const moved = Math.hypot(p.x - startX, p.y - startY)
             if (!root.dragging) {
-                if (moved <= (root.active ? 4 : 10)) return
-                if (!root.active) {
-                    // There is a question to answer first; a click asks it.
-                    if (!root.ready) return
-                    root.toggled(true)
-                }
-                root.dragging = true
-                start(p)
+                if (Math.hypot(p.x - startX, p.y - startY) > 10) hold()
                 return
             }
-            root.levelEdited(Springs.clamp(startLevel - (p.y - startY) / (152 * root.unit), 0, 1))
+            // The level's own travel, in the points of a capsule that is not grown.
+            const travel = 78 * (1 - root.lowest)
+            const wanted = startLevel - (p.y - startY) / (2 * travel * root.unit)
+            root.levelEdited(Springs.clamp(wanted, 0, 1))
+            root.stretch((wanted - Springs.clamp(wanted, 0, 1)) * travel)
         }
         onReleased: finish(true)
         onCanceled: finish(false)
 
         function finish(click) {
+            const waiting = holdTimer.running
+            holdTimer.stop()
             if (root.liquidGlass) platter.glass.endPress()
             if (root.dragging) {
-                root.dragging = false
                 root.settleLevel()
-            } else if (click) {
+                root.dragging = false
+            } else if (click && waiting || click && !root.ready) {
                 root.toggled(!root.active)
             }
         }

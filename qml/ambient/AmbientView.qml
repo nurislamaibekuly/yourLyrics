@@ -6,6 +6,7 @@ import "../chrome"
 import "../ui"
 import "../lyrics"
 import "../solarium/SolariumSprings.js" as Springs
+import "../lyrics/Sung.js" as Sung
 
 // Fills the window with a slow scene and one lyric line at a time. Opens from the menu or
 // after a while without input, and closes on the first touch, key or mouse movement.
@@ -92,25 +93,6 @@ Item {
     readonly property var lines: nowPlaying.lyrics
     onVisibleChanged: if (!visible) resting = false
 
-    // In a long gap the words leave and the song's name comes back. They return a moment
-    // before the next line, which has to rise into place first.
-    function sungAt(position) {
-        const lead = 1.3
-        let end = -Infinity
-        let next = Infinity
-        for (let i = 0; i < lines.length; ++i) {
-            const line = lines[i]
-            if (line.isCredit || !(line.text || "").trim().length)
-                continue
-            if (line.time > position + lead) {
-                next = line.time
-                break
-            }
-            end = Math.max(end, line.end > line.time ? line.end : line.time + 5)
-        }
-        return position <= end + 1.2 || next - end <= 5
-    }
-
     property real clock: 0
     property real turn: 0
     property real spin: nowPlaying.playing ? 1 : 0
@@ -122,7 +104,8 @@ Item {
             root.clock += step
             root.turn = (root.turn + step * root.spin * 0.72) % (2 * Math.PI)
             const position = root.nowPlaying.livePosition() + appSettings.lyricsOffsetMs / 1000
-            root.resting = root.wordsIn && !root.sungAt(position)
+            // In a long gap the words leave and the song's name comes back.
+            root.resting = root.wordsIn && !Sung.sungAt(root.lines, position)
         }
     }
 

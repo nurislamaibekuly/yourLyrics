@@ -180,6 +180,8 @@ void LinuxMediaSession::finishPoll()
     m_snapshot = {{QStringLiteral("title"), track.value(QStringLiteral("xesam:title")).toString().trimmed()},
                   {QStringLiteral("artist"), qdbus_cast<QStringList>(track.value(QStringLiteral("xesam:artist"))).join(QStringLiteral(", "))},
                   {QStringLiteral("album"), track.value(QStringLiteral("xesam:album")).toString()},
+                  {QStringLiteral("songLink"), m_trackId.path().startsWith(QLatin1String("/com/spotify/track/"))
+                      ? m_trackId.path() : track.value(QStringLiteral("xesam:url")).toString()},
                   {QStringLiteral("bundleIdentifier"), m_service.mid(kPlayerPrefix.size())},
                   {QStringLiteral("elapsedTime"), m_properties.value(QStringLiteral("Position")).toDouble() / 1e6},
                   {QStringLiteral("timestampEpochMicros"), double(m_polledAtMs) * 1000.0},

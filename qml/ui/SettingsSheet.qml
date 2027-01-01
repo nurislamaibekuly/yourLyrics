@@ -4,8 +4,8 @@ import QtQuick
 import QtQuick.Effects
 import "../solarium"
 
-// Settings: a front page with a live lyrics preview, search and categories that
-// each open their own page.
+// Settings: the player in miniature on top, showing every change as it is made, then what
+// people change most, then categories that each open their own page. The rest is in Advanced.
 SheetView {
     id: root
 
@@ -15,7 +15,7 @@ SheetView {
     property Item backdropSource: null
 
     signal openRecapRequested()
-    signal openUpdateSheetRequested()
+    signal openFavoritesRequested()
 
     title: "Settings"
     maxWidth: 420
@@ -23,28 +23,49 @@ SheetView {
     property bool tvPresentation: false
     fullScreenContent: tvPresentation ? televisionSettings : null
 
-    // Every setting in one list, for the TV layout.
+    // Every setting by category, for the TV layout. `value` is a function so that a changed
+    // setting doesn't make the whole list again.
     readonly property var sections: {
+        const titled = (...groups) => groups.map(group => ({ title: group.title, rows: rowsOf(group) }))
         const list = [
-            { title: "Appearance", rows: [layoutRow, themeRow, glassRow, scaleRow] },
-            { title: "Looks", rows: rowsOf(looksGroup) },
-            { title: "Typography", rows: rowsOf(typeGroup, sizeGroup) },
-            { title: "Window", rows: [pinRow, miniRow, showLyricsRow] },
-            { title: "Backdrop", rows: rowsOf(backdropGroup) },
-            { title: "Ambient mode", rows: rowsOf(ambientGroup) },
-            { title: "Artwork", rows: rowsOf(artworkGroup) },
-            { title: "Lights", rows: rowsOf(deskLightGroup, roomLightGroup) },
-            { title: "Devices", rows: [createCodeRow, codeRow, leaveRow] },
-            { title: "Lyrics", rows: [styleRow, singRow, vocalsOnlyRow, singModelRow]
-                .concat(rowsOf(explicitGroup, effectsGroup, pronunciationGroup, timingGroup)) },
-            { title: "Lyrics Providers", rows: rowsOf(providerGroup, providerResetGroup) },
-            { title: "Listening history", rows: rowsOf(historyGroup) },
-            { title: "Cache", rows: rowsOf(cacheGroup) },
-            { title: "About", rows: aboutSectionRows },
-            { title: "Reset", rows: rowsOf(resetGroup) }
+            { title: "Appearance", symbol: "sym-appearance", tint: "#5e5ce6", value: () => root.uiStyleLabel(appSettings.uiStyle),
+              note: "Layout, theme, glass and size.",
+              // tvOS only has the Sing button, which is under Sing & AutoMix.
+              groups: [{ rows: [layoutRow, themeRow, glassRow, scaleRow] }]
+                .concat(buttonsGroup.bare ? [] : [{ title: "Buttons", rows: rowsOf(buttonsGroup) }]) },
+            { title: "Looks", symbol: "sym-looks", tint: "#ff2d55", value: () => root.lookLabel(),
+              note: "Keep the way everything looks under a name, and switch between them.",
+              groups: [{ rows: rowsOf(looksGroup) }] },
+            { title: "Text", symbol: "sym-text", tint: "#0a84ff", value: () => root.fontLabel(appSettings.fontFamily), preview: true,
+              note: "Font, weight, size and spacing.",
+              groups: [{ rows: rowsOf(typeGroup, sizeGroup) }] },
+            { title: "Lyrics", symbol: "sym-lyrics", tint: "#ff375f", value: () => root.styleLabel(), preview: true,
+              note: "How lines look, move and keep time.",
+              groups: [{ rows: [showLyricsRow, styleRow, lineByLineRow, seekRow] }]
+                .concat(titled(effectsGroup, pronunciationGroup, explicitGroup, timingGroup)) },
+            { title: "Lyrics Sources", symbol: "sym-sources", tint: "#30b35a", value: () => root.sourcesOn + " on",
+              note: "Where lyrics come from. The first one that has the song wins.",
+              groups: [{ rows: rowsOf(providerGroup, providerResetGroup) }] },
+            { title: "Sing & AutoMix", symbol: "sf-music-mic", tint: "#bf5af2",
+              note: "Turn the singer down, or blend songs into each other.",
+              groups: [{ rows: [singRow, vocalsOnlyRow, singModelRow, mixRow] }] },
+            { title: "Backdrop & Artwork", symbol: "sym-artwork", tint: "#ff9500",
+              note: "What moves behind the lyrics, and what shows when you leave it alone.",
+              groups: titled(backdropGroup, artworkGroup, ambientGroup) },
+            { title: "Lights", symbol: "sym-lights", tint: "#ff9f0a", value: () => lightShow.deskOn || lightShow.roomOn ? "On" : "Off",
+              note: "Lights that follow the song.",
+              groups: titled(deskLightGroup, roomLightGroup) },
+            { title: "Devices", symbol: "sym-devices", tint: "#0a84ff", value: () => deviceSync.code.length > 0 ? "On" : "Off",
+              note: "The same song on your other screens.",
+              groups: [{ rows: [createCodeRow, codeRow, leaveRow] }] },
+            { title: "General", symbol: "sym-gear", tint: "#8e8e93",
+              note: "Favorites, your week, window, storage and reset.",
+              groups: [{ title: "Your music", rows: [favoritesRow, recapRow] }, { title: "Window", rows: [pinRow, miniRow] }].concat(root.canFloat ? [{ title: "Floating lyrics", rows: rowsOf(floatingGroup) }] : [], titled(historyGroup, cacheGroup), { title: "Reset", rows: rowsOf(resetGroup) }) },
+            { title: "About", symbol: "sym-about", tint: "#636369", value: () => updateChecker.updateAvailable ? "Update available" : updateChecker.currentVersion,
+              groups: [{ rows: aboutSectionRows }] }
         ]
         if (appSettings.developerMode)
-            list.splice(list.length - 1, 0, { title: "Developer", rows: rowsOf(developerGroup) })
+            list.push({ title: "Developer Options", symbol: "sym-developer", tint: "#48484c", groups: [{ rows: rowsOf(developerGroup) }] })
         return list
     }
 
@@ -59,18 +80,21 @@ SheetView {
 
     // The rows on each page. "" is the front page.
     readonly property var pageRows: ({
-        "": rowsOf(quickGroup, lookGroup, wordsGroup, aroundGroup, appGroup, discordGroup),
-        "appearance": rowsOf(appearanceGroup),
+        "": [layoutRow].concat(rowsOf(tiles, modelGroup, themeGroup, pagesGroup, aroundGroup, appGroup)),
+        "text": rowsOf(typeGroup, sizeGroup),
+        "lyrics": rowsOf(lyricsGroup, pronunciationGroup, explicitGroup),
+        "artwork": rowsOf(backdropGroup, ambientGroup, artworkGroup),
         "liquidGlass": rowsOf(glassToggleGroup),
         "looks": rowsOf(looksGroup),
-        "text": rowsOf(typeGroup, sizeGroup),
-        "artwork": rowsOf(backdropGroup, ambientGroup, artworkGroup),
+        "buttons": rowsOf(buttonsGroup),
+        "font": [],
+        "floating": rowsOf(floatingGroup),
+        "recap": [],
+        "favorites": [],
+        "sources": rowsOf(providerGroup, providerResetGroup),
         "lights": rowsOf(deskLightGroup, roomLightGroup),
         "devices": rowsOf(syncGroup, syncServerGroup),
-        "lyrics": rowsOf(lyricsGroup, effectsGroup, timingGroup, explicitGroup),
-        "pronunciation": rowsOf(pronunciationGroup),
-        "sources": rowsOf(providerGroup, providerResetGroup),
-        "storage": rowsOf(historyGroup, cacheGroup, resetGroup),
+        "advanced": rowsOf(effectsGroup, timingGroup, windowGroup, historyGroup, cacheGroup, resetGroup),
         "about": rowsOf(aboutGroup),
         "developer": rowsOf(developerGroup)
     })
@@ -122,6 +146,11 @@ SheetView {
             tvView.navigate(key, activate, repeat)
             return
         }
+        const songs = pageOpen("recap") ? recapView : pageOpen("favorites") ? favoritesView : null
+        if (songs) {
+            songs.navigate(key, activate, repeat)
+            return
+        }
         const index = remoteRows.indexOf(remoteRow)
         if (key === Qt.Key_Up || key === Qt.Key_Down) {
             const next = index < 0 ? 0
@@ -168,6 +197,7 @@ SheetView {
             theme: root.theme
             sections: root.sections
             status: root.statusToast
+            backdropSource: root.backdropSource
             onCloseRequested: root.dismiss(0)
         }
     }
@@ -192,17 +222,20 @@ SheetView {
 
     readonly property var pageInfo: ({
         "": { title: "Settings", symbol: "sym-appearance", tint: "#8e8e93" },
-        "appearance": { title: "Appearance", symbol: "sym-appearance", tint: "#5e5ce6" },
         "liquidGlass": { title: "Liquid Glass", symbol: "sym-glass", tint: "#32ade6" },
         "looks": { title: "Looks", symbol: "sym-looks", tint: "#ff2d55" },
+        "buttons": { title: "Buttons", symbol: "sym-buttons", tint: "#5e5ce6" },
+        "floating": { title: "Floating Lyrics", symbol: "sym-lyrics", tint: "#bf5af2" },
+        "recap": { title: "Your Week", symbol: "sym-recap", tint: "#af52de" },
+        "favorites": { title: "Favorites", symbol: "sym-star", tint: "#ff375f" },
+        "font": { title: "Font", symbol: "sym-text", tint: "#0a84ff" },
         "text": { title: "Text", symbol: "sym-text", tint: "#0a84ff" },
         "artwork": { title: "Backdrop & Artwork", symbol: "sym-artwork", tint: "#ff9500" },
         "lyrics": { title: "Lyrics", symbol: "sym-lyrics", tint: "#ff375f" },
-        "pronunciation": { title: "Pronunciation", symbol: "sym-pronounce", tint: "#bf5af2" },
         "sources": { title: "Lyrics Sources", symbol: "sym-sources", tint: "#30b35a" },
         "lights": { title: "Lights", symbol: "sym-lights", tint: "#ff9f0a" },
         "devices": { title: "Devices", symbol: "sym-devices", tint: "#0a84ff" },
-        "storage": { title: "Storage & Reset", symbol: "sym-storage", tint: "#8e8e93" },
+        "advanced": { title: "Advanced", symbol: "sym-gear", tint: "#8e8e93" },
         "about": { title: "About", symbol: "sym-about", tint: "#636369" },
         "developer": { title: "Developer Options", symbol: "sym-developer", tint: "#48484c" }
     })
@@ -219,7 +252,7 @@ SheetView {
                 if (!row.label || row.unsupported || row === developerRow && !appSettings.developerMode)
                     continue
                 const text = (row.label + " " + (row.keywords || "") + " " + pageInfo[page].title).toLowerCase()
-                if (words.every(word => text.includes(word)))
+                if (words.every(word => text.includes(word)) && !found.some(other => other.label === row.label))
                     found.push({ page: page, row: row, label: row.label, own: row.label.toLowerCase().includes(words[0]) })
             }
         }
@@ -759,6 +792,225 @@ SheetView {
 
     component Group: SheetGroup { sheet: root }
 
+    // The layouts side by side, each as a small drawing of itself. `options` and `picked` are
+    // the same as a MenuRow's, which is how the TV layout shows it.
+    component LayoutRow: Item {
+        id: lrow
+        readonly property string label: "Layout"
+        readonly property string keywords: "style ui macos old sequoia ios ipados tvos"
+        readonly property bool unsupported: false
+        readonly property string tvValue: root.uiStyleLabel(root.appWindow.uiStyle)
+        readonly property int current: options.findIndex(option => option.value === root.appWindow.uiStyle)
+        // Where each one keeps its cover and its lyrics: [x, y, size] and [x, width], in tenths.
+        readonly property var options: [
+            { label: "Auto", value: "auto", w: 0, h: 0 },
+            { label: "macOS", value: "macos", w: 44, h: 28, art: [4, 5, 13], words: [22, 18] },
+            { label: "macOS (Old)", value: "macos_old", w: 44, h: 28, art: [0, 0, 28], words: [31, 10] },
+            { label: "iOS", value: "ios", w: 19, h: 34, art: [3, 3, 5], words: [3, 13] },
+            { label: "iPadOS", value: "ipados", w: 40, h: 30, art: [4, 6, 13], words: [21, 15] },
+            { label: "tvOS", value: "tvos", w: 46, h: 26, art: [5, 5, 14], words: [25, 17] }
+        ]
+        signal remoteAction()
+        onRemoteAction: stepOption(current < options.length - 1 ? 1 : -current)
+        function picked(value) { root.appWindow.uiStyle = value }
+        function stepOption(by) {
+            const next = root.clamp(current + by, 0, options.length - 1)
+            if (next !== current)
+                picked(options[next].value)
+        }
+        implicitHeight: 78 + 16
+
+        Row {
+            id: layoutTiles
+            width: parent.width
+            spacing: 6
+            Repeater {
+                model: lrow.options
+                Item {
+                    id: tile
+                    required property var modelData
+                    required property int index
+                    readonly property bool on: index === lrow.current
+                    width: (layoutTiles.width - 30) / 6
+                    height: 78
+                    Accessible.role: Accessible.RadioButton
+                    Accessible.name: modelData.label
+                    Accessible.checked: on
+                    Accessible.onPressAction: lrow.picked(modelData.value)
+
+                    SmoothRect {
+                        width: parent.width
+                        height: 56
+                        radius: 16
+                        color: tileMouse.pressed ? root.closeHoverColor : root.groupBgColor
+                        border.width: tile.on ? 2 : 0
+                        border.color: root.accentColor
+
+                        Image {
+                            visible: tile.modelData.w === 0
+                            anchors.centerIn: parent
+                            width: 24
+                            height: 24
+                            source: "qrc:/icons/sf-sparkle.png"
+                            mipmap: true
+                            opacity: root.isDark ? 0.9 : 0.75
+                            layer.enabled: !root.isDark
+                            layer.effect: MultiEffect { colorization: 1; brightness: -1; colorizationColor: "#000000" }
+                        }
+                        SmoothRect {
+                            visible: tile.modelData.w > 0
+                            anchors.centerIn: parent
+                            anchors.verticalCenterOffset: tile.modelData.value === "tvos" ? -2 : 0
+                            width: tile.modelData.w
+                            height: tile.modelData.h
+                            radius: tile.modelData.value === "ios" ? 5 : 4
+                            color: tile.on ? "#4da3ff" : root.isDark ? "#76767c" : "#a9a9b2"
+                            color1: tile.on ? "#0a6fe0" : root.isDark ? "#4c4c52" : "#85858e"
+                            Behavior on color { ColorAnimation { duration: 200 } }
+
+                            readonly property var art: tile.modelData.art || [0, 0, 0]
+                            readonly property var words: tile.modelData.words || [0, 0]
+                            SmoothRect {
+                                x: parent.art[0]
+                                y: parent.art[1]
+                                width: parent.art[2]
+                                height: width
+                                radius: tile.modelData.value === "ios" ? 1.5 : tile.modelData.value === "macos_old" ? 4 : 2.5
+                                color: "#d9ffffff"
+                            }
+                            Repeater {
+                                model: 4
+                                Rectangle {
+                                    required property int index
+                                    readonly property real start: tile.modelData.value === "ios" ? 12 : (tile.modelData.h - 17) / 2
+                                    x: (tile.modelData.words || [0, 0])[0]
+                                    y: start + index * 5
+                                    width: (tile.modelData.words || [0, 0])[1] * [0.8, 1, 0.65, 0.9][index]
+                                    height: 2
+                                    radius: 1
+                                    color: index === 1 ? "#ffffff" : "#80ffffff"
+                                    antialiasing: true
+                                }
+                            }
+                            Rectangle {
+                                visible: tile.modelData.value === "tvos"
+                                anchors.top: parent.bottom
+                                anchors.topMargin: 2
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                width: 16
+                                height: 2
+                                radius: 1
+                                color: parent.color1
+                            }
+                        }
+                    }
+                    Text {
+                        y: 61
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        text: tile.modelData.label
+                        color: tile.on ? root.accentColor : root.inkColor
+                        font.family: root.theme.fontFamily
+                        font.pixelSize: 12
+                        font.weight: tile.on ? Font.DemiBold : Font.Medium
+                        fontSizeMode: Text.HorizontalFit
+                        minimumPixelSize: 9
+                    }
+                    MouseArea {
+                        id: tileMouse
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: lrow.picked(tile.modelData.value)
+                    }
+                }
+            }
+        }
+        SmoothRect {
+            anchors.fill: layoutTiles
+            anchors.margins: -5
+            visible: root.remoteRow === lrow || root.flashedRow === lrow && root.flash > 0
+            color: "transparent"
+            border.color: root.remoteRow === lrow ? root.accentColor : Qt.alpha(root.accentColor, root.flash)
+            border.width: 2
+            radius: 20
+        }
+    }
+
+    // A switch as a tile, lit while it is on.
+    component Tile: Item {
+        id: ttile
+        property string label: ""
+        // Shorter, for the tile itself.
+        property string name: label
+        // Said instead of On or Off, which the colour shows too.
+        property string detail: ""
+        property string keywords: ""
+        property string symbol: ""
+        property color tint: "#8e8e93"
+        property bool unsupported: false
+        property bool checked: false
+        readonly property string tvValue: checked ? "On" : "Off"
+        signal toggled(bool next)
+        signal remoteAction()
+        onRemoteAction: toggled(!checked)
+
+        visible: !unsupported
+        width: parent ? parent.cell(ttile) : 0
+        height: 64
+        Accessible.role: Accessible.CheckBox
+        Accessible.name: label
+        Accessible.checked: checked
+        Accessible.onPressAction: toggled(!checked)
+
+        SmoothRect {
+            anchors.fill: parent
+            radius: 22
+            color: tMouse.pressed ? root.closeHoverColor : root.groupBgColor
+            border.width: root.remoteRow === ttile || root.flashedRow === ttile && root.flash > 0 ? 2 : 0
+            border.color: root.remoteRow === ttile ? root.accentColor : Qt.alpha(root.accentColor, root.flash)
+        }
+        Rectangle {
+            id: disc
+            x: 13
+            anchors.verticalCenter: parent.verticalCenter
+            width: 38
+            height: 38
+            radius: 19
+            antialiasing: true
+            color: ttile.checked ? ttile.tint : root.isDark ? "#52787880" : "#b0b0b7"
+            Behavior on color { ColorAnimation { duration: 200 } }
+            Image {
+                anchors.centerIn: parent
+                width: 22
+                height: 22
+                source: ttile.symbol.length > 0 ? "qrc:/icons/" + ttile.symbol + ".png" : ""
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+                mipmap: true
+            }
+        }
+        Column {
+            anchors.left: disc.right
+            anchors.leftMargin: 11
+            anchors.right: parent.right
+            anchors.rightMargin: 10
+            anchors.verticalCenter: parent.verticalCenter
+            RowLabel { width: parent.width; text: ttile.name; font.pixelSize: 15; font.weight: Font.DemiBold }
+            RowValue {
+                width: parent.width
+                text: ttile.detail.length > 0 ? ttile.detail : ttile.tvValue
+                font.pixelSize: 13
+                elide: Text.ElideRight
+            }
+        }
+        MouseArea {
+            id: tMouse
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: ttile.toggled(!ttile.checked)
+        }
+    }
+
     component Page: Column {
         property string page: ""
         width: parent ? parent.width : 0
@@ -781,7 +1033,7 @@ SheetView {
         { label: "100%", value: 1.0 }
     ]
 
-    property string activeSubPage: "appearance"
+    property string activeSubPage: "text"
 
     // Tapping the version seven times turns on Developer options.
     property int versionTaps: 0
@@ -824,7 +1076,73 @@ SheetView {
         appVersion: updateChecker.currentVersion
     }
 
+    // 0 on the Text page, 1 on the fonts that open from it.
+    property real fontSlide: 0
+    property bool fontsWanted: false
+    readonly property string ownFont: appSettings.fontFamily.startsWith("family:") ? appSettings.fontFamily.slice(7) : ""
+    NumberAnimation {
+        id: fontSlideAnim
+        target: root
+        property: "fontSlide"
+        duration: 340
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: [0.22, 1, 0.36, 1, 1, 1]
+    }
+    function slideFonts(to) {
+        fontSlideAnim.stop()
+        fontSlideAnim.to = to
+        fontSlideAnim.start()
+    }
+    function openFontPage() {
+        fontSearch.text = ""
+        fontsWanted = true
+        openSubPage("font")
+        subPageAbove = function () {
+            fontSearch.focus = false
+            root.openSubPage("text")
+            root.slideFonts(0)
+        }
+        fontList.positionViewAtIndex(Math.max(0, fontList.model.indexOf(ownFont)), ListView.Center)
+        slideFonts(1)
+    }
+
+    readonly property int buttonsHidden: {
+        const layout = appWindow.effectiveUiStyle
+        const phone = layout === "ios" || layout === "phone_landscape"
+        return (layout === "tvos" ? 0 : Number(!appSettings.starShown) + Number(!appSettings.volumeShown) + Number(!appSettings.airplayShown))
+            + Number(phone && !appSettings.queueShown) + Number(singMode.available && !appSettings.singButton)
+    }
+
+    readonly property bool canFloat: wallpaperHost.supported && Qt.platform.os !== "android" && Qt.platform.os !== "ios"
+    readonly property bool placingFloatingLyrics: pageOpen("floating") || (isOpen && fullScreen)
+
+    // The TV has its own pages, and shows these two in a sheet above them.
+    function pageOpen(page) { return isOpen && !fullScreen && showingSubPage && activeSubPage === page }
+
+    // An update was found. Its card is at the top of About, where it was asked for.
+    function showUpdate() {
+        const tvView = fullScreenItem
+        if (pageOpen("about"))
+            revealRow(settingsUpdateCard)
+        else if (tvView && tvView.depth === 1 && tvView.openTitle === "About")
+            tvView.activeList.start()
+        else
+            showStatus("yourLyrics " + updateChecker.version + " is available in About")
+    }
+
     function openSubPage(page) {
+        if (fullScreen) {
+            if (page === "recap")
+                openRecapRequested()
+            else if (page === "favorites")
+                openFavoritesRequested()
+            return
+        }
+        // From the front page, Text opens as itself.
+        if (!showingSubPage) {
+            fontSlideAnim.stop()
+            fontSlide = 0
+        }
         activeSubPage = page
         if (page === "liquidGlass")
             previewFeed.contentY = previewFeed.initialScrollY
@@ -859,12 +1177,36 @@ SheetView {
         showStatus("Saved as " + appSettings.looks.find(entry => entry.id === id).name)
     }
 
+    function addSharedLook() {
+        const id = appSettings.addLookCode(appSettings.clipboardText())
+        const look = appSettings.looks.find(entry => entry.id === id)
+        if (!look) {
+            alertView.open({
+                title: "No Look to Paste",
+                message: "Copy the whole code someone sent you, then try again.",
+                actions: [{ text: "OK", style: "cancel" }]
+            })
+            return
+        }
+        const font = appSettings.missingFont(id)
+        alertView.confirm("Use " + look.name + " Now?", "It's in your looks. "
+            + (font.length > 0 ? "It asks for the font " + font + ", which isn't on this device, so you'll see SF Pro. " : "")
+            + "Settings you haven't saved as a look will change.", {
+            confirmText: "Use Look",
+            cancelText: "Not Now",
+            onConfirm: function () { appSettings.applyLook(id) }
+        })
+    }
+
     function lookPicked(what, look) {
         if (what === "use") {
             appSettings.applyLook(look.id)
         } else if (what === "update") {
             appSettings.updateLook(look.id)
             showStatus(look.name + " updated")
+        } else if (what === "share") {
+            appSettings.copyToClipboard(appSettings.lookCode(look.id))
+            showStatus("Code copied")
         } else if (what === "rename") {
             renameRow.value = look.name
             renameRow.look = look.id
@@ -898,7 +1240,7 @@ SheetView {
         case "rounded": return "Rounded"
         case "serif": return "Serif"
         case "mono": return "Mono"
-        default: return "SF Pro"
+        default: return ownFont.length > 0 && id === appSettings.fontFamily ? ownFont : "SF Pro"
         }
     }
 
@@ -922,25 +1264,72 @@ SheetView {
 
     // --- Front page ---
 
-    // Lyrics exactly as they are set up now, in the colours of the song playing.
+    // The player as it is set up now, with the song that is on. A phone is cut off at the
+    // bottom, or it would be too small to see.
     Item {
         width: parent.width
-        implicitHeight: 186
+        implicitHeight: 250 + 16
+        visible: !root.searching
 
-        LyricsPreview {
+        SmoothRect {
+            id: heroMask
+            anchors.fill: hero
+            radius: 30
+            visible: false
+            layer.enabled: true
+            layer.smooth: true
+        }
+        Item {
+            id: hero
             x: 18
             width: parent.width - 36
-            height: 170
-            theme: root.theme
-            backdropSource: root.backdropSource
-            running: root.sheetState === "open" && !root.fullScreen && !root.showingSubPage
+            height: 250
+            layer.enabled: true
+            layer.smooth: true
+            layer.effect: MultiEffect {
+                maskEnabled: true
+                maskSource: heroMask
+                maskThresholdMin: 0.5
+                maskSpreadAtMin: 1.0
+            }
 
-            MouseArea {
+            Rectangle { anchors.fill: parent; color: root.groupBgColor }
+            ShaderEffectSource {
                 anchors.fill: parent
-                cursorShape: Qt.PointingHandCursor
-                onClicked: root.openSubPage("text")
+                visible: root.backdropSource !== null
+                sourceItem: root.backdropSource
+                live: root.isOpen && !root.fullScreen
+                opacity: root.isDark ? 0.55 : 0.4
+            }
+            SetupPreview {
+                id: heroPreview
+                readonly property bool phone: uiStyle === "ios"
+                x: 20
+                y: phone ? 24 : 20
+                width: parent.width - 40
+                height: phone ? 440 : parent.height - 40
+                theme: root.theme
+                uiStyle: root.appWindow.effectiveUiStyle
+                dark: root.isDark
+                liquidGlass: root.liquidGlass
+                glassAppearance: appSettings.glassAppearance
+                fontWeight: appSettings.lyricsWeight
+                lineBlur: appSettings.lineBlur
+                lineScale: appSettings.lineScale
+                animatedCovers: appSettings.animatedCovers
+                bleedArtwork: appSettings.bleedArtwork
+                backdropPulse: appSettings.backdropPulse
+                artwork: playerBackend.artwork || "qrc:/shared/preview/rainbow.jpg"
+                running: root.sheetState === "open" && !root.fullScreen && !root.showingSubPage && !root.searching
             }
         }
+    }
+
+    LayoutRow {
+        id: layoutRow
+        x: 18
+        width: parent.width - 36
+        visible: !root.searching
     }
 
     Item {
@@ -1089,40 +1478,50 @@ SheetView {
         spacing: 20
         bottomPadding: 24
 
-        Group {
-            id: quickGroup
+        Flow {
+            id: tiles
+            readonly property var rowItems: [singRow, vocalsOnlyRow, mixRow, miniRow, pinRow]
+            readonly property int count: rowItems.filter(tile => !tile.unsupported).length
+            // Two in a row; the last one is wide when it is alone.
+            function cell(tile) {
+                const shown = rowItems.filter(other => !other.unsupported)
+                return count % 2 === 1 && shown[count - 1] === tile ? width : (width - spacing) / 2
+            }
+            x: 18
+            width: parent.width - 36
+            spacing: 10
 
-            SwitchRow {
+            Tile {
                 id: singRow
                 label: "Sing mode"
                 keywords: "karaoke vocals voice mute"
                 symbol: "sf-music-mic"
                 tint: "#ff375f"
-                height: 54
                 unsupported: !singMode.available
                 checked: appSettings.singButton
                 onToggled: function (next) { appSettings.singButton = next }
             }
 
             // Off, the Sing button takes the singer out; on, everything else.
-            SwitchRow {
+            Tile {
                 id: vocalsOnlyRow
                 label: "Vocals only"
                 keywords: "sing acapella a cappella isolate singer remove music instrumental"
                 symbol: "sf-music-note"
                 tint: "#bf5af2"
-                height: 54
                 unsupported: !singMode.available || !appSettings.singButton
                 checked: appSettings.singVocalsOnly
                 onToggled: function (next) { appSettings.singVocalsOnly = next }
             }
 
-            SwitchRow {
+            Tile {
+                id: mixRow
                 label: "AutoMix (Experimental)"
+                name: "AutoMix"
+                detail: "Experimental"
                 keywords: "beta crossfade transition dj blend mix songs gapless"
-                symbol: "sf-music-note"
+                symbol: "sf-sparkle"
                 tint: "#ff9f0a"
-                height: 54
                 unsupported: !singMode.mixAvailable
                 checked: appSettings.autoMix
                 onToggled: function (next) {
@@ -1145,7 +1544,33 @@ SheetView {
                 }
             }
 
-            // Windows and Linux download the voice model separately.
+            Tile {
+                id: miniRow
+                unsupported: Qt.platform.os === "android"
+                label: "Mini player"
+                symbol: "sym-mini"
+                tint: "#ff9f0a"
+                checked: root.appWindow.miniPlayer
+                onToggled: function (next) { root.appWindow.setMiniPlayer(next) }
+            }
+
+            Tile {
+                id: pinRow
+                label: "Keep window on top"
+                name: "Stay on top"
+                keywords: "pin always"
+                symbol: "sym-pin"
+                tint: "#30b35a"
+                checked: root.appWindow.pinned
+                onToggled: function (next) { root.appWindow.setPinned(next) }
+            }
+        }
+
+        // Windows and Linux download the voice model separately.
+        Group {
+            id: modelGroup
+            visible: !singModelRow.unsupported
+
             ActionRow {
                 id: singModelRow
                 unsupported: !singMode.available || !singModel.required
@@ -1169,35 +1594,36 @@ SheetView {
                     }
                 }
             }
+        }
 
-            SwitchRow {
-                id: miniRow
-                unsupported: Qt.platform.os === "android"
-                label: "Mini player"
-                symbol: "sym-mini"
-                tint: "#ff9f0a"
-                height: 54
-                checked: root.appWindow.miniPlayer
-                onToggled: function (next) { root.appWindow.setMiniPlayer(next) }
-            }
+        Group {
+            id: themeGroup
 
-            SwitchRow {
-                id: pinRow
-                label: "Keep window on top"
-                keywords: "pin always"
-                symbol: "sym-pin"
-                tint: "#30b35a"
-                height: 54
-                checked: root.appWindow.pinned
-                onToggled: function (next) { root.appWindow.setPinned(next) }
+            ChoiceRow {
+                id: themeRow
+                label: "Theme"
+                keywords: "dark light mode appearance"
+                valueText: root.sheetTheme === "light" ? "Light" : "Dark"
+                options: [
+                    { label: "Light", value: "light" },
+                    { label: "Dark", value: "dark" }
+                ]
+                onPicked: function (v) { root.appWindow.uiTheme = v }
             }
         }
 
         Group {
-            id: lookGroup
+            id: pagesGroup
 
-            PageRow { page: "appearance"; valueText: root.sheetTheme === "light" ? "Light" : "Dark" }
-            PageRow { page: "looks"; valueText: root.lookLabel() }
+            PageRow { page: "lyrics"; valueText: root.styleLabel() }
+            PageRow { page: "text"; valueText: root.fontLabel(appSettings.fontFamily) }
+            PageRow {
+                page: "floating"
+                unsupported: !root.canFloat
+                keywords: "overlay on top desktop other apps game"
+                valueText: appSettings.floatingLyrics ? "On" : "Off"
+            }
+            PageRow { page: "artwork" }
             PageRow {
                 id: glassRow
                 page: "liquidGlass"
@@ -1210,44 +1636,39 @@ SheetView {
                         appSettings.glassAppearance = v
                 }
             }
-            PageRow { page: "artwork" }
-        }
-
-        Group {
-            id: wordsGroup
-
-            PageRow { page: "text"; valueText: root.fontLabel(appSettings.fontFamily) }
-            PageRow { page: "lyrics"; valueText: root.styleLabel() }
-            PageRow { page: "pronunciation" }
+            PageRow { page: "looks"; valueText: root.lookLabel() }
+            PageRow {
+                page: "buttons"
+                // macOS (Old) has none of them.
+                unsupported: root.appWindow.effectiveUiStyle === "macos_old"
+                valueText: root.buttonsHidden > 0 ? root.buttonsHidden + " hidden" : ""
+            }
             PageRow { page: "sources"; valueText: root.sourcesOn + " on" }
         }
 
         Group {
             id: aroundGroup
 
-            ActionRow {
+            PageRow {
+                id: recapRow
+                page: "recap"
                 label: "Your week"
                 keywords: "recap most played songs listening history stats"
-                symbol: "sym-recap"
-                tint: "#af52de"
-                height: 54
-                onTriggered: root.openRecapRequested()
             }
-            PageRow { page: "lights"; valueText: lightShow.deskOn || lightShow.roomOn ? "On" : "Off" }
+            PageRow {
+                id: favoritesRow
+                page: "favorites"
+                keywords: "favorite favourite star liked loved songs saved lyrics lines quotes"
+            }
             PageRow { page: "devices"; valueText: deviceSync.code.length === 0 ? "Off" : deviceSync.others.length > 0 ? deviceSync.others.length + " connected" : "On" }
+            PageRow { page: "lights"; valueText: lightShow.deskOn || lightShow.roomOn ? "On" : "Off" }
         }
 
         Group {
             id: appGroup
 
-            PageRow { page: "storage" }
+            PageRow { page: "advanced" }
             PageRow { page: "about"; badge: updateChecker.updateAvailable; valueText: updateChecker.currentVersion }
-            PageRow { id: developerRow; page: "developer"; visible: appSettings.developerMode; unsupported: !appSettings.developerMode }
-        }
-
-        Group {
-            id: discordGroup
-
             ActionRow {
                 id: discordRow
                 label: "Join our Discord"
@@ -1259,6 +1680,7 @@ SheetView {
                 height: 54
                 onTriggered: Qt.openUrlExternally("https://necois.gay/discord")
             }
+            PageRow { id: developerRow; page: "developer"; visible: appSettings.developerMode; unsupported: !appSettings.developerMode }
         }
     }
 
@@ -1275,53 +1697,11 @@ SheetView {
         }
 
         Page {
-            page: "appearance"
-
-            Group {
-                id: appearanceGroup
-                MenuRow {
-                    id: layoutRow
-                    label: "Layout"
-                    keywords: "style ui macos old sequoia ios ipados tvos"
-                    valueText: root.uiStyleLabel(root.appWindow.uiStyle)
-                    options: [
-                        { label: "Auto", value: "auto" },
-                        { label: "macOS", value: "macos" },
-                        { label: "macOS (Old)", value: "macos_old" },
-                        { label: "iOS", value: "ios" },
-                        { label: "iPadOS", value: "ipados" },
-                        { label: "tvOS", value: "tvos" }
-                    ]
-                    onPicked: function (v) { root.appWindow.uiStyle = v }
-                }
-                MenuRow {
-                    id: scaleRow
-                    label: "Interface size"
-                    keywords: "ui scaling scale zoom"
-                    valueText: root.scaleLabel(appSettings.uiScale)
-                    options: root.uiScaleOptions
-                    onPicked: function (v) { appSettings.uiScale = v }
-                }
-                ChoiceRow {
-                    id: themeRow
-                    label: "Theme"
-                    keywords: "dark light mode"
-                    valueText: root.sheetTheme === "light" ? "Light" : "Dark"
-                    options: [
-                        { label: "Light", value: "light" },
-                        { label: "Dark", value: "dark" }
-                    ]
-                    onPicked: function (v) { root.appWindow.uiTheme = v }
-                }
-            }
-        }
-
-        Page {
             page: "looks"
 
             Group {
                 id: looksGroup
-                note: "A look keeps the layout, lyrics style, text, glass and artwork together. You can also switch looks from the player's menu."
+                note: "A look keeps the layout, lyrics style, text, buttons, glass and artwork together. You can also switch looks from the player's menu, or copy one as a code and send it to a friend."
                 Repeater {
                     model: appSettings.looks
                     MenuRow {
@@ -1333,7 +1713,7 @@ SheetView {
                         options: {
                             const list = inUse ? [] : [{ label: "Use this look", value: "use" }, { label: "Update to current", value: "update" }]
                             if (!root.fullScreen)
-                                list.push({ label: "Rename", value: "rename" })
+                                list.push({ label: "Copy code to share", value: "share" }, { label: "Rename", value: "rename" })
                             list.push({ label: "Delete", value: "delete" })
                             return list
                         }
@@ -1355,6 +1735,59 @@ SheetView {
                     keywords: "preset theme"
                     unsupported: appSettings.currentLook.length > 0
                     onTriggered: root.saveLook()
+                }
+                ActionRow {
+                    label: "Paste a look"
+                    keywords: "share shared import code friend"
+                    unsupported: root.fullScreen || root.appWindow.isAndroidTv
+                    onTriggered: root.addSharedLook()
+                }
+            }
+        }
+
+        Page {
+            page: "buttons"
+
+            Group {
+                id: buttonsGroup
+                readonly property string layout: root.appWindow.effectiveUiStyle
+                readonly property bool phone: layout === "ios" || layout === "phone_landscape"
+                readonly property bool bare: layout === "tvos" || layout === "macos_old"
+                note: "Hide what you don't use for a cleaner player. Without its button, Favorite moves to the player's menu. The mini player keeps its own."
+                SwitchRow {
+                    label: "Favorite button"
+                    keywords: "star hide"
+                    unsupported: buttonsGroup.bare
+                    checked: appSettings.starShown
+                    onToggled: function (next) { appSettings.showButton("star", next) }
+                }
+                SwitchRow {
+                    label: "Volume"
+                    keywords: "slider bar hide"
+                    unsupported: buttonsGroup.bare
+                    checked: appSettings.volumeShown
+                    onToggled: function (next) { appSettings.showButton("volume", next) }
+                }
+                SwitchRow {
+                    label: "AirPlay"
+                    keywords: "music app source hide"
+                    unsupported: buttonsGroup.bare
+                    checked: appSettings.airplayShown
+                    onToggled: function (next) { appSettings.showButton("airplay", next) }
+                }
+                SwitchRow {
+                    label: "Queue"
+                    keywords: "playing next hide"
+                    unsupported: !buttonsGroup.phone
+                    checked: appSettings.queueShown
+                    onToggled: function (next) { appSettings.showButton("queue", next) }
+                }
+                SwitchRow {
+                    label: "Sing button"
+                    keywords: "karaoke vocals hide"
+                    unsupported: !singMode.available || buttonsGroup.layout === "macos_old"
+                    checked: appSettings.singButton
+                    onToggled: function (next) { appSettings.singButton = next }
                 }
             }
         }
@@ -2088,8 +2521,138 @@ SheetView {
             }
         }
 
+        // The computer's own fonts, each written in itself.
         Page {
+            id: fontPage
+            page: "font"
+            spacing: 12
+            bottomPadding: 0
+            visible: root.fontSlide > 0
+            opacity: root.fontSlide
+            transform: Translate { x: fontPage.width * (1 - root.fontSlide) }
+
+            SmoothRect {
+                x: 18
+                width: parent.width - 36
+                height: 44
+                radius: 22
+                color: root.groupBgColor
+                antialiasing: true
+
+                TextInput {
+                    id: fontSearch
+                    anchors.fill: parent
+                    anchors.leftMargin: 18
+                    anchors.rightMargin: 18
+                    verticalAlignment: TextInput.AlignVCenter
+                    clip: true
+                    color: root.inkColor
+                    selectionColor: root.accentColor
+                    font.family: root.theme.fontFamily
+                    font.pixelSize: 16
+                    onAccepted: focus = false
+
+                    FadedText {
+                        anchors.fill: parent
+                        verticalAlignment: Text.AlignVCenter
+                        visible: fontSearch.text.length === 0
+                        text: "Search fonts"
+                        color: root.inkColor
+                        opacity: 0.5
+                        font: fontSearch.font
+                    }
+                }
+            }
+
+            SmoothRect {
+                x: 18
+                width: parent.width - 36
+                height: Math.max(208, root.viewportHeight - 148)
+                radius: 26
+                color: root.groupBgColor
+                antialiasing: true
+
+                FadedText {
+                    anchors.centerIn: parent
+                    visible: fontList.count === 0
+                    text: "No fonts found"
+                    color: root.inkColor
+                    opacity: 0.55
+                    font.family: root.theme.fontFamily
+                    font.pixelSize: 16
+                }
+
+                ListView {
+                    id: fontList
+                    objectName: "fontList"
+                    anchors.fill: parent
+                    anchors.topMargin: 6
+                    anchors.bottomMargin: 6
+                    clip: true
+                    boundsBehavior: Flickable.DragAndOvershootBounds
+                    model: {
+                        if (!root.fontsWanted) return []
+                        const wanted = fontSearch.text.trim().toLowerCase()
+                        const all = appSettings.installedFonts()
+                        return wanted.length === 0 ? all : all.filter(name => name.toLowerCase().includes(wanted))
+                    }
+                    delegate: Item {
+                        id: fontRow
+                        required property string modelData
+                        readonly property bool chosen: root.ownFont === modelData
+                        width: fontList.width
+                        height: 48
+                        Accessible.role: Accessible.RadioButton
+                        Accessible.name: modelData
+                        Accessible.checked: chosen
+
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.leftMargin: 6
+                            anchors.rightMargin: 6
+                            radius: 14
+                            color: fontMouse.pressed ? (root.isDark ? "#1fffffff" : "#14000000") : "transparent"
+                        }
+                        Text {
+                            anchors.fill: parent
+                            anchors.leftMargin: 20
+                            anchors.rightMargin: 48
+                            verticalAlignment: Text.AlignVCenter
+                            textFormat: Text.PlainText
+                            elide: Text.ElideRight
+                            text: fontRow.modelData
+                            color: root.inkColor
+                            font.family: fontRow.modelData
+                            font.pixelSize: 17
+                        }
+                        Text {
+                            anchors.right: parent.right
+                            anchors.rightMargin: 20
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: fontRow.chosen
+                            text: "✓"
+                            color: root.accentColor
+                            font.pixelSize: 17
+                            font.weight: Font.DemiBold
+                        }
+                        MouseArea {
+                            id: fontMouse
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: appSettings.fontFamily = "family:" + fontRow.modelData
+                        }
+                    }
+                }
+            }
+        }
+
+        Page {
+            id: textPage
             page: "text"
+            // Steps aside for the fonts, which open from here.
+            visible: (root.activeSubPage === "text" || root.activeSubPage === "font") && root.fontSlide < 1
+            opacity: 1 - root.fontSlide
+            transform: Translate { x: -textPage.width * 0.3 * root.fontSlide }
 
             Item {
                 width: parent.width
@@ -2108,16 +2671,27 @@ SheetView {
                 id: typeGroup
                 MenuRow {
                     label: "Font"
-                    keywords: "typeface"
+                    keywords: "typeface own custom installed"
                     valueText: root.fontLabel(appSettings.fontFamily)
-                    options: [
-                        { label: "SF Pro", value: "sf-pro" },
-                        { label: "System", value: "system" },
-                        { label: "Rounded", value: "rounded" },
-                        { label: "Serif", value: "serif" },
-                        { label: "Mono", value: "mono" }
-                    ]
-                    onPicked: function (v) { appSettings.fontFamily = v }
+                    options: {
+                        const list = [
+                            { label: "SF Pro", value: "sf-pro" },
+                            { label: "System", value: "system" },
+                            { label: "Rounded", value: "rounded" },
+                            { label: "Serif", value: "serif" },
+                            { label: "Mono", value: "mono" }
+                        ]
+                        if (root.ownFont.length > 0)
+                            list.push({ label: root.ownFont, value: appSettings.fontFamily })
+                        // Any other on this computer. Too long a list for a remote control.
+                        if (!root.fullScreen && !root.appWindow.isAndroidTv)
+                            list.push({ label: "Other…", value: "other" })
+                        return list
+                    }
+                    onPicked: function (v) {
+                        if (v === "other") root.openFontPage()
+                        else appSettings.fontFamily = v
+                    }
                 }
                 ChoiceRow {
                     label: "Font weight"
@@ -2301,6 +2875,55 @@ SheetView {
         }
 
         Page {
+            page: "floating"
+
+            Group {
+                id: floatingGroup
+                note: "The line being sung, on top of your other apps. Drag it anywhere while yourLyrics is in front. In other apps, clicks go through it."
+                SwitchRow {
+                    label: "Show floating lyrics"
+                    keywords: "overlay on top desktop other apps game"
+                    unsupported: !root.canFloat
+                    checked: appSettings.floatingLyrics
+                    onToggled: function (next) { appSettings.floatingLyrics = next }
+                }
+                MenuRow {
+                    label: "Background"
+                    keywords: "floating style color look"
+                    unsupported: !root.canFloat
+                    options: [
+                        { label: "Dark", value: "dark" },
+                        { label: "Light", value: "light" },
+                        { label: "Cover colors", value: "cover" }
+                    ]
+                    valueText: options.find(option => option.value === appSettings.floatingStyle).label
+                    onPicked: function (v) { appSettings.floatingStyle = v }
+                }
+                SliderRow {
+                    label: "Size"
+                    keywords: "floating bigger smaller"
+                    unsupported: !root.canFloat
+                    value: appSettings.floatingSize
+                    minValue: 14
+                    maxValue: 48
+                    stepSize: 1
+                    valueText: Math.round(appSettings.floatingSize / 20 * 100) + "%"
+                    onEdited: function (v) { appSettings.floatingSize = v }
+                }
+            }
+        }
+
+        Page {
+            page: "recap"
+            RecapView { id: recapView; sheet: root; active: root.pageOpen("recap") }
+        }
+
+        Page {
+            page: "favorites"
+            FavoritesView { id: favoritesView; sheet: root; active: root.pageOpen("favorites") }
+        }
+
+        Page {
             page: "devices"
 
             Group {
@@ -2429,78 +3052,49 @@ SheetView {
                     ]
                     onPicked: function (v) { appSettings.lyricsStyle = v }
                 }
-            }
-
-            Group {
-                id: effectsGroup
-                title: "Lines"
-                // The tvOS style decides these two itself, so they show what it does.
-                readonly property bool tvStyle: appSettings.lyricsStyle === "tvos"
-                note: tvStyle ? "The tvOS 27 style has no line blur and always fades out sung lines."
-                    : appSettings.oldMacLyrics ? "The macOS 15 style remembers its own blur, scale, fade and contrast switches." : ""
                 SwitchRow {
+                    id: lineByLineRow
                     label: "Line by line"
                     keywords: "word karaoke sync sweep whole"
                     checked: appSettings.lineByLine
                     onToggled: function (next) { appSettings.lineByLine = next }
                 }
                 SwitchRow {
-                    label: "Line blur"
-                    checked: !effectsGroup.tvStyle && appSettings.lineBlur
-                    enabled: !effectsGroup.tvStyle
-                    opacity: enabled ? 1 : 0.4
-                    onToggled: function (next) { if (!effectsGroup.tvStyle) appSettings.lineBlur = next }
-                }
-                SwitchRow {
-                    label: "Line scale"
-                    checked: appSettings.lineScale
-                    onToggled: function (next) { appSettings.lineScale = next }
-                }
-                SwitchRow {
-                    label: "Line fade transition"
-                    checked: appSettings.lineFadeTransition
-                    onToggled: function (next) { appSettings.lineFadeTransition = next }
-                }
-                SwitchRow {
-                    label: "Enhanced line contrast"
-                    checked: appSettings.enhancedLineContrast
-                    onToggled: function (next) { appSettings.enhancedLineContrast = next }
-                }
-                SwitchRow {
-                    label: "Fade completed lines"
-                    checked: effectsGroup.tvStyle || appSettings.fadeCompletedLines
-                    enabled: !effectsGroup.tvStyle
-                    opacity: enabled ? 1 : 0.4
-                    onToggled: function (next) { if (!effectsGroup.tvStyle) appSettings.fadeCompletedLines = next }
-                }
-                SwitchRow {
-                    // There is no fill when lines light up whole.
-                    label: "Accelerate karaoke fill"
-                    checked: appSettings.accelerateFill && !appSettings.lineByLine
-                    enabled: !appSettings.lineByLine
-                    opacity: enabled ? 1 : 0.4
-                    onToggled: function (next) { if (!appSettings.lineByLine) appSettings.accelerateFill = next }
-                }
-            }
-
-            Group {
-                id: timingGroup
-                title: "Timing"
-                SliderRow {
-                    label: "Lyrics timing offset"
-                    keywords: "delay sync early late"
-                    value: appSettings.lyricsOffsetMs
-                    minValue: -2000
-                    maxValue: 2000
-                    stepSize: 50
-                    valueText: root.formatOffset(appSettings.lyricsOffsetMs)
-                    onEdited: function (v) { appSettings.lyricsOffsetMs = Math.round(v) }
-                }
-                SwitchRow {
+                    id: seekRow
                     label: "Tap lyric to seek"
                     keywords: "click jump"
                     checked: appSettings.tapToSeek
                     onToggled: function (next) { appSettings.tapToSeek = next }
+                }
+            }
+
+            Group {
+                id: pronunciationGroup
+                title: "Pronunciation"
+                note: "Pronunciation shows how to say lyrics written in another script."
+                SwitchRow {
+                    label: "Swap pronunciation & lyrics"
+                    keywords: "pronunciation romanization"
+                    checked: appSettings.swapPronunciation
+                    onToggled: function (next) { appSettings.swapPronunciation = next }
+                }
+                SwitchRow {
+                    label: "Tight spacing"
+                    keywords: "pronunciation romanization"
+                    checked: appSettings.compactPronunciation
+                    onToggled: function (next) { appSettings.compactPronunciation = next }
+                }
+                SwitchRow {
+                    label: "Include English words"
+                    keywords: "pronunciation romanization"
+                    checked: appSettings.pronounceLatinWords
+                    onToggled: function (next) { appSettings.pronounceLatinWords = next }
+                }
+                SwitchRow {
+                    label: "Animate pronunciation"
+                    keywords: "pronunciation romanization"
+                    checked: appSettings.animatePronunciation
+                    onToggled: function (next) { appSettings.animatePronunciation = next }
                 }
             }
 
@@ -2517,35 +3111,6 @@ SheetView {
                     keywords: "censor swear clean"
                     checked: appSettings.explicitFilter
                     onToggled: function (next) { appSettings.explicitFilter = next }
-                }
-            }
-        }
-
-        Page {
-            page: "pronunciation"
-
-            Group {
-                id: pronunciationGroup
-                note: "Pronunciation shows how to say lyrics written in another script."
-                SwitchRow {
-                    label: "Swap pronunciation & lyrics"
-                    checked: appSettings.swapPronunciation
-                    onToggled: function (next) { appSettings.swapPronunciation = next }
-                }
-                SwitchRow {
-                    label: "Tight spacing"
-                    checked: appSettings.compactPronunciation
-                    onToggled: function (next) { appSettings.compactPronunciation = next }
-                }
-                SwitchRow {
-                    label: "Include English words"
-                    checked: appSettings.pronounceLatinWords
-                    onToggled: function (next) { appSettings.pronounceLatinWords = next }
-                }
-                SwitchRow {
-                    label: "Animate pronunciation"
-                    checked: appSettings.animatePronunciation
-                    onToggled: function (next) { appSettings.animatePronunciation = next }
                 }
             }
         }
@@ -2678,7 +3243,94 @@ SheetView {
         }
 
         Page {
-            page: "storage"
+            page: "advanced"
+
+            Item {
+                width: parent.width
+                implicitHeight: 170
+                LyricsPreview {
+                    x: 18
+                    width: parent.width - 36
+                    height: 170
+                    theme: root.theme
+                    backdropSource: root.backdropSource
+                    running: root.showingSubPage && root.activeSubPage === "advanced"
+                }
+            }
+
+            Group {
+                id: effectsGroup
+                title: "Lines"
+                // The tvOS style decides these two itself, so they show what it does.
+                readonly property bool tvStyle: appSettings.lyricsStyle === "tvos"
+                note: tvStyle ? "The tvOS 27 style has no line blur and always fades out sung lines."
+                    : appSettings.oldMacLyrics ? "The macOS 15 style remembers its own blur, scale, fade and contrast switches." : ""
+                SwitchRow {
+                    label: "Line blur"
+                    checked: !effectsGroup.tvStyle && appSettings.lineBlur
+                    enabled: !effectsGroup.tvStyle
+                    opacity: enabled ? 1 : 0.4
+                    onToggled: function (next) { if (!effectsGroup.tvStyle) appSettings.lineBlur = next }
+                }
+                SwitchRow {
+                    label: "Line scale"
+                    checked: appSettings.lineScale
+                    onToggled: function (next) { appSettings.lineScale = next }
+                }
+                SwitchRow {
+                    label: "Line fade transition"
+                    checked: appSettings.lineFadeTransition
+                    onToggled: function (next) { appSettings.lineFadeTransition = next }
+                }
+                SwitchRow {
+                    label: "Enhanced line contrast"
+                    checked: appSettings.enhancedLineContrast
+                    onToggled: function (next) { appSettings.enhancedLineContrast = next }
+                }
+                SwitchRow {
+                    label: "Fade completed lines"
+                    checked: effectsGroup.tvStyle || appSettings.fadeCompletedLines
+                    enabled: !effectsGroup.tvStyle
+                    opacity: enabled ? 1 : 0.4
+                    onToggled: function (next) { if (!effectsGroup.tvStyle) appSettings.fadeCompletedLines = next }
+                }
+                SwitchRow {
+                    // There is no fill when lines light up whole.
+                    label: "Accelerate karaoke fill"
+                    checked: appSettings.accelerateFill && !appSettings.lineByLine
+                    enabled: !appSettings.lineByLine
+                    opacity: enabled ? 1 : 0.4
+                    onToggled: function (next) { if (!appSettings.lineByLine) appSettings.accelerateFill = next }
+                }
+            }
+
+            Group {
+                id: timingGroup
+                title: "Timing"
+                SliderRow {
+                    label: "Lyrics timing offset"
+                    keywords: "delay sync early late"
+                    value: appSettings.lyricsOffsetMs
+                    minValue: -2000
+                    maxValue: 2000
+                    stepSize: 50
+                    valueText: root.formatOffset(appSettings.lyricsOffsetMs)
+                    onEdited: function (v) { appSettings.lyricsOffsetMs = Math.round(v) }
+                }
+            }
+
+            Group {
+                id: windowGroup
+                title: "Window"
+                MenuRow {
+                    id: scaleRow
+                    label: "Interface size"
+                    keywords: "ui scaling scale zoom"
+                    valueText: root.scaleLabel(appSettings.uiScale)
+                    options: root.uiScaleOptions
+                    onPicked: function (v) { appSettings.uiScale = v }
+                }
+            }
 
             Group {
                 id: historyGroup
@@ -2715,10 +3367,12 @@ SheetView {
                 note: "Downloaded lyrics and animated covers. Files you added yourself are kept."
                 ActionRow {
                     label: "Open cache folder"
+                    keywords: "storage space disk"
                     onTriggered: appSettings.openCacheFolder()
                 }
                 ActionRow {
                     label: "Clear cache"
+                    keywords: "storage space disk"
                     destructive: true
                     onTriggered: {
                         root.alertView.confirm(

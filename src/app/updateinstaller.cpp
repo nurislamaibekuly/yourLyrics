@@ -16,12 +16,19 @@
 #include <QThread>
 #include <QTimer>
 
+#ifdef Q_OS_ANDROID
+#include <QJniObject>
+#endif
+
 #include <algorithm>
 
 namespace {
 
 constexpr int kManifestFormat = 1;
 constexpr qint64 kMaxManifestBytes = 4 * 1024 * 1024;
+#ifdef Q_OS_ANDROID
+constexpr const char *kUpdateHelper = "com/nurislamaibekuly/yourlyrics/UpdateHelper";
+#endif
 constexpr const char *kUserAgent = "yourLyrics (https://github.com/nurislamaibekuly/yourLyrics)";
 
 QString stagingRoot(const QString &root)
@@ -106,6 +113,30 @@ void runInBackground(QObject *owner, Work work, Done done)
 UpdateInstaller::UpdateInstaller(QObject *parent)
     : QObject(parent)
 {
+#ifdef Q_OS_ANDROID
+    m_packagePoll.setInterval(150);
+    connect(&m_packagePoll, &QTimer::timeout, this, [this]() {
+        // UpdateHelper: 1 downloading, 2 ready, 3 failed.
+        const jint state = QJniObject::callStaticMethod<jint>(kUpdateHelper, "state", "()I");
+        if (state == 1) {
+            const jlong done = QJniObject::callStaticMethod<jlong>(kUpdateHelper, "done", "()J");
+            const double progress = m_downloadBytes > 0 ? std::min(1.0, double(done) / double(m_downloadBytes)) : 0.0;
+            if (progress != m_progress) {
+                m_progress = progress;
+                emit changed();
+            }
+            return;
+        }
+        m_packagePoll.stop();
+        if (state == 2) {
+            m_progress = 1.0;
+            setState(State::Ready);
+            restartApp();
+        } else {
+            fail(QJniObject::callStaticObjectMethod(kUpdateHelper, "error", "()Ljava/lang/String;").toString());
+        }
+    });
+#endif
 }
 
 QString UpdateInstaller::platformKey()
@@ -142,6 +173,11 @@ QString UpdateInstaller::installRoot()
 
 void UpdateInstaller::cleanupAfterUpdate()
 {
+#ifdef Q_OS_ANDROID
+    QJniObject::callStaticMethod<void>(kUpdateHelper, "cleanup", "(Landroid/content/Context;)V",
+                                       QNativeInterface::QAndroidApplication::context().object());
+    return;
+#endif
     const QString root = installRoot();
     if (root.isEmpty() || platformKey().isEmpty())
         return;
@@ -150,12 +186,28 @@ void UpdateInstaller::cleanupAfterUpdate()
         QDir(staging).removeRecursively();
 }
 
-bool UpdateInstaller::supported() const
+QString UpdateInstaller::blockedReason()
 {
     const QString root = installRoot();
     if (platformKey().isEmpty() || root.isEmpty())
-        return false;
-    return QFileInfo(root).isWritable() && QFileInfo(QFileInfo(root).absolutePath()).isWritable();
+        return {};
+#if defined(Q_OS_MACOS)
+    // macOS runs a downloaded app from a hidden read-only copy until it is moved.
+    if (root.contains(QLatin1String("/AppTranslocation/")))
+        return QStringLiteral("yourLyrics can't update itself until you move it to your Applications folder. Until then, updates open in your browser.");
+#endif
+    if (QFileInfo(root).isWritable() && QFileInfo(QFileInfo(root).absolutePath()).isWritable())
+        return {};
+    return QStringLiteral("yourLyrics can't change the folder it's in, so updates open in your browser. Move it to a folder of your own to update inside the app.");
+}
+
+bool UpdateInstaller::supported() const
+{
+#ifdef Q_OS_ANDROID
+    return true;
+#endif
+    const QString root = installRoot();
+    return !platformKey().isEmpty() && !root.isEmpty() && blockedReason().isEmpty();
 }
 
 void UpdateInstaller::setState(State state)
@@ -230,6 +282,33 @@ void UpdateInstaller::start(const QUrl &manifestUrl, const QString &version)
         }
         onManifest(reply->read(kMaxManifestBytes));
     });
+}
+
+void UpdateInstaller::startPackage(const QUrl &url, const QString &version, const QByteArray &sha256, qint64 size)
+{
+    if (m_state == State::Downloading)
+        return;
+    m_version = version;
+    m_error.clear();
+    m_manualDownload = false;
+    m_progress = 0.0;
+    m_downloadBytes = size;
+#ifdef Q_OS_ANDROID
+    QJniObject::callStaticMethod<void>(
+        kUpdateHelper, "start",
+        "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)V",
+        QNativeInterface::QAndroidApplication::context().object(),
+        QJniObject::fromString(url.toString(QUrl::FullyEncoded)).object<jstring>(),
+        QJniObject::fromString(version).object<jstring>(),
+        QJniObject::fromString(QString::fromLatin1(sha256)).object<jstring>(),
+        static_cast<jlong>(size));
+    setState(State::Downloading);
+    m_packagePoll.start();
+#else
+    Q_UNUSED(url);
+    Q_UNUSED(sha256);
+    fail(QStringLiteral("This copy can't update itself here."), true);
+#endif
 }
 
 void UpdateInstaller::onManifest(const QByteArray &body)
@@ -469,6 +548,16 @@ void UpdateInstaller::installStaged()
 
 void UpdateInstaller::restartApp()
 {
+#ifdef Q_OS_ANDROID
+    // Android closes the app itself once the person has agreed to the update.
+    const bool opened = QJniObject::callStaticMethod<jboolean>(
+        kUpdateHelper, "install", "(Landroid/content/Context;Ljava/lang/String;)Z",
+        QNativeInterface::QAndroidApplication::context().object(),
+        QJniObject::fromString(m_version).object<jstring>());
+    if (!opened)
+        fail(QStringLiteral("Couldn't open Android's installer. Download the update in your browser instead."), true);
+    return;
+#endif
     const QString root = installRoot();
     bool started = false;
 #if defined(Q_OS_MACOS)

@@ -54,14 +54,14 @@ Item {
     // Left min speaker icon (single body path, shifts outward with ElasticSlider on Android)
     Image {
         id: minIcon
-        x: -7 * root.iconSize / 36 + (root.elastic ? volumeSlider.leadingLabelShift : 0)
+        x: (root.elastic ? -0.087 : -7 / 36) * root.iconSize + (root.elastic ? volumeSlider.leadingLabelShift : 0)
         anchors.verticalCenter: parent.verticalCenter
         height: root.iconSize
         width: height * (32.0 / 40.0)
         source: "qrc:/icons/volume-min.svg"
         fillMode: Image.PreserveAspectFit
         smooth: true
-        opacity: (root.elastic && root.dragging) ? 1.0 : (root.wide ? 0.45 : 0.55)
+        opacity: (root.elastic && root.dragging) ? 1.0 : (root.wide || root.elastic ? 0.45 : 0.55)
         Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
         transformOrigin: Item.Center
         layer.enabled: true
@@ -83,11 +83,11 @@ Item {
     // (delays: 0ms, 50ms, 100ms, 150ms; 1.0 -> 1.2 -> 0.85 -> 1.0 at 200ms per step)
     Item {
         id: maxIcon
-        x: parent.width - width + 4 + (root.elastic ? volumeSlider.trailingLabelShift : 0)
+        x: parent.width - width + (root.elastic ? 0.7 : 4) + (root.elastic ? volumeSlider.trailingLabelShift : 0)
         anchors.verticalCenter: parent.verticalCenter
         height: root.iconSize
         width: height * (43.0 / 40.0)
-        opacity: (root.elastic && root.dragging) ? 1.0 : (root.wide ? 0.45 : 0.55)
+        opacity: (root.elastic && root.dragging) ? 1.0 : (root.wide || root.elastic ? 0.45 : 0.55)
         Behavior on opacity { NumberAnimation { duration: 220; easing.type: Easing.OutCubic } }
         layer.enabled: true
         layer.smooth: true
@@ -159,8 +159,8 @@ Item {
 
     Item {
         id: track
-        readonly property real baseLeft: root.iconSize * (32.0 / 40.0 - 7.0 / 36) + 2
-        readonly property real baseRight: root.width - root.iconSize * (43.0 / 40.0)
+        readonly property real baseLeft: root.elastic ? root.iconSize * 0.823 : root.iconSize * (32.0 / 40.0 - 7.0 / 36) + 2
+        readonly property real baseRight: root.width - root.iconSize * (root.elastic ? 1.11 : 43.0 / 40.0)
         x: baseLeft
         width: Math.max(24, baseRight - baseLeft)
         height: parent.height
@@ -177,7 +177,7 @@ Item {
             width: parent.width + 2 * (growth + maxStretch)
             height: parent.height
             minimumTrackInactiveColor: Qt.rgba(1, 1, 1, root.wide ? 0.54 : 0.62)
-            maximumTrackColor: Qt.rgba(1, 1, 1, root.wide ? 0.18 : 0.22)
+            maximumTrackColor: Qt.rgba(1, 1, 1, root.wide ? 0.18 : 0.19)
             value: root.clamp01(root.value)
             blendMode: "plusLighter"
             onPressedAt: function (v) { root.commitFraction(v, true) }

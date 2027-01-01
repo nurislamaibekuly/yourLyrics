@@ -385,6 +385,8 @@ Window {
             shareLyricsSheet.dismiss(0)
         else if (recapSheet.isOpen)
             recapSheet.dismiss(0)
+        else if (favoritesSheet.isOpen)
+            favoritesSheet.dismiss(0)
         else if (settingsSheet.isOpen)
             settingsSheet.back()
         else if (lyricsSheet.isOpen)
@@ -530,6 +532,7 @@ Window {
         lyricsSheet.progress,
         updateSheet.progress,
         recapSheet.progress,
+        favoritesSheet.progress,
         shareLyricsSheet.progress
     )
     readonly property bool anySheetOpen: settingsSheet.sheetState !== "closed"
@@ -537,6 +540,7 @@ Window {
         || updateSheet.sheetState !== "closed"
         || shareLyricsSheet.sheetState !== "closed"
         || recapSheet.sheetState !== "closed"
+        || favoritesSheet.sheetState !== "closed"
     property bool controlsIdle: false
     readonly property bool iosControlsIdle: controlsIdle && effectiveUiStyle === "ios"
     readonly property bool landscapeIdle: controlsIdle && effectiveUiStyle === "phone_landscape"
@@ -544,6 +548,14 @@ Window {
     // macOS 15: the buttons come with the pointer and leave 3 s after it stops.
     readonly property bool oldMacStyle: effectiveUiStyle === "macos_old"
     readonly property bool oldMacIdle: controlsIdle && oldMacStyle
+    // The layouts without a star beside the title.
+    readonly property var favoriteMenuItems: {
+        if (!oldMacStyle && effectiveUiStyle !== "tvos" && appSettings.starShown || playerBackend.artist.length === 0)
+            return []
+        const on = (favorites.revision, favorites.has(playerBackend.title, playerBackend.artist))
+        return [{ label: on ? "Undo favorite" : "Favorite", symbol: "qrc:/icons/sym-star.png",
+                  onSelect: function () { favorites.toggleCurrent() } }]
+    }
     // It has no buttons around the window, so what those do is in the menu.
     readonly property var oldMacMenuItems: {
         if (!oldMacStyle)
@@ -563,8 +575,9 @@ Window {
                          onSelect: function () { singControl.toggled(!singMode.enabled) } })
         return items
     }
-    // The macOS 15 player keeps its title and progress bar.
+    // The macOS 15 player keeps its title and progress bar, and iPhone landscape its whole column.
     readonly property bool immersiveIdle: controlsIdle && playerColumn.bleedArtwork && !oldMacStyle
+        && effectiveUiStyle !== "phone_landscape"
     // Without lyrics the AirPlay icon (in the volume pill on macOS) goes away with any artwork.
     readonly property bool airplayIdle: controlsIdle && (effectiveUiStyle === "ipados" || effectiveUiStyle === "macos")
     // Immersive artwork on its own hides everything else too, except while paused.
@@ -587,6 +600,40 @@ Window {
             controlsIdleTimer.stop()
     }
 
+    // Over the lyrics, the iPhone styles follow Apple Music: the controls leave after 4 s without
+    // a touch, or at once on scrolling ahead. Scrolling back brings them in again, and so does a
+    // tap beside the lyrics or where they were. Nothing else does, so a touch only restarts the wait.
+    readonly property bool phoneLyrics: (effectiveUiStyle === "ios" || effectiveUiStyle === "phone_landscape") && lyricsVisible
+    property int phoneIdleWait: 4000
+    function noteActivity() {
+        if (!phoneLyrics) {
+            wakeIosControls()
+            return
+        }
+        ambientTimer.rearm()
+        phoneIdleWait = 4000
+        if (controlsIdleEligible && !controlsIdle)
+            controlsIdleTimer.restart()
+    }
+    function lyricsScrolled(forward) {
+        if (!phoneLyrics)
+            return
+        if (!forward)
+            wakeIosControls()
+        else if (controlsIdleEligible && !helloActive)
+            controlsIdle = true
+    }
+    Connections {
+        target: singMode
+        // A little longer to set the level.
+        function onEnabledChanged() {
+            if (singMode.enabled && mainWindow.phoneLyrics && !mainWindow.controlsIdle) {
+                mainWindow.phoneIdleWait = 5000
+                controlsIdleTimer.restart()
+            }
+        }
+    }
+
     onControlsIdleEligibleChanged: {
         if (!controlsIdleEligible) {
             controlsIdleTimer.stop()
@@ -598,7 +645,7 @@ Window {
 
     Timer {
         id: controlsIdleTimer
-        interval: mainWindow.oldMacStyle ? 3000 : 2500
+        interval: mainWindow.phoneLyrics ? mainWindow.phoneIdleWait : mainWindow.oldMacStyle ? 3000 : 2500
         running: mainWindow.controlsIdleEligible && !mainWindow.controlsIdle && !mainWindow.helloActive
         onTriggered: {
             // Still holding a slider.
@@ -745,6 +792,25 @@ Window {
         }
     }
 
+    // Brings a new version up by itself, at most once a day and never over something else.
+    function offerUpdate() {
+        if (helloActive || miniPlayer || ambientOpen || anySheetOpen || appMenuView.isOpen || appAlertView.isOpen
+                || !updateChecker.reminderDue())
+            return
+        updateChecker.remindLater()
+        updateSheet.present()
+    }
+    // Left open for days, the app still hears about new versions.
+    Timer {
+        interval: 15 * 60 * 1000
+        running: !mainWindow.helloActive
+        repeat: true
+        onTriggered: {
+            mainWindow.offerUpdate()
+            updateChecker.checkIfStale()
+        }
+    }
+
     function applyHelloSettings(settings) {
         liquidGlass = settings.liquidGlass
         uiTheme = settings.theme
@@ -848,10 +914,11 @@ Window {
             }
             if (manual) {
                 if (settingsSheet.isOpen)
-                    settingsSheet.dismiss(0)
-                updateSheet.present()
-            } else if (updateChecker.version !== updateChecker.skippedVersion && !mainWindow.anySheetOpen) {
-                updateSheet.present()
+                    settingsSheet.showUpdate()
+                else
+                    updateSheet.present()
+            } else {
+                mainWindow.offerUpdate()
             }
         }
     }
@@ -878,6 +945,8 @@ Window {
 
     function resolvedFontFamily(id) {
         const sf = sfRegular.name.length > 0 ? sfRegular.name : "SF Pro Display"
+        if (id.startsWith("family:") && appSettings.hasFont(id.slice(7)))
+            return id.slice(7)
         switch (id) {
         case "system": return ".AppleSystemUIFont"
         case "rounded": return "SF Pro Rounded"
@@ -903,6 +972,19 @@ Window {
         sourceComponent: WallpaperWindows {
             nowPlaying: playerBackend
             theme: appTheme
+        }
+    }
+
+    // The current line on top of other apps. It can be dragged while yourLyrics is in front.
+    Loader {
+        active: appSettings.floatingLyrics && wallpaperHost.supported && !mainWindow.isAndroid
+        sourceComponent: FloatingLyrics {
+            nowPlaying: playerBackend
+            theme: appTheme
+            showPronunciation: mainWindow.showPronunciation
+            showTranslation: mainWindow.showTranslation
+            movable: Qt.application.state === Qt.ApplicationActive
+            placing: movable && settingsSheet.placingFloatingLyrics
         }
     }
 
@@ -1081,7 +1163,10 @@ Window {
                 }
             }
 
-            mainWindow.wakeIosControls()
+            if (mainWindow.remoteNavigation && (accept || direction))
+                mainWindow.wakeIosControls()
+            else
+                mainWindow.noteActivity()
             if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
                 event.accepted = true
                 return
@@ -1108,6 +1193,8 @@ Window {
                     updateSheet.navigate(event.key, accept, event.isAutoRepeat)
                 } else if (recapSheet.isOpen) {
                     recapSheet.navigate(event.key, accept, event.isAutoRepeat)
+                } else if (favoritesSheet.isOpen) {
+                    favoritesSheet.navigate(event.key, accept, event.isAutoRepeat)
                 } else if (settingsSheet.isOpen) {
                     settingsSheet.navigate(event.key, accept, event.isAutoRepeat)
                 } else if (lyricsSheet.isOpen) {
@@ -1199,16 +1286,20 @@ Window {
                     visible: !ambientView.covers
                     layer.enabled: mainWindow.sheetProgress > 0.001 || mainWindow.tvSettingsOpen
                     layer.smooth: true
-                    layer.effect: MultiEffect {
-                        maskEnabled: !mainWindow.tvSettingsOpen
-                        blurEnabled: mainWindow.tvSettingsOpen
-                        blurMax: 64
-                        blurMultiplier: 1.8
-                        blur: Math.max(settingsSheet.fullScreenOpacity, lyricsSheet.fullScreenOpacity, updateSheet.fullScreenOpacity)
-                        autoPaddingEnabled: false
-                        maskSource: pageMask
-                        maskThresholdMin: 0.5
-                        maskSpreadAtMin: 1.0
+                    layer.effect: mainWindow.tvSettingsOpen ? tvBlur : sheetCorners
+                    Component {
+                        id: tvBlur
+                        TvBlur { strength: Math.max(settingsSheet.fullScreenOpacity, lyricsSheet.fullScreenOpacity, updateSheet.fullScreenOpacity) }
+                    }
+                    Component {
+                        id: sheetCorners
+                        MultiEffect {
+                            maskEnabled: true
+                            autoPaddingEnabled: false
+                            maskSource: pageMask
+                            maskThresholdMin: 0.5
+                            maskSpreadAtMin: 1.0
+                        }
                     }
                     transform: [
                         Scale {
@@ -1264,21 +1355,31 @@ Window {
                             if (Math.hypot(px - lastX, py - lastY) > 2) {
                                 lastX = px
                                 lastY = py
-                                mainWindow.wakeIosControls()
+                                // On the iPhone styles only a pointer on its way to a control counts.
+                                if (!mainWindow.phoneLyrics || py > playerColumn.remoteProgressBar.y - 60)
+                                    mainWindow.noteActivity()
+                                else
+                                    ambientTimer.rearm()
                             }
                         }
                     }
-                    PointHandler {
-                        id: pressWatcher
-                        target: null
-                        grabPermissions: PointerHandler.TakeOverForbidden
-                        onActiveChanged: if (active) mainWindow.wakeIosControls()
+                    // On top of everything, or a press on a button or slider goes unseen and the
+                    // controls leave from under the finger.
+                    Item {
+                        anchors.fill: parent
+                        z: 1000
+                        PointHandler {
+                            id: pressWatcher
+                            target: null
+                            grabPermissions: PointerHandler.TakeOverForbidden
+                            onActiveChanged: if (active || mainWindow.phoneLyrics) mainWindow.noteActivity()
+                        }
                     }
                     WheelHandler {
                         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
                         onWheel: function (event) {
                             event.accepted = false
-                            mainWindow.wakeIosControls()
+                            mainWindow.noteActivity()
                         }
                     }
 
@@ -1330,9 +1431,9 @@ Window {
                         immersiveIdle: mainWindow.immersiveIdle
                         oldMacIdle: mainWindow.oldMacIdle
                         lyricsAvailable: mainWindow.lyricsAvailable
-                        menuExtras: [
+                        menuExtras: mainWindow.favoriteMenuItems.concat([
                             { label: "Looks", symbol: "qrc:/icons/sym-looks.png", stay: true, onSelect: function () { appMenuView.replaceItems(mainWindow.lookItems(), {}) } }
-                        ].concat(mainWindow.oldMacMenuItems)
+                        ], mainWindow.oldMacMenuItems)
                         menuFocused: mainWindow.showPlayerRemoteFocus && mainWindow.remotePlayerTarget === "menu"
                         progressFocused: mainWindow.showPlayerRemoteFocus && mainWindow.remotePlayerTarget === "progress"
                             && mainWindow.effectiveUiStyle === "tvos"
@@ -1341,6 +1442,7 @@ Window {
                         onOpenLyrics: lyricsSheet.present()
                         onOpenSources: mainWindow.showSourcesInMenu()
                         onOpenAmbient: mainWindow.openAmbient()
+                        onOpenFavorites: favoritesSheet.present()
                         onToggleLyrics: {
                             mainWindow.toggleLyrics()
                             mainWindow.wakeIosControls()
@@ -1354,8 +1456,8 @@ Window {
                         layer.effect: HelloRevealEffect { progress: mainWindow.playerReveal }
                         objectName: "lyricsColumn"
                         readonly property real iosCluster: Math.min(mainWindow.uiWidth, 460)
-                        readonly property real iosInset: mainWindow.uiWidth * 0.085
-                        readonly property real iosHeaderBottom: mainWindow.uiHeight * 0.08 + iosCluster * 0.174 + 16
+                        readonly property real iosInset: mainWindow.uiWidth * 0.082
+                        readonly property real iosHeaderBottom: mainWindow.uiHeight * 0.15 + iosCluster * 0.0915
                         uiStyle: mainWindow.effectiveUiStyle
                         controlsIdle: mainWindow.controlsIdle
                         // The lower fade moves with the controls.
@@ -1378,7 +1480,7 @@ Window {
                             return appTheme.titlebarHeight
                         }
                         width: {
-                            if (uiStyle === "ios") return Math.round(mainWindow.uiWidth * 0.83)
+                            if (uiStyle === "ios") return Math.round(mainWindow.uiWidth * 0.836)
                             if (uiStyle === "phone_landscape") return Math.round(playerColumn.phoneRightW)
                             if (uiStyle === "ipados") return Math.round(mainWindow.uiWidth * 0.44 - 16)
                             if (uiStyle === "tvos") return Math.round(mainWindow.uiWidth * 0.49)
@@ -1399,6 +1501,11 @@ Window {
                             ? playerColumn.phoneFooterTop - y : height
                         windowWidth: mainWindow.uiWidth
                         windowHeight: mainWindow.uiHeight
+                        controlsTop: uiStyle === "ios" ? playerColumn.remoteProgressBar.y - 12 - y
+                            : uiStyle === "phone_landscape" ? playerColumn.phoneFooterTop - y : height
+                        sideRoom: uiStyle === "ios" ? x : 24
+                        onScrolled: function (forward) { mainWindow.lyricsScrolled(forward) }
+                        onControlsRequested: mainWindow.wakeIosControls()
                         showPronunciation: mainWindow.showPronunciation
                         showTranslation: mainWindow.showTranslation
                         onShareLyricRequested: function (lineIndex, sourceGeom) {
@@ -1417,6 +1524,21 @@ Window {
                             opacity = 0
                             scale = 0.95
                         }
+                        // Portrait iOS: they come up from below by the height between the header
+                        // and the controls, on the cover's spring, and go back down the same way.
+                        readonly property real iosAway: uiStyle === "ios" ? 1 - playerColumn.iosCompactProgress : 0
+                        property real iosAwayScale: 0.95
+                        transform: [
+                            Scale {
+                                origin.x: lyricsColumn.width / 2
+                                origin.y: lyricsColumn.height / 2
+                                xScale: 1 - (1 - lyricsColumn.iosAwayScale) * lyricsColumn.iosAway
+                                yScale: xScale
+                            },
+                            Translate {
+                                y: lyricsColumn.iosAway * Math.max(0, playerColumn.remoteProgressBar.y - 12 - lyricsColumn.y)
+                            }
+                        ]
                         visible: opacity > 0.001
                         enabled: mainWindow.lyricsVisible
                         // Immersive artwork glows far past the cover, so the lyrics go above it.
@@ -1428,11 +1550,31 @@ Window {
                                 console.log("[anim] lyricsVisible -> " + mainWindow.lyricsVisible)
                                 lyricsShowAnim.stop()
                                 lyricsHideAnim.stop()
+                                iosLyricsFade.stop()
                                 lyricsColumn.endBrowse()
-                                if (mainWindow.lyricsVisible)
+                                if (lyricsColumn.uiStyle === "ios") {
+                                    const away = lyricsColumn.iosAway
+                                    if (away < 0.001 || away > 0.999)
+                                        lyricsColumn.iosAwayScale = mainWindow.lyricsVisible ? 0.95 : 0.9
+                                    lyricsColumn.scale = 1
+                                    iosLyricsFade.start()
+                                } else if (mainWindow.lyricsVisible)
                                     lyricsShowAnim.start()
                                 else
                                     lyricsHideAnim.start()
+                            }
+                        }
+
+                        SequentialAnimation {
+                            id: iosLyricsFade
+                            PauseAnimation { duration: mainWindow.lyricsVisible ? 100 : 0 }
+                            NumberAnimation {
+                                target: lyricsColumn
+                                property: "opacity"
+                                to: mainWindow.lyricsVisible ? 1 : 0
+                                duration: mainWindow.lyricsVisible ? 300 : 180
+                                easing.type: Easing.BezierSpline
+                                easing.bezierCurve: [0.42, 0, 0.58, 1, 1, 1]
                             }
                         }
 
@@ -1467,8 +1609,7 @@ Window {
                                 target: lyricsColumn
                                 property: "opacity"
                                 to: 0
-                                // Portrait iOS: lyrics vanish almost at once as the artwork expands
-                                duration: mainWindow.effectiveUiStyle === "ios" ? 60 : appTheme.toggleDisableDuration
+                                duration: appTheme.toggleDisableDuration
                                 easing.type: Easing.BezierSpline
                                 easing.bezierCurve: [0.22, 1, 0.36, 1, 1, 1]
                             }
@@ -1541,7 +1682,7 @@ Window {
                         layer.effect: HelloRevealEffect { progress: mainWindow.playerReveal }
                         opacity: mainWindow.airplayIdle ? 0.0 : 1.0
                         Behavior on opacity { NumberAnimation { duration: mainWindow.airplayIdle ? 700 : 300; easing.type: Easing.InOutQuad } }
-                        visible: mainWindow.effectiveUiStyle === "ipados" && sourcesSupported && !mainWindow.helloActive && opacity > 0.001
+                        visible: appSettings.airplayShown && mainWindow.effectiveUiStyle === "ipados" && sourcesSupported && !mainWindow.helloActive && opacity > 0.001
                         enabled: !mainWindow.airplayIdle
                         x: Math.round(playerColumn.ipadAirplayX - width / 2)
                         y: Math.round(playerColumn.ipadAirplayY - height / 2)
@@ -1557,13 +1698,15 @@ Window {
                         readonly property string uiStyle: mainWindow.effectiveUiStyle
                         readonly property bool shown: singMode.available && appSettings.singButton
                             && !mainWindow.tvosControlsIdle
-                            && !mainWindow.helloActive && !mainWindow.iosControlsIdle && !mainWindow.landscapeIdle
+                            && !mainWindow.helloActive
                             && !mainWindow.immersiveIdle && !mainWindow.oldMacStyle
                             && (mainWindow.lyricsVisible || singMode.enabled)
-                        opacity: shown && !mainWindow.ambientOpen ? 1.0 : 0.0
-                        Behavior on opacity { NumberAnimation { duration: 300; easing.type: Easing.InOutQuad } }
+                        readonly property bool phone: uiStyle === "ios" || uiStyle === "phone_landscape"
+                        property real fade: shown && !mainWindow.ambientOpen ? 1.0 : 0.0
+                        Behavior on fade { NumberAnimation { duration: 300; easing.type: Easing.InOutQuad } }
+                        opacity: fade * (phone ? Math.max(0, Math.min(1, playerColumn.iosFloating)) : 1.0)
                         visible: opacity > 0.001
-                        enabled: shown
+                        enabled: shown && !mainWindow.iosControlsIdle && !mainWindow.landscapeIdle
                         backdropSource: scenery
                         liquidGlass: mainWindow.liquidGlass
                         active: singMode.enabled
@@ -1692,8 +1835,8 @@ Window {
                         translationEnabled: mainWindow.showPronunciation || mainWindow.showTranslation
                         controlsIdle: mainWindow.iosControlsIdle
                         shown: playerColumn.phoneControlsAlpha
-                        drop: phoneLandscape ? playerColumn.phoneFooterDrop : playerColumn.iosDrop
-                        isAndroid: mainWindow.isAndroid
+                        drop: phoneLandscape ? playerColumn.phoneFooterDrop : playerColumn.iosFooterDrop
+                        floating: Math.max(0, Math.min(1, playerColumn.iosFloating))
                         phoneLandscape: mainWindow.effectiveUiStyle === "phone_landscape"
                         barX: playerColumn.phoneRightX
                         barWidth: playerColumn.phoneRightW
@@ -1714,7 +1857,8 @@ Window {
                         id: volumePill
                         opacity: mainWindow.airplayIdle ? 0.0 : 1.0
                         Behavior on opacity { NumberAnimation { duration: mainWindow.airplayIdle ? 700 : 300; easing.type: Easing.InOutQuad } }
-                        visible: mainWindow.effectiveUiStyle === "macos" && !mainWindow.helloActive && opacity > 0.001
+                        visible: (appSettings.airplayShown || appSettings.volumeShown)
+                            && mainWindow.effectiveUiStyle === "macos" && !mainWindow.helloActive && opacity > 0.001
                         enabled: !mainWindow.airplayIdle
                         layer.enabled: mainWindow.playerReveal < 1
                         layer.effect: HelloRevealEffect { progress: mainWindow.playerReveal }
@@ -1771,7 +1915,7 @@ Window {
                         id: idleShield
                         anchors.fill: parent
                         // With the player still on screen, the cursor and its clicks stay.
-                        visible: mainWindow.controlsIdle && !mainWindow.oldMacStyle && (!mainWindow.airplayIdle || mainWindow.immersiveIdle)
+                        visible: mainWindow.controlsIdle && !mainWindow.oldMacStyle && !mainWindow.phoneLyrics && (!mainWindow.airplayIdle || mainWindow.immersiveIdle)
                         enabled: visible
                         hoverEnabled: true
                         acceptedButtons: Qt.AllButtons
@@ -1816,15 +1960,18 @@ Window {
                     backdropSource: backdrop
                     sheetTheme: mainWindow.uiTheme
                     liquidGlass: mainWindow.liquidGlass
-                    onOpenUpdateSheetRequested: {
-                        settingsSheet.dismiss(0)
-                        updateSheet.present()
-                    }
-                    onOpenRecapRequested: {
-                        settingsSheet.dismiss(0)
-                        recapSheet.present()
-                    }
+                    onOpenRecapRequested: recapSheet.present()
+                    onOpenFavoritesRequested: favoritesSheet.present()
                     z: 80
+                }
+
+                FavoritesSheet {
+                    id: favoritesSheet
+                    objectName: "favoritesSheet"
+                    theme: appTheme
+                    sheetTheme: mainWindow.uiTheme
+                    liquidGlass: mainWindow.liquidGlass
+                    z: 82
                 }
 
                 RecapSheet {

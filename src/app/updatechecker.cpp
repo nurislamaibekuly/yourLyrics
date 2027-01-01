@@ -31,6 +31,8 @@ constexpr const char *kReleasesApi = "https://api.github.com/repos/nurislamaibek
 #endif
 constexpr const char *kUserAgent = "yourLyrics (https://github.com/nurislamaibekuly/yourLyrics)";
 constexpr int kTimeoutMs = 8000;
+constexpr qint64 kRecheckSeconds = 6 * 60 * 60;
+constexpr qint64 kRemindSeconds = 24 * 60 * 60;
 
 struct ParsedSemver {
     bool valid = false;
@@ -86,7 +88,7 @@ QString formatDownloadSize(qint64 bytes)
     return QString::number(std::max<int>(1, static_cast<int>(std::round(mb)))) + QStringLiteral(" MB");
 }
 
-QString pickPlatformAssetUrl(const QJsonArray &assets, qint64 *pickedBytesOut)
+QString pickPlatformAssetUrl(const QJsonArray &assets, qint64 *pickedBytesOut, QByteArray *hashOut)
 {
     auto findMatch = [&](const QRegularExpression &re) -> QString {
         for (const QJsonValue &v : assets) {
@@ -94,6 +96,10 @@ QString pickPlatformAssetUrl(const QJsonArray &assets, qint64 *pickedBytesOut)
             const QString name = obj.value(QStringLiteral("name")).toString();
             const QString url = obj.value(QStringLiteral("browser_download_url")).toString();
             if (!url.isEmpty() && re.match(name).hasMatch()) {
+                // "sha256:<64 hex digits>"
+                const QString digest = obj.value(QStringLiteral("digest")).toString();
+                if (hashOut && digest.startsWith(QLatin1String("sha256:")) && digest.size() == 71)
+                    *hashOut = digest.mid(7).toLatin1().toLower();
                 if (pickedBytesOut)
                     *pickedBytesOut = static_cast<qint64>(obj.value(QStringLiteral("size")).toDouble(0.0));
                 return url;
@@ -145,7 +151,6 @@ UpdateChecker::UpdateChecker(QObject *parent)
     , m_currentVersion(QCoreApplication::applicationVersion().isEmpty()
           ? QStringLiteral("0.7.2")
           : QCoreApplication::applicationVersion())
-    , m_skippedVersion(m_settings.value(QStringLiteral("updates/skippedVersion")).toString())
 {
     connect(&m_installer, &UpdateInstaller::changed, this, [this]() {
         // Once the changed parts are known, show their size instead of the full download.
@@ -154,12 +159,14 @@ UpdateChecker::UpdateChecker(QObject *parent)
         emit installChanged();
         emit stateChanged();
     });
+#ifndef Q_OS_ANDROID
     // Delete what the last update left behind, once the old process is surely
     // gone (Windows can't delete a running executable).
     QTimer::singleShot(8000, this, [this]() {
         if (m_installer.state() == UpdateInstaller::State::Idle)
             UpdateInstaller::cleanupAfterUpdate();
     });
+#endif
 }
 
 QString UpdateChecker::installState() const
@@ -173,6 +180,28 @@ QString UpdateChecker::installState() const
     case UpdateInstaller::State::Failed: return QStringLiteral("failed");
     }
     return QStringLiteral("idle");
+}
+
+bool UpdateChecker::canInstall() const
+{
+#ifdef Q_OS_ANDROID
+    return !m_packageHash.isEmpty() && m_packageSize > 0;
+#else
+    return !m_manifestUrl.isEmpty() && m_installer.supported();
+#endif
+}
+
+QString UpdateChecker::installHint() const
+{
+    if (!m_updateAvailable)
+        return {};
+#ifdef Q_OS_ANDROID
+    if (canInstall() && m_installer.state() != UpdateInstaller::State::Failed)
+        return QStringLiteral("Android asks before it installs. The first time, allow yourLyrics to install apps.");
+    return {};
+#else
+    return UpdateInstaller::blockedReason();
+#endif
 }
 
 bool UpdateChecker::installBusy() const
@@ -189,12 +218,17 @@ QString UpdateChecker::actionText() const
     case UpdateInstaller::State::Downloading:
         return QStringLiteral("Downloading… %1%").arg(qRound(m_installer.progress() * 100.0));
     case UpdateInstaller::State::Installing: return QStringLiteral("Installing…");
-    case UpdateInstaller::State::Ready: return QStringLiteral("Restart to Update");
+    case UpdateInstaller::State::Ready:
+#ifdef Q_OS_ANDROID
+        return QStringLiteral("Install Update");
+#else
+        return QStringLiteral("Restart to Update");
+#endif
     case UpdateInstaller::State::Failed:
-        return m_installer.needsManualDownload() ? QStringLiteral("Download Update") : QStringLiteral("Try Again");
+        return m_installer.needsManualDownload() ? QStringLiteral("Download in Browser") : QStringLiteral("Try Again");
     case UpdateInstaller::State::Idle: break;
     }
-    return QStringLiteral("Update Now");
+    return canInstall() ? QStringLiteral("Update Now") : QStringLiteral("Download in Browser");
 }
 
 void UpdateChecker::startUpdate()
@@ -209,7 +243,11 @@ void UpdateChecker::startUpdate()
         openDownload();
         return;
     }
+#ifdef Q_OS_ANDROID
+    m_installer.startPackage(QUrl(m_downloadUrl), m_version, m_packageHash, m_packageSize);
+#else
     m_installer.start(m_manifestUrl, m_version);
+#endif
 }
 
 bool UpdateChecker::isNewerVersion(const QString &candidate, const QString &current)
@@ -251,6 +289,12 @@ void UpdateChecker::check(bool manual)
 {
     if (m_checking)
         return;
+    // An update that is under way or waiting to restart keeps its version until it's done.
+    if (installBusy() || m_installer.state() == UpdateInstaller::State::Ready) {
+        if (manual)
+            emit checkFinished(true, true, true);
+        return;
+    }
     m_checking = true;
     emit stateChanged();
 
@@ -331,6 +375,12 @@ void UpdateChecker::check(bool manual)
 void UpdateChecker::applyReleaseJson(const QByteArray &payload, bool manual)
 {
     m_checking = false;
+    // Pressed while this check was on its way: the version being installed stays.
+    if (installBusy() || m_installer.state() == UpdateInstaller::State::Ready) {
+        emit stateChanged();
+        emit checkFinished(manual, true, true);
+        return;
+    }
     QJsonParseError err;
     const QJsonDocument doc = QJsonDocument::fromJson(payload, &err);
     if (err.error != QJsonParseError::NoError || !doc.isObject()) {
@@ -354,11 +404,15 @@ void UpdateChecker::applyReleaseJson(const QByteArray &payload, bool manual)
 
     const QJsonArray assets = obj.value(QStringLiteral("assets")).toArray();
     qint64 pickedBytes = 0;
-    const QString assetUrl = pickPlatformAssetUrl(assets, &pickedBytes);
+    QByteArray pickedHash;
+    const QString assetUrl = pickPlatformAssetUrl(assets, &pickedBytes, &pickedHash);
     qint64 totalBytes = 0;
     for (const QJsonValue &v : assets)
         totalBytes += static_cast<qint64>(v.toObject().value(QStringLiteral("size")).toDouble(0.0));
 
+    m_lastCheck = QDateTime::currentDateTimeUtc();
+    m_packageHash = assetUrl.isEmpty() ? QByteArray() : pickedHash;
+    m_packageSize = assetUrl.isEmpty() ? 0 : pickedBytes;
     m_version = ver;
     m_notes = obj.value(QStringLiteral("body")).toString();
     m_sizeText = formatDownloadSize(pickedBytes > 0 ? pickedBytes : totalBytes);
@@ -379,8 +433,13 @@ void UpdateChecker::applyReleaseJson(const QByteArray &payload, bool manual)
         }
     }
     m_updateAvailable = isNewerVersion(m_version, m_currentVersion);
+#ifdef Q_OS_ANDROID
+    if (!m_updateAvailable)
+        UpdateInstaller::cleanupAfterUpdate();
+#endif
 
     emit stateChanged();
+    emit installChanged();
     emit checkFinished(manual, true, m_updateAvailable);
 }
 
@@ -397,11 +456,29 @@ void UpdateChecker::openReleasePage()
         QDesktopServices::openUrl(QUrl(m_releaseUrl));
 }
 
-void UpdateChecker::skipCurrentVersion()
+bool UpdateChecker::reminderDue() const
 {
-    if (m_version.isEmpty() || m_skippedVersion == m_version)
+    if (!m_updateAvailable || installBusy())
+        return false;
+    if (m_settings.value(QStringLiteral("updates/remindedVersion")).toString() != m_version)
+        return true;
+    const QDateTime last = m_settings.value(QStringLiteral("updates/remindedAt")).toDateTime();
+    const qint64 age = last.secsTo(QDateTime::currentDateTimeUtc());
+    // A clock that was set back would otherwise keep it quiet for good.
+    return !last.isValid() || age < 0 || age >= kRemindSeconds;
+}
+
+void UpdateChecker::remindLater()
+{
+    if (m_version.isEmpty())
         return;
-    m_skippedVersion = m_version;
-    m_settings.setValue(QStringLiteral("updates/skippedVersion"), m_skippedVersion);
-    emit skippedVersionChanged();
+    m_settings.setValue(QStringLiteral("updates/remindedVersion"), m_version);
+    m_settings.setValue(QStringLiteral("updates/remindedAt"), QDateTime::currentDateTimeUtc());
+}
+
+void UpdateChecker::checkIfStale()
+{
+    const qint64 age = m_lastCheck.isValid() ? m_lastCheck.secsTo(QDateTime::currentDateTimeUtc()) : -1;
+    if (age < 0 || age >= kRecheckSeconds)
+        check(false);
 }
